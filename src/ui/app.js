@@ -22,6 +22,8 @@ function completionLabel(row) {
 }
 function renderExecution(current) {
   if (site) renderSiteCards();
+  const reports = current?.state?.artifacts;
+  renderCauDecision(reports?.process_plan?.cau_report ?? reports?.process_information?.cau_report ?? reports?.equipment_selection?.cau_report);
   if (current ? isPathRun(current) : $("workflow-mode").value === PATH_MODE) { renderPathExecution(current); return; }
   $("cancel-run").hidden = true;
   // MCP 경로 발행, Unity 명령 승인, 로컬 재생을 서로 다른 진행 단계로 보여줍니다.
@@ -114,6 +116,7 @@ function renderNetwork(current) {
   const active = nodes.find(node => node.status === "working");
   const reply = events.findLast(event => isAgentMessage(event) && isResponse(event));
   const focus = events.find(event => event.id === selectedEvent);
+  if (site) renderFlow(current, events, focus);
   const unity = current?.unity;
   $("current-activity").classList.toggle("busy", current?.status === "working");
   $("current-activity").classList.toggle("failed", current?.status === "failed");
@@ -191,7 +194,8 @@ function render() {
   const current = workflow();
   if (followLive) {
     selectedAgent = null;
-    selectedEvent = selectedEvents().findLast(isAgentMessage)?.id || selectedEvents().at(-1)?.id || null;
+    const events = selectedEvents();
+    selectedEvent = (site && events.findLast(isWireEvent)?.id) || events.findLast(isAgentMessage)?.id || events.at(-1)?.id || null;
   }
   $("stat-runs").textContent = rows.length;
   const completed = rows.filter(row => row.status === "completed").length;
@@ -265,20 +269,30 @@ async function refreshSnapshot() {
   snapshotBusy = true;
   try {
     const busy = workflow()?.status === "working";
+    const previous = snapshot.workflows[0]?.global_task_id;
     snapshot = await api("snapshot");
+    const latest = snapshot.workflows[0];
+    if (followLive && latest && previous !== latest.global_task_id && selectedRun !== latest.global_task_id) {
+      selectedRun = latest.global_task_id;
+      tab = homeTab(latest);
+    }
     if (busy && workflow()?.status !== "working") refreshAgents(); // 방금 받은 중앙대 답을 고를 수 있게 합니다.
     if (!snapshot.events.some(item => item.id === selectedEvent)) selectedEvent = selectedEvents().at(-1)?.id || null;
     render();
   } catch (exc) { error(`서버 기록을 가져오지 못했습니다. ${exc.message}`); }
   finally { snapshotBusy = false; if (snapshotAgain) { snapshotAgain = false; scheduleSnapshot(); } }
 }
-function scheduleSnapshot() { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshSnapshot, 90); }
+function scheduleSnapshot() {
+  if (refreshTimer) return;
+  refreshTimer = setTimeout(() => { refreshTimer = null; refreshSnapshot(); }, 35);
+}
 async function refreshAgents() {
   $("refresh").disabled = true;
   try {
     const listing = await api("agents");
     agents = listing.agents;
     if (listing.site && !site) openSite(listing.site);
+    if (listing.site) updateSiteMode();
     for (const agent of agents) {
       const card = $(`agent-${agent.id}`); if (!card) continue;
       const badge = card.querySelector(".agent-status"); badge.className = `agent-status ${agent.status}`;
@@ -298,10 +312,37 @@ async function refreshAgents() {
   } catch (exc) { error(`에이전트 상태를 확인하지 못했습니다. ${exc.message}`); }
   finally { $("refresh").disabled = false; }
 }
+function updateSiteMode() {
+  const remote = ["cau_process", "unist_task"].every(id =>
+    agents.some(row => row.id === id && row.transport === "kafka"));
+  const local = agents.filter(row => row.id !== "supervisor").every(row =>
+    row.transport === "http" && /^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(row.url));
+  const mode = $("site-mode");
+  mode.hidden = false;
+  mode.textContent = remote ? "통합 Kafka" : local ? "로컬 HTTP" : "사용자 설정";
+  mode.dataset.remote = String(remote);
+  mode.title = remote ? "중앙대와 UNIST는 Kafka로 연결합니다. 종료할 때 모든 역할을 Ctrl+C로 닫으세요."
+                      : local ? "모든 기관이 이 PC의 HTTP 주소를 사용합니다." : "기관별 통신 방식을 확인하세요.";
+  $("visit-check").hidden = !remote;
+}
 function openSite(value) {
   // UNIST가 등록된 구성: 세 기관을 나란히 놓고, 쓸 수 있는 실행 방식만 남깁니다.
   site = value;
   document.body.classList.add("site");
+  $("flow").hidden = false;
+  $("flow-controls").append($("follow-live"));
+  document.querySelector(".topbar").prepend(document.querySelector(".film-banner"));
+  document.querySelector(".topbar-right").prepend($("visit-check"));
+  document.querySelector(".topbar-right").prepend($("site-mode"));
+  if (location.port === "9010" && ["127.0.0.1", "localhost"].includes(location.hostname)
+      && !document.getElementById("open-show")) {
+    const show = document.createElement("button");
+    show.id = "open-show";
+    show.className = "secondary-button";
+    show.textContent = "Unity 통합 보기";
+    show.onclick = () => location.assign("/dashboard/show");
+    $("presentation").before(show);
+  }
   document.querySelector(".diagram").classList.add("three");
   $("open-settings").textContent = "입력 설정";
   $("edge-unist").hidden = $("agent-unist_task").hidden = false;
@@ -319,7 +360,7 @@ function connectEvents() {
   stream = new EventSource(`/dashboard/api/events?after=${snapshot.cursor}`);
   stream.onopen = () => { $("live").className = "live"; $("live").innerHTML = "<i></i>LIVE · 실시간 연결"; refreshSnapshot(); };
   stream.onmessage = scheduleSnapshot;
-  stream.onerror = () => { $("live").className = "live offline"; $("live").innerHTML = "<i></i>재연결 중"; };
+  stream.onerror = () => { $("live").className = "live offline"; $("live").innerHTML = "<i></i>재연결 중"; renderNetwork(workflow()); };
 }
 
 $("launch-form").addEventListener("submit", async event => {
@@ -329,11 +370,17 @@ $("launch-form").addEventListener("submit", async event => {
   const button = $("launch"); button.disabled = true; button.firstElementChild.textContent = "요청 전송 중…";
   const request = {global_task_id:`TASK-${Date.now()}`, goal:$("goal").value.trim(), part_id:$("part").value.trim()};
   request.workflow_mode = $("workflow-mode").value;
-  if (request.workflow_mode === PATH_MODE) request.input = pathInput();
+  if (!$("cau-options").hidden) {
+    if (!$("cau-priority").hidden && $("cau-objective").value) request.constraints = {objective:$("cau-objective").value};
+    if ($("cau-thread").value.trim()) request.thread_id = $("cau-thread").value.trim();
+  }
+  if (request.workflow_mode === PATH_MODE) {
+    request.input = pathInput();
+  }
   else {
     request.metadata = {unity_preview:!$("unity-preview").disabled && $("unity-preview").checked};
-    if ($("source").value.trim()) request.source = $("source").value.trim();
-    if ($("destination").value.trim()) request.requested_machine_id = $("destination").value.trim();
+    if (!$("source").disabled && $("source").value.trim()) request.source = $("source").value.trim();
+    if (!$("destination").disabled && $("destination").value.trim()) request.requested_machine_id = $("destination").value.trim();
   }
   try {
     if (request.workflow_mode === "direct") {
@@ -354,7 +401,6 @@ function updateLaunchOptions(loadAgents = false) {
   // 선택한 Agent가 제공하는 기능만 보여주고, Unity 옵션은 경로 작업에서만 엽니다.
   const direct = $("workflow-mode").value === "direct", surface = $("workflow-mode").value === PATH_MODE;
   $("path-input").hidden = $("path-input").disabled = !surface;
-  $("robot-input").hidden = $("preview-field").hidden = surface;
   if (loadAgents) {
     const previous = $("target-agent").value;
     $("target-agent").innerHTML = '<option value="">기능으로 자동 선택</option>' + agents.filter(agent => agent.id !== "supervisor" && agent.enabled).map(agent => `<option value="${escapeHtml(agent.id)}">${escapeHtml(names[agent.id] || agent.name)}</option>`).join("");
@@ -367,17 +413,23 @@ function updateLaunchOptions(loadAgents = false) {
     $("capability").value = available.includes(previousCapability) ? previousCapability : available.includes("robot_path_planning") ? "robot_path_planning" : available[0];
   }
   const capability = $("capability").value;
+  const demo = agents.find(agent => agent.id === "cau_process")?.health?.backend === "demo";
+  const directDemo = demo && direct && ["process_planning","process_information","equipment_selection"].includes(capability);
+  $("cau-options").hidden = !(directDemo || (demo && surface));
+  $("cau-priority").hidden = directDemo && capability !== "process_planning";
+  $("robot-input").hidden = $("preview-field").hidden = surface || directDemo;
   for (const id of ["direct-agent-field","direct-capability-field","direct-input"]) $(id).hidden = !direct;
   const robot = !surface && (!direct || capability === "robot_path_planning");
   $("unity-preview").disabled = !robot;
   $("unity-preview").checked = robot && previewWanted;
   $("source").disabled = !robot; $("source").required = direct && robot;
-  $("destination").disabled = surface || direct && !["robot_path_planning","process_planning"].includes(capability);
+  $("destination").disabled = surface || directDemo || direct && !["robot_path_planning","process_planning"].includes(capability);
   $("destination").required = direct && robot;
   $("part").required = !direct || ["robot_path_planning","process_planning","equipment_selection"].includes(capability);
   const goal = defaultGoals[direct ? capability : $("workflow-mode").value] || `선택한 ${capability} 기능을 실행합니다.`;
   if (Object.values(defaultGoals).includes($("goal").value)) $("goal").value = goal;
-  $("launch-note").textContent = surface ? "작업자가 Unity에서 승인하기 전에는 움직이지 않습니다." : direct ? "공정 계획을 거치지 않고 선택한 Agent의 기능을 실행합니다." : "중앙대 공정 계획을 받은 뒤 성균관대 로봇 경로를 요청합니다.";
+  $("launch-note").textContent = directDemo ? "중앙대 규칙 기반 데모 · 합성 데이터로 답하며 로봇을 실행하지 않습니다." :
+    surface ? "UNIST에서 작업을 승인한 뒤 경로를 실행합니다." : direct ? "선택한 Agent의 기능을 실행합니다." : "중앙대 공정 계획을 받은 뒤 성균관대 로봇 경로를 요청합니다.";
   if (!workflow()) renderExecution(null);
 }
 $("workflow-mode").addEventListener("change", () => updateLaunchOptions());
@@ -387,7 +439,12 @@ $("unity-preview").addEventListener("change", () => { previewWanted = $("unity-p
 updateLaunchOptions();
 $("history").addEventListener("click", event => { const button = event.target.closest("[data-run]"); if (button) chooseRun(button.dataset.run); });
 $("run-select").addEventListener("change", event => chooseRun(event.target.value));
-$("timeline").addEventListener("click", event => { const button = event.target.closest("[data-event]"); if (button) { setFollowLive(false); selectedEvent = Number(button.dataset.event); selectedAgent = null; selectTab("payload"); render(); } });
+for (const list of [$("timeline"), $("flow-history")]) list.addEventListener("click", event => {
+  const button = event.target.closest("[data-event]");
+  if (!button) return;
+  setFollowLive(false); selectedEvent = Number(button.dataset.event); selectedAgent = null;
+  selectTab("payload"); render();
+});
 document.querySelectorAll("[data-agent]").forEach(button => button.addEventListener("click", () => { setFollowLive(false); selectedAgent = button.dataset.agent; selectedEvent = null; selectTab("payload"); render(); }));
 document.querySelectorAll("[data-filter]").forEach(button => button.addEventListener("click", () => { filter = button.dataset.filter; document.querySelectorAll("[data-filter]").forEach(item => item.classList.toggle("active", item === button)); renderTimeline(); }));
 function selectTab(value) { tab = value; document.querySelectorAll("[data-tab]").forEach(button => { const active = button.dataset.tab === value; button.classList.toggle("active", active); button.setAttribute("aria-selected", String(active)); }); renderDetail(); }
@@ -398,7 +455,14 @@ $("show-cau-plan").addEventListener("click", () => {
   selectedEvent = selectedEvents().findLast(event => event.kind === "task_received" && event.capability === "process_planning")?.id || null;
   selectTab("artifacts"); render(); $("payload").scrollTop = 0;
 });
-$("follow-live").addEventListener("click", () => { setFollowLive(!followLive); if (followLive) selectTab(homeTab(workflow())); render(); });
+$("follow-live").addEventListener("click", () => {
+  setFollowLive(!followLive);
+  if (followLive) {
+    if (site && snapshot.workflows[0]) selectedRun = snapshot.workflows[0].global_task_id;
+    selectTab(homeTab(workflow()));
+  }
+  render();
+});
 $("cancel-run").addEventListener("click", async () => {
   try { await api(`workflows/${encodeURIComponent(selectedRun)}/cancel`, {method:"POST"}); toast("중지를 요청했습니다. 상대 기관의 확인을 기다립니다."); await refreshSnapshot(); }
   catch (exc) { error(`중지하지 못했습니다. ${exc.message}`); }
@@ -406,7 +470,49 @@ $("cancel-run").addEventListener("click", async () => {
 new ResizeObserver(() => { if (tab === "path") renderPathView(workflow()); }).observe($("path-plot"));
 $("open-settings").addEventListener("click", () => $("launch-settings").showModal());
 $("close-settings").addEventListener("click", () => $("launch-settings").close());
-$("presentation").addEventListener("click", () => { document.body.classList.toggle("presentation"); $("presentation").textContent = document.body.classList.contains("presentation") ? "기본 보기" : "촬영 보기"; });
+$("presentation").addEventListener("click", () => { document.body.classList.toggle("presentation"); $("presentation").textContent = document.body.classList.contains("presentation") ? "기본 보기" : "촬영 보기"; render(); });
+$("visit-close").onclick = () => $("visit-status").close();
+$("visit-check").onclick = async () => {
+  const button = $("visit-check"), message = $("visit-message"), results = $("visit-results"), save = $("visit-download");
+  button.disabled = save.disabled = true;
+  message.textContent = "토픽과 두 기관의 응답을 확인하고 있습니다.";
+  results.replaceChildren();
+  $("visit-status").showModal();
+  const row = (name, detail, ok) => {
+    const item = document.createElement("div"), key = document.createElement("strong"), text = document.createElement("span");
+    key.textContent = name; text.textContent = detail;
+    item.className = ok ? "pass" : "review";
+    item.append(key, text); results.append(item);
+  };
+  try {
+    const report = await api("preflight", {method:"POST"});
+    message.textContent = time(report.checked_at) + " 점검 결과 · 작업 요청 없이 상태만 조회했습니다.";
+    for (const t of report.topics || []) {
+      row(t.name, t.ready ? t.partitions.map(p => "파티션 " + p.partition + "  /  리더 " + p.leader + "  /  ISR " + p.isr.join(", ")).join(" · ") : "토픽 또는 복제 상태 확인 필요", t.ready);
+    }
+    if (!report.topics_ready) row("토픽 확인 필요", "서버 주소, 토픽과 리더 상태를 확인하세요.", false);
+    if (!Object.values(report.settings).every(Boolean)) row("설정 확인 필요", "두 기관 Kafka, 중앙대 demo, UNIST TCP 모의 전용", false);
+    if (report.error) row("조회 오류", report.error, false);
+    for (const id of ["cau_process", "unist_task"]) {
+      const a = report.agents?.[id];
+      row(names[id], !a ? "미검사" : a.online ? `응답 수신 · ${a.latency_ms} ms` : "응답 없음", a?.online);
+    }
+    const u = report.agents?.unist_task;
+    if (u?.online) {
+      row("UNIST 실행기", (u.executor === "fake_unity" ? "TCP 모의 실행기" : u.executor === "unity" ? "Unity" : "연결 안 됨") + " · " + (u.instances ?? "—") + "개", u.unity_ready);
+      row("대기 상태", "대기점 " + (u.pending ?? "—") + "개 · " + (u.rpm ?? "—") + " rpm", u.idle);
+    }
+    row("Unity 촬영 전 연결", report.unity_ready ? "연결 및 대기 상태 확인" : "미확인 · 실행기와 설정을 점검하세요.", report.unity_ready);
+    save.onclick = () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}));
+      a.download = "preflight-" + report.checked_at.replace(/[^0-9]/g, "") + ".json";
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+    save.disabled = false;
+  } catch (exc) { message.textContent = "점검이 끝나지 않았습니다. " + exc.message; }
+  finally { button.disabled = false; }
+};
 $("presentation").textContent = "촬영 보기";
 if (new URLSearchParams(location.search).get("presentation") === "1") { document.body.classList.add("presentation"); $("presentation").textContent = "기본 보기"; }
 $("refresh").addEventListener("click", async () => { error(""); await Promise.all([refreshSnapshot(),refreshAgents()]); });

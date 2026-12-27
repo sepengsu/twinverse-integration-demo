@@ -61,7 +61,7 @@ class BackendConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal["dummy", "mcp", "rest", "mqtt", "a2a", "llm", "unity"] = "dummy"
+    type: Literal["dummy", "demo", "mcp", "rest", "mqtt", "a2a", "llm", "unity"] = "dummy"
 
 
 class DummyBackendConfig(BaseModel):
@@ -222,6 +222,9 @@ class UnistSiteConfig(BaseModel):
     limits: UnistLimits = Field(default_factory=UnistLimits)
     scene_id: str = "GantryRobotArm"
     robot_id: str = "unist_gantry_5axis"
+    unity_transport: Literal["tcp", "http"] = "tcp"
+    unity_tcp_port: int = Field(default=9103, ge=1024, le=65535)
+    approval_timeout_seconds: PositiveFloat = 300.0
     allow_machine_run: bool = False
     spindle_on_machine: bool = False
     # 이 시간 동안 Unity가 답하지 않으면 작업을 실패로 끝냅니다.
@@ -287,6 +290,8 @@ ENV_ALIASES: dict[str, tuple[str, ...]] = {
     "CAU_LLM_TARGET": ("agents", "cau_process", "llm", "target"),
     "SKKU_PATH_FILE": ("agents", "skku_robot", "path_file"),
     "UNIST_TRANSPORT": ("agents", "unist_task", "transport"),
+    "UNIST_UNITY_TRANSPORT": ("unist", "unity_transport"),
+    "UNIST_UNITY_TCP_PORT": ("unist", "unity_tcp_port"),
     "UNIST_ALLOW_MACHINE_RUN": ("unist", "allow_machine_run"),
     "UNIST_SPINDLE_ON_MACHINE": ("unist", "spindle_on_machine"),
     "KAFKA_BOOTSTRAP_SERVERS": ("kafka", "bootstrap_servers"),
@@ -362,9 +367,31 @@ def _apply_environment_overrides(data: dict[str, Any], environment: Mapping[str,
                 break
 
 
+SiteMode = Literal["local", "practice", "aws", "configured"]
+
+
+def _apply_site_mode(data: dict[str, Any], mode: str) -> None:
+    """Apply the launcher choice last, including in each child process."""
+    if mode == "configured":  # Explicit opt-in for custom, mixed-site deployments.
+        return
+    if mode not in ("local", "practice", "aws"):
+        raise ValueError("잘못된 시연 모드입니다.")
+    agents = data["agents"]
+    for role, agent in agents.items():
+        remote = mode == "aws" and role in {"cau_process", "unist_task"}
+        agent["transport"] = "kafka" if remote else "http"
+    agents["cau_process"]["backend"] = {"type": "dummy" if mode == "practice" else "demo"}
+    data.setdefault("unist", {}).update(unity_transport="tcp", allow_machine_run=False, spindle_on_machine=False)
+    data["kafka_events"] = {"enabled": False}
+    if mode != "aws":
+        data.setdefault("kafka", {})["bootstrap_servers"] = ""
+
+
 def load_config(
     config_file: str | Path | None = None,
     env_file: str | Path | None = None,
+    *,
+    site_mode: SiteMode | None = None,
 ) -> AppConfig:
     """YAML을 읽고 .env·환경 변수로 덮은 뒤 전체 설정을 검증합니다."""
 
@@ -383,7 +410,23 @@ def load_config(
 
     data = _read_yaml(config_path)
     _apply_environment_overrides(data, environment)
-    return AppConfig.model_validate(data)
+    # The parent sets this per child only. A stored site.env cannot select AWS.
+    mode = site_mode or os.environ.get("TWINVERSE_SITE_MODE")
+    if mode:
+        _apply_site_mode(data, mode)
+    cau = data.get("agents", {}).get("cau_process", {})
+    if cau.get("backend", {}).get("type") == "demo":
+        cau["capabilities"] = ["process_planning", "equipment_selection", "process_information"]
+    config = AppConfig.model_validate(data)
+    if mode in ("local", "practice", "aws"):
+        hosts = {"127.0.0.1", "localhost"}
+        if config.supervisor.host not in hosts or any(
+            a.a2a.host not in hosts or (a.a2a.base_url and (
+                a.a2a.base_url.host not in hosts or a.a2a.base_url.scheme != "http"
+            )) for a in config.agents.values()
+        ):
+            raise ValueError("시연 HTTP 주소를 127.0.0.1 또는 localhost로 지정하세요.")
+    return config
 
 
 def main() -> None:

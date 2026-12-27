@@ -44,6 +44,28 @@ class KafkaTransportTests(unittest.IsolatedAsyncioTestCase):
         await until(lambda: hub.link.connected, timeout=30)
         return KafkaA2AClient(endpoint(unist_agent(free_port(), transport="kafka", kafka_request_topic=self.topic)), hub)
 
+    async def test_cau_rule_demo_remembers_bounds_over_kafka_without_unist_job(self) -> None:
+        async with whole_site(topics=self.prefix, kafka={"bootstrap_servers": BOOTSTRAP},
+                              cau={"backend": {"type": "demo"}}, unity=False) as (client, app, _, _):
+            agents = (await client.get("/dashboard/api/agents")).json()["agents"]
+            self.assertEqual(next(a for a in agents if a["id"] == "cau_process")["status"], "online")
+            prompts = ["Ra 0.7 µm 이하에서 생산성을 최대로 해줘", "그 조건 그대로 다시 추천해줘",
+                       "날당 이송량 0.015 이하로 바꿔줘"]
+            for index, (goal, candidate) in enumerate(zip(prompts, "BBA")):
+                body = (await client.post("/workflow", json={
+                    "global_task_id": f"CAU-{index}", "thread_id": "test-cau", "workflow_mode": "direct",
+                    "agent_id": "cau_process", "capability": "process_planning", "part_id": "specimen", "goal": goal,
+                })).raise_for_status().json()
+                self.assertEqual(body["status"], "completed", body["errors"])
+                report = body["artifacts"]["process_plan"]["cau_report"]
+                self.assertEqual(report["metadata"]["selected"], candidate)
+                self.assertEqual(report["metadata"]["applied_limits"]["max_ra_um"], .7)
+            self.assertIsNone(app.state.bridge.job)
+            events = (await client.get("/dashboard/api/snapshot")).json()["events"]
+            self.assertEqual(sum(e["kind"] == "kafka_request" for e in events), 3)
+            self.assertEqual(sum(e["kind"] == "kafka_reply" for e in events), 3)
+            self.assertFalse([e for e in events if e["kind"].startswith("http_")])
+
     async def test_whole_workflow_over_kafka(self) -> None:
         async with whole_site(topics=self.prefix, kafka={"bootstrap_servers": BOOTSTRAP}) as (client, unist_app, _, _):
             await until(lambda: unist_app.state.kafka_worker.link.connected, timeout=30)

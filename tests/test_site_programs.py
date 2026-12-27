@@ -42,11 +42,15 @@ class ExampleFileTests(unittest.TestCase):
             config = load_config("config/unist_visit.yaml", "site.env.example")
             # 주석을 모두 풀어도 설정으로 읽혀야 합니다.
             everything = Path(name) / "site.env"
-            everything.write_text("\n".join(line[2:] if line.startswith("# ") and line[2:].split("=")[0].isupper() else line for line in lines), encoding="utf-8")
+            everything.write_text("\n".join(
+                line[2:] if line.startswith("# ") and "=" in line and line[2:].split("=")[0].isupper() else line
+                for line in lines
+            ), encoding="utf-8")
             full = load_config("config/unist_visit.yaml", everything)
         names = ("cau_process", "skku_robot", "unist_task")
-        self.assertEqual([config.agents[item].transport for item in names], ["kafka", "http", "http"])
-        self.assertEqual([full.agents[item].transport for item in names], ["http", "http", "kafka"])
+        self.assertEqual([config.agents[item].transport for item in names], ["http", "http", "http"])
+        self.assertEqual([full.agents[item].transport for item in names], ["http", "http", "http"])
+        self.assertEqual(full.agents["cau_process"].backend.type, "demo")
         self.assertFalse(config.unist.allow_machine_run or config.unist.spindle_on_machine)
         with self.assertRaisesRegex(ValueError, "서버 주소가 없습니다"):
             config.kafka.client_options()
@@ -61,6 +65,7 @@ class StartTests(unittest.TestCase):
         self.addCleanup(self.log.close)
         # 방문 설정에서 포트와 기록 폴더, 통신 칸 이름만 바꿉니다.
         data = yaml.safe_load((PROJECT_ROOT / "config/unist_visit.yaml").read_text(encoding="utf-8"))
+        data["unist"]["unity_tcp_port"] = free_port()
         data["supervisor"].update(port=free_port(), record_dir=str(self.folder / "runs"))
         prefix = f"a2a.test-{uuid.uuid4().hex[:10]}"
         for name, agent in data["agents"].items():
@@ -114,15 +119,30 @@ class StartTests(unittest.TestCase):
 
     def test_practice_runs_to_the_end_on_one_pc(self) -> None:
         self.start("-m", "super_agent.site.run", "main", "--practice", "--no-browser", *self.options)
-        self.start("-m", "unist.fake_unity", "--auto-approve", "--speed", "20", "--url", self.config.agents["unist_task"].a2a.base_url_string())
+        self.start("-m", "unist.fake_tcp", "--auto-approve", "--speed", "20", "--port", self.config.unist.unity_tcp_port)
         self.wait_until_ready()
         output, record = self.order("TASK-RUN")
         self.assertIn("task_result: completed (fake_unity)", output)
         self.assertEqual(record["state"]["artifacts"]["machining_conditions"]["source"], "연습용 숫자 (중앙대 답 아님)")
 
+    def test_demo_cli_selects_a_candidate_and_simulates(self) -> None:
+        self.start("-m", "super_agent.site.run", "main", "--no-browser", *self.options)
+        self.start("-m", "unist.fake_tcp", "--auto-approve", "--speed", "20", "--port", self.config.unist.unity_tcp_port)
+        self.wait_until_ready()
+        output, record = self.order("TASK-DEMO")
+        self.assertIn("task_result: completed (fake_unity)", output)
+        artifacts = record["state"]["artifacts"]
+        report = artifacts["process_plan"]["cau_report"]
+        self.assertEqual(report["metadata"]["selected"], "B")
+        self.assertEqual(artifacts["surface_path"]["feed_rate_mm_min"], 480)
+        self.assertEqual(artifacts["task_result"]["machine_motion"], "none")
+
     @unittest.skipUnless(BOOTSTRAP, "KAFKA_TEST_BOOTSTRAP이 없습니다.")
     def test_two_pcs_meet_only_at_the_server(self) -> None:
         """메인 PC와 중앙대 PC의 프로그램이 서로의 주소를 모른 채 AWS 서버(여기서는 시험용 Kafka)로만 이어집니다."""
+        self.options.extend(["--aws", "--configured"])
+        with (self.folder / "site.env").open("a", encoding="utf-8") as env:
+            env.write("CAU_TRANSPORT=kafka\nCAU_BACKEND=llm\nUNIST_UNITY_TRANSPORT=http\n")
         refused = subprocess.run(python("-m", "super_agent.site.run", "cau", *self.options), cwd=PROJECT_ROOT, env=CHILD, input="n\n".encode(), capture_output=True)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("통신 칸이 없습니다", refused.stdout.decode("utf-8"))

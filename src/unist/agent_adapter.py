@@ -1,7 +1,7 @@
 """UNIST Agent의 A2A 서버입니다.
 
-Supervisor가 보낸 T3(task_execution)를 검사하고, 같은 PC의 Unity에 넘기고, 작업자 승인과 실행 결과를
-A2A Task 상태로 돌려줍니다. 이 프로그램은 로봇을 직접 움직이지 않습니다. 움직이는 명령은 승인 뒤 Unity가 냅니다.
+TCP 모드에서는 이 프로세스가 T3 검사, 작업자 승인과 실행 순서를 담당합니다.
+같은 PC의 Unity에는 단일 함수 호출과 인자만 보내고, 결과는 A2A Task로 돌려줍니다.
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ from agent_shared.a2a import dict_to_data_part, part_to_data, timestamp_now
 from agent_shared.config import AgentConfig, KafkaTransportConfig, UnistSiteConfig, load_config
 from agent_shared.kafka_worker import start_worker
 from unist.bridge import BridgeError, UnityBridge, UnityJob
+from unist.unity_tcp import TcpUnityBridge
 from unist.contracts import ErrorArtifact, TaskExecutionRequest, TaskResultArtifact, check_request, result_from_job
 
 
@@ -99,6 +100,8 @@ class UnistA2AExecutor(AgentExecutor):
         return
 
     def _require_ready(self, request: TaskExecutionRequest) -> None:
+        if isinstance(self.bridge, TcpUnityBridge) and request.execution_mode != "unity_simulation":
+            raise Refusal("simulation_only", "TCP 갠트리 에이전트는 Unity 트윈 시뮬레이션만 지원합니다.")
         problems = check_request(request, self.site)
         if problems:
             raise Refusal("out_of_limits", problems[0], details=problems)
@@ -119,8 +122,10 @@ class UnistA2AExecutor(AgentExecutor):
             if self.bridge.silent_seconds(job) > self.site.unity_lost_seconds:
                 self._lose_unity(job)
                 return
-            mark = (job.phase, job.message, job.progress)
-            if mark != sent and (sent is None or sent[0] != job.phase or now - sent_at >= PROGRESS_SECONDS):
+            mark = (job.phase, job.message, job.progress, job.tcp_command.get("segment"))
+            # 구간 전환은 진행률 주기보다 빨리 알리되 짧은 선분이 연속될 때는 합칩니다.
+            segment_changed = sent is not None and mark[3] != sent[3] and now - sent_at >= .25
+            if mark != sent and (sent is None or sent[0] != job.phase or segment_changed or now - sent_at >= PROGRESS_SECONDS):
                 await updater.start_work(_progress(updater, job, traced))
                 sent, sent_at, traced = mark, now, len(job.trace)
             try:
@@ -139,15 +144,21 @@ class UnistA2AExecutor(AgentExecutor):
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 continue
         if not job.ended:
-            unsure = " Unity의 정지 확인을 받지 못했습니다. 현장에서 실제 상태를 확인하세요." if job.approved else ""
+            unsure = " Unity의 정지 확인을 받지 못했습니다. 현장에서 실제 상태를 확인하세요." if self._needs_stop(job) else ""
             if unsure:
                 job.values["stop_confirmed"] = False
             job.move_to("stopped", job.stop_reason + unsure)
 
+    def _needs_stop(self, job: UnityJob) -> bool:
+        if isinstance(self.bridge, TcpUnityBridge):
+            controller = self.bridge.control
+            return bool(controller and controller.job is job and controller.owns_motion)
+        return job.approved
+
     def _lose_unity(self, job: UnityJob) -> None:
         seconds = self.site.unity_lost_seconds
         message = f"Unity가 {seconds:.0f}초 넘게 응답하지 않습니다."
-        if job.approved:
+        if self._needs_stop(job):
             job.values["stop_confirmed"] = False
             message += " 로봇의 실제 상태를 알 수 없으니 현장에서 확인하세요."
         job.move_to("failed", message)
@@ -155,7 +166,7 @@ class UnistA2AExecutor(AgentExecutor):
     def _result(self, job: UnityJob) -> TaskResultArtifact:
         status = {"completed": "completed", "rejected": "rejected_by_operator", "stopped": "stopped"}.get(job.phase, "failed")
         values = dict(job.values)
-        confirmed = values.pop("stop_confirmed", True)
+        confirmed = values.get("stop_confirmed", True)
         machine = "none"
         if job.machine_connected and (job.moved or not confirmed):
             machine = "commanded" if confirmed else "unknown"
@@ -196,6 +207,10 @@ def _progress(updater: TaskUpdater, job: UnityJob, traced: int) -> Message:
         "phase": job.phase, "progress": round(job.progress, 4), "message": job.message, "executor": job.executor,
         "trace_offset": traced, "trace": job.trace[traced:],
     }
+    if job.tcp_command:
+        data["tcp_command"] = job.tcp_command
+    if job.executor == "unity" and job.values.get("origin_tcp_mm") is not None:
+        data["origin_tcp_mm"] = job.values["origin_tcp_mm"]
     return updater.new_agent_message([Part(text=job.message), dict_to_data_part(data)], metadata={"source": "unist_task"})
 
 
@@ -247,7 +262,7 @@ def build_agent_card(agent: AgentConfig) -> AgentCard:
         skills=[AgentSkill(
             id="task_execution",
             name="Gantry robot arm path execution",
-            description="Check a tool path, wait for the operator's approval in Unity, run it on the UNIST gantry robot twin and return the result.",
+            description="Check a tool path, wait for local operator approval, run it on the UNIST gantry twin and return the result.",
             tags=["robot", "unity", "digital-twin", "operator-approval"],
             examples=["Run PATH-001 on the UNIST gantry robot twin."],
             input_modes=["application/json"],
@@ -263,7 +278,8 @@ def create_unist_app(
         config = load_config()
         agent, site, kafka = config.require_agent("unist_task"), site or config.unist, kafka or config.kafka
     site = site or UnistSiteConfig()
-    bridge = UnityBridge(site)
+    tcp = TcpUnityBridge(site) if site.unity_transport == "tcp" else None
+    bridge = tcp or UnityBridge(site)
     executor = UnistA2AExecutor(site, bridge)
     card = build_agent_card(agent)
     handler = DefaultRequestHandlerV2(agent_executor=executor, task_store=InMemoryTaskStore(), agent_card=card)
@@ -271,7 +287,7 @@ def create_unist_app(
     def health_data() -> dict[str, Any]:
         return {
             "status": "ok", "agent": agent.name, "capabilities": agent.capabilities, "unity": bridge.health(),
-            "machine_run_allowed": site.allow_machine_run,
+            "machine_run_allowed": site.allow_machine_run and tcp is None,
         }
 
     async def health(_: Request) -> JSONResponse:
@@ -290,11 +306,16 @@ def create_unist_app(
 
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
-        app.state.kafka_worker = await start_worker("unist_task", agent, kafka, handler, card, health_data)
+        app.state.kafka_worker = None
+        if tcp:
+            await tcp.start()
         try:
+            app.state.kafka_worker = await start_worker("unist_task", agent, kafka, handler, card, health_data)
             yield
         finally:
             executor.closing = True
+            if tcp:
+                await tcp.close()
             if app.state.kafka_worker is not None:
                 await app.state.kafka_worker.close()
             await handler.aclose()
@@ -302,8 +323,10 @@ def create_unist_app(
     app = Starlette(
         routes=[
             Route("/health", health, methods=["GET"]),
-            Route("/bridge/job", bridge_job, methods=["GET"]),
-            Route("/bridge/report", bridge_report, methods=["POST"]),
+            *([] if tcp else [
+                Route("/bridge/job", bridge_job, methods=["GET"]),
+                Route("/bridge/report", bridge_report, methods=["POST"]),
+            ]),
             *create_agent_card_routes(card),
             *create_rest_routes(handler, path_prefix=agent.a2a.path_prefix),
         ],

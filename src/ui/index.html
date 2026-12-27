@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/dashboard/assets/styles.css">
   <link rel="stylesheet" href="/dashboard/assets/monitor.css">
   <script src="/dashboard/assets/path.js" defer></script>
+  <script src="/dashboard/assets/flow.js" defer></script>
   <script src="/dashboard/assets/app.js" defer></script>
 </head>
 <body class="monitor">
@@ -23,6 +24,7 @@
   </aside>
 
   <main id="overview">
+    <div class="film-banner"><strong>갠트리 통합 시연</strong><span id="film-mode"></span><span id="film-id"></span></div>
     <header class="topbar"><div class="breadcrumb">Workspace <span>/</span><strong>에이전트 통신</strong></div><div class="topbar-right"><button id="presentation" class="secondary-button" type="button">시연 보기</button><span id="unity-live" class="runtime-pill">Unity 확인 중</span><span id="live" class="live connecting"><i></i>연결 중</span><button id="refresh" class="icon-button" title="연결 상태 새로고침" aria-label="연결 상태 새로고침">↻</button></div></header>
     <div class="content">
       <div class="page-heading"><div><div class="eyebrow">AGENT-TO-AGENT OBSERVABILITY</div><h1>에이전트 통신</h1><p>Supervisor, 중앙대, 성균관대의 실제 요청과 결과를 확인합니다.</p></div><div class="heading-note"><span class="small-dot"></span>계획 생성 모드 <span class="mono">plan_only</span></div></div>
@@ -37,6 +39,22 @@
 
       <div class="upper-grid">
         <section class="panel network-panel" aria-label="에이전트 연결 구조">
+          <div id="flow" hidden>
+            <div class="flow-head">
+              <div class="flow-now" role="status"><span id="flow-label">현재 담당</span><strong id="flow-owner"></strong><span id="flow-action"></span></div>
+              <span id="flow-run"></span><div id="flow-controls"></div>
+            </div>
+            <div id="flow-exchange" hidden>
+              <div class="flow-route">
+                <div><small>보낸 쪽</small><strong id="flow-from"></strong></div>
+                <div class="flow-link"><span id="flow-channel"></span><i aria-hidden="true"></i></div>
+                <div><small>받는 쪽</small><strong id="flow-to"></strong></div>
+              </div>
+              <div class="flow-body"><div class="flow-caption"><span id="flow-kind"></span><time id="flow-time"></time><span id="flow-topic"></span></div><strong id="flow-payload"></strong></div>
+            </div>
+            <div id="flow-command" hidden></div>
+            <div id="flow-history" role="group" aria-label="기관별 요청과 최종 응답 기록" hidden></div>
+          </div>
           <div class="panel-header"><h2>에이전트 네트워크</h2><div class="network-tools"><span class="flow-legend"><i class="request-key"></i>요청 <i class="response-key"></i>응답</span><button id="follow-live" class="secondary-button" type="button" aria-pressed="true">실시간 따라가기 ON</button></div></div>
           <div class="communication-summary" aria-live="polite"><div id="current-activity" class="activity"><span>선택한 작업 · 현재 처리</span><strong id="activity-agent">작업 대기</strong><small id="activity-detail">새 작업을 실행해 주세요.</small></div><div id="latest-response" class="latest-response"><span>최근 Agent 응답</span><strong id="response-agent">응답 대기</strong><small id="response-detail">실제 수신한 Agent 이름과 시각을 표시합니다.</small></div></div>
           <div class="diagram">
@@ -65,7 +83,12 @@
             <dialog id="launch-settings" class="launch-settings" aria-labelledby="settings-title">
             <div class="settings-heading"><div><h2 id="settings-title">작업 입력 설정</h2><p>선택한 Agent와 기능에 전달할 입력입니다.</p></div><button id="close-settings" type="button" class="secondary-button">설정 완료</button></div>
             <label for="part">부품 ID</label><input id="part" name="part" value="skku/workpiece_01" maxlength="200" spellcheck="false">
+            <div class="form-row" id="cau-options" hidden>
+              <div id="cau-priority"><label for="cau-objective">데모 선택 기준</label><select id="cau-objective"><option value="">요청문에서 판단</option><option value="quality">품질 우선</option><option value="balanced">균형</option><option value="productivity">생산성 우선</option></select></div>
+              <div><label for="cau-thread">대화 ID (선택)</label><input id="cau-thread" maxlength="128" placeholder="비워 두면 새 대화"></div>
+            </div>
             <fieldset id="path-input" class="path-input" hidden disabled>
+              <button type="button" class="secondary-button" id="load-al6061" hidden>AL6061 시연값 불러오기</button>
               <div class="form-row"><div><label for="material">재질</label><input id="material" value="AL6061" maxlength="100"></div><div><label for="execution-mode">실행 방식</label><select id="execution-mode"><option value="unity_simulation" selected>트윈에서만 실행</option><option id="machine-option" value="machine_dry_run" disabled>실제 장비 비접촉 실행</option></select></div></div>
               <div class="form-row four"><div><label for="x-min">X 시작 (mm)</label><input id="x-min" type="number" step="any" required></div><div><label for="x-max">X 끝 (mm)</label><input id="x-max" type="number" step="any" required></div><div><label for="y-min">Y 시작 (mm)</label><input id="y-min" type="number" step="any" required></div><div><label for="y-max">Y 끝 (mm)</label><input id="y-max" type="number" step="any" required></div></div>
               <div class="form-row"><div><label for="step-over">줄 간격 (mm)</label><input id="step-over" type="number" step="any" min="0.1" value="5" required></div><div><label for="approach">접근 높이 (mm)</label><input id="approach" type="number" step="any" min="1" value="10" required></div></div>
@@ -85,6 +108,12 @@
         <div class="execution-heading"><div><h2>선택한 작업의 실행 결과</h2><p id="execution-route">Supervisor → 성균관대 → Twinverse → Unity</p></div><div class="execution-actions"><strong id="execution-status">작업 대기</strong><button id="cancel-run" type="button" class="secondary-button danger" hidden>작업 중지</button></div></div>
         <div id="execution-stages" class="execution-stages"></div>
         <div id="execution-facts" class="execution-facts">새 작업을 실행하면 경로 발행과 Unity 확인 결과가 표시됩니다.</div>
+        <details id="cau-demo-result" hidden>
+          <summary id="cau-decision"></summary>
+          <p id="cau-limits"></p>
+          <p id="cau-excluded"></p>
+          <table aria-label="중앙대 합성 가공 조건 후보"><thead><tr><th>후보</th><th>회전수 (rpm)</th><th>이송 (mm/min)</th><th>깊이 (mm)</th><th>칩 부하 (mm/날)</th><th>Ra (µm)</th><th>MRR (mm³/min)</th></tr></thead><tbody id="cau-rows"></tbody></table>
+        </details>
         <section id="cau-result" class="cau-result" aria-label="공정 계획 결과와 로봇 입력 연결" hidden>
           <div class="cau-result-heading"><strong id="cau-result-title">중앙대 공정 계획</strong><div id="cau-operations" class="cau-operations"></div><span id="cau-estimate" class="cau-estimate"></span><button id="show-cau-plan" type="button" class="secondary-button">공정 상세</button></div>
           <div id="cau-handoff" class="cau-handoff"><span class="handoff-field">CAU · machine_id <code id="cau-machine"></code></span><span id="handoff-arrow" class="handoff-arrow">→ Supervisor 변환 →</span><span class="handoff-field">SKKU · destination <code id="skku-destination"></code></span><strong id="handoff-status"></strong></div>
@@ -101,5 +130,14 @@
     </div>
   </main>
   <div id="toast" class="toast" role="status" hidden></div>
+            <span id="site-mode" hidden></span>
+            <button id="visit-check" type="button" class="secondary-button" hidden>Kafka 점검</button>
+  <dialog id="visit-status" class="launch-settings" aria-labelledby="visit-title">
+    <div class="settings-heading"><h2 id="visit-title">촬영 전 통신 점검</h2>
+      <button type="button" class="secondary-button" id="visit-close">닫기</button></div>
+    <p id="visit-message" role="status"></p>
+    <div id="visit-results"></div>
+    <button type="button" class="secondary-button" disabled id="visit-download">점검 기록 저장</button>
+  </dialog>
 </body>
 </html>

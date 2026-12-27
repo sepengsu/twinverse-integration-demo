@@ -174,6 +174,7 @@ def create_supervisor_app(
         if hub is not None:
             await hub.link.start()
         try:
+            await dashboard.camera.start()
             yield
         finally:
             await dashboard.close()

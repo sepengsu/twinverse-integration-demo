@@ -153,6 +153,7 @@ class WorkflowRequest(BaseModel):
 
     schema_version: str = "1.0"
     request_id: str | None = None
+    thread_id: str | None = Field(default=None, min_length=1, max_length=128)
     global_task_id: str = Field(min_length=1)
     goal: str = Field(min_length=1)
     workflow_mode: Literal["direct", "process_then_robot", "process_path_execution"] = "direct"

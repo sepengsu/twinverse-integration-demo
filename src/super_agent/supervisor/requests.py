@@ -8,12 +8,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_shared.config import UnistLimits, UnistSiteConfig
+from cau.backend import CauBackendError
 from cau.contracts import (
     EquipmentSelectionRequest,
     ProcessInformationRequest,
     ProcessPlanArtifact,
     ProcessPlanningRequest,
 )
+from cau.plan_b import LIMIT_COLUMNS, violations
 from skku.models import RobotTaskInput, RobotTaskRequest
 from skku.surface_path import SurfacePathArtifact, SurfacePathInput, SurfacePathRequest, SurfaceRegion
 from super_agent.supervisor.workflow import PathExecutionInput, WorkflowRequest
@@ -48,13 +50,18 @@ def build_direct_request(request: WorkflowRequest, *, default_source: str) -> di
     model = models.get(request.capability)
     if model is not None:
         values = dict(request.input)
+        if request.thread_id:
+            values["thread_id"] = request.thread_id
         if request.capability != "process_information":
             if request.part_id:
                 values.setdefault("part_id", request.part_id)
             values["constraints"] = {**request.constraints, **values.get("constraints", {})}
         if request.capability == "process_planning":
             values.setdefault("requested_machine_id", request.requested_machine_id or request.destination)
-        return model.model_validate({**values, **correlation}).model_dump(mode="json")
+            values["constraints"].setdefault("goal", request.goal)
+        if request.capability == "process_information":
+            values.setdefault("topic", request.goal)
+        return model.model_validate({**values, **correlation}).model_dump(mode="json", exclude_none=True)
 
     # 아직 전용 형식이 없는 기능은 원본 입력을 전달합니다.
     # 요청 ID와 기능 이름은 사용자 입력보다 Supervisor 값이 우선합니다.
@@ -138,14 +145,65 @@ def process_request(request: WorkflowRequest, site: UnistSiteConfig) -> dict[str
     """T1. 장비 한계를 함께 보내 중앙대가 범위 안의 조건을 고를 수 있게 합니다."""
     options = PathExecutionInput.model_validate(request.input)
     limits = site.limits
+    device = request.constraints.get("equipment_limits", {})
+    if not isinstance(device, dict):
+        raise TransformationInputError("equipment_limits에는 장비 한계를 객체로 지정하세요.")
+    device = dict(device)
+    for key, maximum in (("max_feed_mm_min", limits.max_feed_mm_min), ("max_spindle_rpm", limits.max_spindle_rpm)):
+        bound = device.get(key, maximum)
+        if type(bound) not in (int, float) or not 0 <= bound < math.inf:
+            raise TransformationInputError(f"{key} 값이 잘못되었습니다.")
+        device[key] = min(maximum, bound)
     return ProcessPlanningRequest(
         request_id=f"REQ-PP-{request.global_task_id}", global_task_id=request.global_task_id, part_id=request.part_id,
         material=options.material, requested_machine_id=request.requested_machine_id or site.robot_id,
+        thread_id=request.thread_id,
         constraints={
             **request.constraints, "goal": request.goal,
-            "equipment_limits": {"max_feed_mm_min": limits.max_feed_mm_min, "max_spindle_rpm": limits.max_spindle_rpm},
+            "equipment_limits": device,
         },
-    ).model_dump(mode="json")
+    ).model_dump(mode="json", exclude_none=True)
+
+
+def validate_cau_report(plan: ProcessPlanArtifact, request: WorkflowRequest, site: UnistSiteConfig) -> None:
+    """CAU가 선택한 행과 실제 경로 입력을 대조합니다. 합성 조건은 모의 실행만 허용합니다."""
+    report = plan.cau_report
+    if report is None:
+        return
+    thread_id = request.thread_id or (request.input.get("thread_id") if request.workflow_mode == "direct" else None)
+    if report.thread_id != (thread_id or request.global_task_id):
+        raise TransformationInputError("중앙대 응답의 thread_id가 요청과 다릅니다.")
+    if report.metadata.get("demo") is not True:
+        return
+    if request.workflow_mode == "process_path_execution":
+        if PathExecutionInput.model_validate(request.input).execution_mode != "unity_simulation":
+            raise TransformationInputError("중앙대 데모의 합성 조건은 트윈 시뮬레이션에만 사용할 수 있습니다.")
+        if plan.machine_id != site.robot_id or plan.request_id != f"REQ-PP-{request.global_task_id}":
+            raise TransformationInputError("중앙대 응답의 장비 또는 공정 요청 ID가 다릅니다.")
+    rows = report.table.get("rows")
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict) or len(plan.operations) != 1:
+        raise TransformationInputError("중앙대 데모 후보표 또는 공정 단계가 잘못되었습니다.")
+    selected = rows[0]
+    params = plan.operations[0].parameters
+    if not selected.get("candidate") or selected["candidate"] != report.metadata.get("selected") or any(
+        selected.get(k) != params.get(k) for k in ("candidate", *LIMIT_COLUMNS.values())
+    ):
+        raise TransformationInputError("중앙대 선택 후보와 전달된 공정 조건이 다릅니다.")
+    if request.workflow_mode == "process_path_execution":
+        for key, bound in (("spindle_speed_rpm", site.limits.max_spindle_rpm), ("feed_rate_mm_min", site.limits.max_feed_mm_min)):
+            value = _positive(selected.get(key))
+            if value is None or value > bound:
+                raise TransformationInputError("중앙대 데모 조건이 UNIST 장비 한계를 벗어났습니다.")
+    if report.metadata.get("engine") == "rules":
+        limits = report.metadata.get("applied_limits")
+        if not isinstance(limits, dict):
+            raise TransformationInputError("중앙대 데모의 적용 조건이 없습니다.")
+        try:
+            failures = violations(selected, limits)
+        except CauBackendError as exc:
+            raise TransformationInputError(str(exc)) from exc
+        if failures:
+            raise TransformationInputError("중앙대 데모의 선택 후보가 제약을 위반했습니다. " + ", ".join(failures))
 
 
 def machining_conditions(plan: ProcessPlanArtifact, limits: UnistLimits) -> MachiningConditions:

@@ -36,7 +36,7 @@ class KafkaRequestReply:
     def __init__(self, config: KafkaTransportConfig) -> None:
         self.config = config
         self.link = KafkaLink(config, config.reply_topic, self._deliver)
-        self._waiting: dict[str, Replies] = {}
+        self._waiting: dict[str, tuple[KafkaRequestEnvelope, Replies]] = {}
 
     def _deliver(self, raw: bytes | None) -> None:
         try:
@@ -44,8 +44,15 @@ class KafkaRequestReply:
         except ValueError as exc:
             logger.warning("읽을 수 없는 답장을 건너뜁니다: %s", exc)
             return
-        if reply.correlation_id in self._waiting:
-            self._waiting[reply.correlation_id].put_nowait(reply)
+        pending = self._waiting.get(reply.correlation_id)
+        if pending is None:
+            return
+        request, queue = pending
+        if (reply.source_agent != request.target_agent or reply.global_task_id != request.global_task_id
+                or reply.request_id != request.request_id or (request.operation == "ping") != (reply.agent is not None)):
+            logger.warning("요청과 기관, 작업 번호, 요청 번호 또는 응답 종류가 달라 제외했습니다 (%s).", request.request_id)
+            return
+        queue.put_nowait(reply)
 
     def request(self, endpoint: AgentEndpoint, request_id: str, global_task_id: str, capability: str, **content: Any) -> KafkaRequestEnvelope:
         return KafkaRequestEnvelope(
@@ -55,7 +62,8 @@ class KafkaRequestReply:
 
     @contextmanager
     def replies(self, request: KafkaRequestEnvelope) -> Iterator[Replies]:
-        self._waiting[request.correlation_id] = queue = Replies()
+        queue = Replies()
+        self._waiting[request.correlation_id] = (request, queue)
         try:
             yield queue
         finally:
@@ -123,7 +131,7 @@ class KafkaA2AClient:
             if observer is not None and final:
                 observer("kafka_reply", {"topic": config.reply_topic, "body": reply.model_dump(mode="json", exclude_none=True)})
             elif observer is not None and now != seen:
-                observer("task_progress", task_progress(task))
+                observer("task_progress", {**task_progress(task), "topic": config.reply_topic})
             if final:
                 return task
             seen = now

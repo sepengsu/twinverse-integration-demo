@@ -93,7 +93,8 @@ async def unist_site(
     """UNIST Agent와 가짜 Unity를 켭니다."""
     port = port or free_port()
     agent = unist_agent(port, **agent_extra)
-    app = create_unist_app(agent, UnistSiteConfig.model_validate(site or {}), kafka)
+    # 이 fixture는 /bridge/job, /bridge/report를 쓰는 기존 HTTP 대역 전용입니다.
+    app = create_unist_app(agent, UnistSiteConfig.model_validate({**(site or {}), "unity_transport": "http"}), kafka)
     async with serve(app, port):
         fake = asyncio.create_task(FakeUnity(agent.a2a.base_url_string(), decide, speed=speed, interval=0.02).run()) if unity else None
         try:

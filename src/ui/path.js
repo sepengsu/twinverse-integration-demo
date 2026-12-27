@@ -16,7 +16,8 @@ function pathState(current) {
   // 짧게 지나간 단계는 진행 상태로 오지 않을 수 있어, 가장 멀리 간 단계로 판단합니다.
   const reached = Math.max(-1, ...[...progress.map(item => item.phase), ...Object.keys(result?.timestamps || {})].map(phase => phaseOrder.indexOf(phase)));
   return {
-    conditions:artifacts.machining_conditions, practice:artifacts.process_plan?.deterministic === true, path:artifacts.surface_path, result, last,
+    conditions:artifacts.machining_conditions, practice:artifacts.process_plan?.deterministic === true,
+    demo:artifacts.process_plan?.cau_report?.metadata?.demo === true, path:artifacts.surface_path, result, last,
     machine:current?.request?.input?.execution_mode === "machine_dry_run",
     status:name => nodes.find(node => node.capability === name)?.status || "pending",
     passed:phase => reached >= phaseOrder.indexOf(phase),
@@ -27,17 +28,19 @@ function pathState(current) {
 
 function pathLabel(current) {
   const run = pathState(current), {result} = run;
+  if (result?.stop_confirmed === false) return "정지 미확인 · 현장에서 확인하세요";
   if (current.status === "working") {
     if (run.status("process_planning") === "working") return "중앙대 답을 기다리는 중";
     if (run.status("surface_path_planning") === "working") return "경로 계산 중";
     return run.last?.phase === "running" ? (run.machine ? "장비 지령 중" : "트윈 실행 중") : phaseText[run.last?.phase] || "UNIST에 요청 중";
   }
   if (current.status === "completed") {
+    if (run.demo) return result?.executor === "fake_unity" ? "통합 시연 완료 · 모의 실행기" : "통합 시연 완료 · Unity 트윈";
     const pretend = [run.practice && "중앙대 답", result?.executor === "fake_unity" && "Unity"].filter(Boolean);
     if (result?.machine_motion === "commanded") return "장비 지령 완료 · 현장 확인 필요";
     return pretend.length ? `연습 완료 (${pretend.map(name => `${name} 아님`).join(", ")})` : "트윈 실행 완료";
   }
-  if (current.status === "failed" && run.status("process_planning") === "failed") return "멈춤 · 중앙대 답 없음";
+  if (current.status === "failed" && run.status("process_planning") === "failed") return "멈춤 · 중앙대 공정조건 확인 필요";
   if (result?.status === "rejected_by_operator") return "작업자 거절";
   return statusLabel[current.status] || current.status;
 }
@@ -49,22 +52,24 @@ function pathStages(run) {
   const step = (done, active, text, wait) => done ? ["done",text] : working && active ? ["active",wait] : ended && active && execution !== "blocked" ? ["failed","멈춤"] : [ended ? "skipped" : "pending", ended ? "실행 안 함" : "대기"];
   const at = phase => result?.timestamps?.[phase] ? time(result.timestamps[phase]) : "완료";
   return [
-    ["공정조건", ...planned(run.status("process_planning"), conditions ? `${run.practice ? "연습용 " : ""}S${digits(conditions.spindle_speed_rpm)} · F${digits(conditions.feed_rate_mm_min)}` : "받음")],
+    ["공정조건", ...planned(run.status("process_planning"), conditions ? `${run.practice && !run.demo ? "연습용 " : ""}S${digits(conditions.spindle_speed_rpm)} · F${digits(conditions.feed_rate_mm_min)}` : "받음")],
     ["가공 경로", ...planned(run.status("surface_path_planning"), path ? `${path.pass_count ? `${path.pass_count}줄` : `점 ${path.targets.length}개`} · ${digits(path.path_length_mm)} mm` : "받음")],
     ["도달 검사", ...step(passed("waiting_approval"), !passed("waiting_approval"), "통과", "Unity에서 검사 중")],
-    ["작업자 승인", ...step(passed("approved"), passed("waiting_approval"), at("approved"), "Unity 화면에서 승인 대기")],
+    ["작업자 승인", ...step(passed("approved"), passed("waiting_approval"), at("approved"), "UNIST PC에서 승인 대기")],
     [run.machine ? "실제 장비 지령" : "트윈 실행", ...step(passed("completed"), passed("approved"), `${digits(result?.executed_seconds, 1)}초`, `${digits(run.ratio * 100)}%`)],
   ];
 }
 
 function renderPathExecution(current) {
   const run = pathState(current), {conditions} = run;
+  $("film-id").textContent = current?.global_task_id || "작업 대기";
   $("execution-status").textContent = current ? pathLabel(current) : "작업 대기";
   $("execution-status").classList.toggle("failed", current?.status === "failed");
   $("execution-route").textContent = "중앙대 공정조건 → 성균관대 가공 경로 → UNIST 작업자 승인 → 실행";
   $("execution-stages").innerHTML = pathStages(run).map(([name,state,text], i) => `<div class="execution-step ${state}"><span>${state === "done" ? "✓" : i + 1}</span><strong>${name}</strong><small>${escapeHtml(text)}</small></div>`).join("");
   $("preview-progress").style.width = `${Math.round(run.ratio * 100)}%`;
   const facts = [];
+  if (run.result) facts.push(["최종 오차", finalError(run.result)], ["정지 판정", stopSummary(run.result)]);
   if (conditions) facts.push(["조건 출처", conditions.source], ...conditions.adjustments.map(text => ["조정", text]));
   if (run.message) facts.push([current.status === "failed" ? "이유" : "상태", run.message]);
   $("execution-facts").innerHTML = facts.length ? facts.map(([name,text]) => `<span><b>${name}</b> ${escapeHtml(text)}</span>`).join("") : current ? "중앙대에 공정조건을 요청했습니다." : "작업을 실행하면 단계마다 결과가 표시됩니다.";
@@ -72,31 +77,67 @@ function renderPathExecution(current) {
   $("cancel-run").hidden = current?.status !== "working";
 }
 
+function renderCauDecision(report) {
+  const meta = report?.metadata, rows = report?.table?.rows;
+  const view = $("cau-demo-result");
+  view.hidden = !meta?.demo;
+  if (view.hidden) return;
+  const planning = Array.isArray(rows) && rows.length > 0;
+  $("cau-limits").textContent = planning && meta.limits_text ? "적용 조건  " + meta.limits_text : "";
+  $("cau-excluded").textContent = Object.entries(meta.excluded || {}).map(([id, reasons]) =>
+    "제외 " + id + " · " + reasons.join(", ")).join("\n");
+  $("cau-rows").closest("table").hidden = !planning;
+  if (!planning) {
+    $("cau-decision").textContent = "중앙대 데모 · " + (report.messages.at(-1)?.content || "조회 완료");
+    $("cau-rows").replaceChildren();
+    return;
+  }
+  $("cau-decision").textContent = `합성 데이터 · 후보 ${meta.selected} 선택 · ${meta.reason} (후보 ${rows.length}개)`;
+  $("cau-rows").innerHTML = rows.map(row => {
+    const selected = row.candidate === meta.selected;
+    const values = [row.spindle_speed_rpm, row.feed_rate_mm_min, row.depth_mm, row.chip_load_mm_tooth, row.ra_um, row.mrr_mm3_min];
+    return `<tr class="${selected ? "selected" : ""}"><th>${escapeHtml(row.candidate)}${selected ? " ✓" : ""}</th>${values.map(value => `<td>${digits(value, 4)}</td>`).join("")}</tr>`;
+  }).join("");
+}
+
 /** 연결된 기관이 무엇으로 답하는지 카드에 적습니다. */
 function renderSiteCards() {
   const health = id => agents.find(agent => agent.id === id)?.health || {};
   const cau = health("cau_process"), unity = health("unist_task").unity;
-  const source = {dummy:"연습용 숫자",llm:"LLM Agent"}[cau.backend];
+  const source = {dummy:"연습용 숫자",demo:"규칙 기반 · 합성 데이터",llm:"LLM Agent"}[cau.backend];
+  $("load-al6061").hidden = cau.backend !== "demo";
   document.querySelector("#agent-cau_process .agent-role").textContent = `공정조건${source ? ` · ${source}` : ""}`;
   document.querySelector("#agent-skku_robot .agent-role").textContent = "가공 경로 계산";
-  document.querySelector("#agent-unist_task .agent-role").textContent = unity ? unity.instances > 1 ? "Unity 두 개가 켜져 있음" : unity.connected ? `${unity.executor === "fake_unity" ? "연습용 가짜 Unity" : "Unity"} 연결됨` : "Unity에서 Play를 누르세요" : "Unity 트윈 · 작업자 승인";
+  document.querySelector("#agent-unist_task .agent-role").textContent = unity ? unity.instances > 1 ? "실행기 중복 연결" : unity.connected ? `${unity.executor === "fake_unity" ? "모의 실행기" : "Unity"} 연결됨` : "Unity에서 Play를 누르세요" : "Unity 트윈 · 작업자 승인";
   $("unity-live").textContent = unity?.connected ? (unity.executor === "fake_unity" ? "연습용 가짜 Unity" : "UNIST Unity 연결됨") : "UNIST Unity 대기";
   $("unity-live").classList.toggle("connected", Boolean(unity?.connected));
-  $("machine-option").disabled = !health("unist_task").machine_run_allowed;
-  $("machine-option").textContent = `실제 장비 비접촉 실행${health("unist_task").machine_run_allowed ? "" : " (UNIST에서 막아 둠)"}`;
+  if (unity?.transport === "tcp" && unity.connected) {
+    $("unity-live").textContent = unity.executor === "fake_unity" ? "TCP 모의 실행기 연결됨" : "UNIST Unity · TCP 연결됨";
+  }
+  $("machine-option").disabled = cau.backend === "demo" || !health("unist_task").machine_run_allowed;
+  if ($("machine-option").disabled) $("execution-mode").value = "unity_simulation";
+  $("film-mode").textContent = unity?.executor === "fake_unity" ? "모의 실행" : unity?.connected ? "Unity 트윈" : "연결 확인 중";
+  $("machine-option").textContent = "실제 장비 비접촉 실행" + (cau.backend === "demo" ? " (데모에서 사용 불가)" : health("unist_task").machine_run_allowed ? "" : " (UNIST에서 막아 둠)");
 }
 
 function pathNodeText(id, current) {
   const run = pathState(current), {conditions, path} = run;
   if (id === "cau_process" && conditions) return `추천 S${digits(conditions.recommended.spindle_speed_rpm)} · F${digits(conditions.recommended.feed_rate_mm_min)}`;
   if (id === "skku_robot" && path) return `경로 ${digits(path.path_length_mm)} mm · 약 ${digits(path.estimated_seconds)}초`;
-  if (id === "cau_process" && run.status("process_planning") === "failed") return "답 없음";
+  if (id === "cau_process" && run.status("process_planning") === "failed") return "공정조건 확인 필요";
   if (["skku_robot","unist_task"].includes(id) && run.status(id === "skku_robot" ? "surface_path_planning" : "task_execution") === "blocked") return "실행 안 함";
   if (id === "unist_task" && run.status("task_execution") !== "pending") return pathLabel(current);
   return null;
 }
 
 // ---- 입력 ----
+document.getElementById("load-al6061").addEventListener("click", () => {
+  const preset = {material:"AL6061", part:"specimen_01", "cau-objective":"", "cau-thread":"",
+    "x-min":-4, "x-max":4, "y-min":0, "y-max":5, "step-over":5, approach:10,
+    "execution-mode":"unity_simulation", goal:"AL6061 가공 조건을 비교하고 왕복 경로를 트윈에서 시연합니다."};
+  for (const [id, value] of Object.entries(preset)) $(id).value = value;
+});
+
 function fillPathForm() {
   const {limits} = site;
   for (const [id, value] of [["x-min",limits.x_min_mm],["x-max",limits.x_max_mm],["y-min",limits.y_min_mm],["y-max",limits.y_max_mm]]) {
@@ -122,12 +163,21 @@ function pathTrace(current) {
   for (const {kind, data} of selectedEvents()) if (kind === "task_progress" && data?.trace?.length) { points.splice(data.trace_offset); points.push(...data.trace); }
   return points;
 }
+function finalError(result) {
+  return result.final_error_mm == null ? "측정값 없음" : `${digits(result.final_error_mm, 4)} mm`;
+}
+function stopSummary(result) {
+  if (result.stop_confirmed == null) return result.operator_approved === false ? "실행 전 종료" : "확인 불가";
+  const label = result.stop_confirmed ? "확인" : "미확인 · 현장 확인 필요";
+  return `${label} · 대기점 ${digits(result.pending_after_stop)}개 · ${digits(result.rpm_after_stop, 4)} rpm`;
+}
 function pathRows(current) {
   const {conditions, path, result} = pathState(current), rows = [];
   const change = (from, to, unit) => from === to ? `${digits(to)} ${unit}` : `${digits(from)} → ${digits(to)} ${unit}`;
   if (conditions) rows.push(["이송속도", change(conditions.recommended.feed_rate_mm_min, conditions.feed_rate_mm_min, "mm/min")], ["스핀들", change(conditions.recommended.spindle_speed_rpm, conditions.spindle_speed_rpm, "rpm")]);
   if (path) rows.push(["경로 길이", `${digits(path.path_length_mm, 1)} mm`], ["예상 시간", `${digits(path.estimated_seconds, 1)}초`]);
   if (result) rows.push(
+    ["최종 오차", finalError(result)], ["정지 판정", stopSummary(result)],
     ["실행 시간", result.executed_seconds == null ? "—" : `${digits(result.executed_seconds, 1)}초`],
     ["계획과 최대 차이", result.max_deviation_mm == null ? "—" : `${digits(result.max_deviation_mm, 3)} mm`],
     ["관절 여유", result.min_joint_margin_deg == null ? "—" : `${digits(result.min_joint_margin_deg, 1)}°`],
@@ -145,10 +195,13 @@ function renderPathView(current) {
   $("path-legend").hidden = !plan.length;
   if (!plan.length || !width || !height) { box.innerHTML = '<p class="path-empty">성균관대가 경로를 보내면 여기에 그려집니다.</p>'; return; }
 
-  const limits = site?.limits, spots = [...plan, ...trace.map(point => point.slice(1))];
+  const focus = document.body.classList.contains("presentation");
+  document.querySelector(".limit-key").parentElement.hidden = focus;
+  const limits = focus ? null : site?.limits, spots = [...plan, ...trace.map(point => point.slice(1))];
   const xs = spots.map(point => point[0]), ys = spots.map(point => point[1]);
   if (limits) { xs.push(limits.x_min_mm, limits.x_max_mm); ys.push(limits.y_min_mm, limits.y_max_mm); }
   const low = [Math.min(...xs), Math.min(...ys)], high = [Math.max(...xs), Math.max(...ys)];
+  if (focus) for (let i=0;i<2;i++) {low[i]-=1;high[i]+=1;}
   const pad = {left:44,right:14,top:22,bottom:34}, span = [Math.max(high[0]-low[0],1), Math.max(high[1]-low[1],1)];
   const scale = Math.min((width-pad.left-pad.right)/span[0], (height-pad.top-pad.bottom)/span[1]);
   if (scale <= 0) return;

@@ -18,6 +18,7 @@ import httpx
 from agent_shared.config import CauLlmConfig
 from cau.backend import CauBackendError
 from cau.contracts import (
+    CauReport,
     EquipmentSelectionArtifact,
     EquipmentSelectionRequest,
     OperationStep,
@@ -26,9 +27,8 @@ from cau.contracts import (
     ProcessPlanArtifact,
     ProcessPlanningRequest,
 )
+from cau.plan_b import FEED, SPINDLE, build_message, demo_plan, last_text
 
-
-SPINDLE, FEED = "spindle_speed_rpm", "feed_rate_mm_min"
 # 표의 열 이름. 띄어쓰기, 밑줄, 대소문자, 괄호 안의 단위는 빼고 적습니다.
 NAMES = {
     SPINDLE: ("spindlespeedrpm", "spindlespeed", "spindle", "rpm", "n", "s", "주축회전수", "스핀들속도", "스핀들회전수", "스핀들", "회전수"),
@@ -45,7 +45,11 @@ class LlmCauBackend:
         self.config = config
 
     async def create_process_plan(self, request: ProcessPlanningRequest) -> ProcessPlanArtifact:
-        answer = await self._ask(request.global_task_id, build_message(request))
+        thread_id = request.thread_id or request.global_task_id
+        answer = await self._ask(thread_id, build_message(request))
+        # Plan B 단독 시험 서버를 연결해도 합성 데이터를 실제 LLM 결과로 표시하지 않습니다.
+        if isinstance(answer.get("metadata"), dict) and answer["metadata"].get("demo") is True:
+            return demo_plan(request, CauReport.model_validate({**answer, "thread_id": thread_id}))
         rows = table_rows(answer.get("table"))
         found = [conditions for row in rows if (conditions := read_conditions(row))]
         if not found:
@@ -92,19 +96,6 @@ class LlmCauBackend:
         return answer
 
 
-def build_message(request: ProcessPlanningRequest) -> str:
-    """중앙대 Agent에 보내는 질문. 장비 한계를 함께 알려 범위 안의 조건을 요청합니다."""
-    limits = request.constraints.get("equipment_limits") or {}
-    lines = [
-        str(request.constraints.get("goal") or "가공 조건을 추천해 주세요."),
-        f"부품: {request.part_id}",
-        f"재질: {request.material}" if request.material else "",
-        "스핀들 회전수(rpm)와 이송속도(mm/min)를 표로 추천해 주세요.",
-        f"장비 한계: 스핀들 {limits['max_spindle_rpm']:g} rpm 이하, 이송 {limits['max_feed_mm_min']:g} mm/min 이하" if limits else "",
-    ]
-    return "\n".join(line for line in lines if line)
-
-
 def read_conditions(row: Mapping[str, Any]) -> dict[str, float]:
     """표 한 줄에서 회전수와 이송속도를 찾습니다. 둘 중 하나라도 없으면 빈 사전입니다."""
     found: dict[str, float] = {}
@@ -144,15 +135,6 @@ def table_rows(table: Any) -> list[dict[str, Any]]:
         if isinstance(table[0], (list, tuple)):
             return [dict(zip(map(str, table[0]), row)) for row in table[1:] if isinstance(row, (list, tuple))]
     return []
-
-
-def last_text(messages: Any) -> str:
-    items = messages if isinstance(messages, list) else [messages]
-    for item in reversed(items):
-        content = item.get("content") if isinstance(item, Mapping) else item
-        if isinstance(content, str) and content.strip():
-            return content.strip()
-    return ""
 
 
 def _split_unit(label: str) -> tuple[str, str]:

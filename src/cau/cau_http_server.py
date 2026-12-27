@@ -5,7 +5,7 @@
     python src/cau/cau_http_server.py 모듈이름:함수이름 --folder C:/중앙대/프로그램/폴더
 
 함수는 thread_id와 message를 받아 messages, metadata, table이 든 dict를 돌려줘야 합니다.
-이 창과 `python -m super_agent.site.run cau` 창을 함께 켜 둡니다. 켜는 순서는 상관없습니다.
+이 창과 `python -m super_agent.site.run cau --aws --configured` 창을 함께 켜 둡니다. 켜는 순서는 상관없습니다.
 """
 
 import argparse

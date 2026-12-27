@@ -36,6 +36,7 @@ class KafkaAgentWorker:
         health: Callable[[], dict[str, Any]],
     ) -> None:
         self.agent_id, self.handler, self.card, self.health = agent_id, handler, card, health
+        self.reply_topic = config.reply_topic
         self.link = KafkaLink(config, topic, self._receive)
         self._context = ServerCallContext()
         self._cancelled: set[str] = set()
@@ -52,6 +53,10 @@ class KafkaAgentWorker:
             request = KafkaRequestEnvelope.model_validate_json(raw or b"")
         except ValueError as exc:
             logger.warning("[%s] 읽을 수 없는 메시지를 건너뜁니다: %s", self.agent_id, exc)
+            return
+        if (request.target_agent != self.agent_id or request.source_agent != "supervisor"
+                or request.reply_topic != self.reply_topic):
+            logger.warning("[%s] 송신자, 수신자 또는 응답 토픽이 달라 요청을 제외했습니다.", self.agent_id)
             return
         if request.operation == "cancel":
             self._cancelled.add(request.request_id)

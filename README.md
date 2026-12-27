@@ -1,5 +1,44 @@
 # Super Agent
 
+## UNIST 갠트리 데모
+
+**기본은 한 PC에서 실행하는 로컬 HTTP입니다.** [설치, 역할별 명령과 시연 순서](START_3PC.md)를 먼저 확인하세요. PowerShell에서 처음 한 번 `.\demo.cmd setup`을 실행합니다.
+
+| 목적 | 실행 명령 | 대시보드와 통신 방식 |
+| --- | --- | --- |
+| 평소 연습 | `.\demo.cmd` | 로컬 HTTP. 세 기관 모두 127.0.0.1, Kafka와 이벤트 복제 꺼짐 |
+| 한 화면에서 실제 Unity 시연 | `.\demo.cmd show`와 새 창에서 `.\demo.cmd show-operator` | [통합 시연](http://127.0.0.1:9010/dashboard/show) 전용 로컬 HTTP, Unity 제어 TCP 9113 |
+| 현장 점검 | 세 PC에서 `.\demo.cmd aws check` | site.env의 KAFKA_BOOTSTRAP_SERVERS에 같은 주소를 넣고 기존 토픽 3개 조회 |
+| 기관 실행 | 중앙대 `.\demo.cmd aws cau`, UNIST `.\demo.cmd aws unist` | 각 PC에서 역할 하나씩 실행 |
+| Unity 승인 | Unity 사본 Play 후 같은 PC 새 창에서 `.\demo.cmd operator` | 두 모드 모두 TCP/JSON 127.0.0.1:9103, 트윈 전용 |
+| 통합 실행 | 메인에서 `.\demo.cmd aws ping` 통과 후 `.\demo.cmd aws main` | 통합 Kafka. 성균관대 경로는 메인의 로컬 HTTP |
+
+[대시보드](http://127.0.0.1:9000/dashboard)에서 입력 설정을 열고 AL6061 시연값을 불러옵니다. 작업 요청 후 UNIST 작업자가 승인합니다. 완료 후 대기점 0개와 0 rpm을 확인합니다. Unity Play와 모든 실행 창을 종료하면 다음 `.\demo.cmd`는 다시 로컬입니다. 설정 파일에 주소가 남아 있어도 기본 실행은 브로커에 접속하지 않습니다.
+
+상태 점검을 기록하려면 `uv run --frozen python -m super_agent.site.check --aws --ping --output check-01.json`을 사용합니다. 실행 중에는 대시보드의 **Kafka 점검 → 점검 기록 저장**을 사용할 수 있습니다. 종료 코드 1은 설정이나 토픽·접속 오류, 2는 기관 응답 누락, 3은 Unity 준비 미확인입니다. 점검은 작업을 제출하지 않습니다.
+
+### 한 PC에서 모의 촬영
+
+Windows에서 Docker Desktop을 Linux 컨테이너 모드로 켜고 저장소 폴더에서 아래 명령을 실행합니다. uv, Chrome 또는 Edge, FFmpeg가 필요합니다. 스크립트가 매번 임시 Kafka를 시작하고 종료할 때 해당 컨테이너를 정리합니다. Edge를 사용하려면 `-Browser msedge`를 덧붙입니다. 결과는 `recordings/visit-날짜-시각`에 저장됩니다. 재촬영 시에도 이전 기록은 유지됩니다.
+
+```powershell
+.\tools\visit_lab.ps1 -Full
+.\tools\visit_lab.ps1 -Capture
+```
+
+#### 시험 전용 브로커를 이미 실행 중인 경우
+
+Python 3.12, uv, Chrome, FFmpeg와 시험 전용 Kafka가 필요합니다. 이 PC에서만 열어 둔 브로커가 `127.0.0.1:29092`를 광고하도록 설정합니다. 리허설은 임시 포트와 세션, `a2a.rehearsal.*` 토픽을 사용합니다. 두 번째 리허설을 동시에 실행하지 않습니다. AWS 주소나 실제 Unity를 사용하지 않습니다.
+
+```powershell
+uv run --frozen --with playwright python tools/rehearse_visit.py --output recordings/check-01 --full
+uv run --frozen --with playwright python tools/rehearse_visit.py --output recordings/take-01 --capture
+uv run --frozen --with playwright python tools/finish_visit.py recordings/take-01
+uv run --frozen python tools/build_visit_bundle.py visit-01.zip
+```
+
+새 출력 경로를 지정합니다. `--full`은 정상 3회, 거절, 중지, 품질 우선을 점검합니다. `--capture`는 자동 승인을 **모의 실행기에서만** 허용하고 두 창을 30초 동안 동시에 캡처합니다. 출력은 1920×1080, 30 fps, 무음입니다. 실제 캡처 빈도는 PC 성능에 따라 달라집니다. 편집본은 30초 녹화 구간 안에서 두 화면을 전환하므로 승인과 복귀가 다 담겼는지 확인하세요. 배포 ZIP에서 실제 환경 설정, 인증 정보, 실행 기록, 영상과 Unity 프로젝트는 제외합니다.
+
 기관별 에이전트를 A2A로 조정하고, 각 에이전트가 독립 MCP 서버에 연결하도록 구성하는 프로젝트입니다.
 
 현재 구현된 범위는 Phase 1, Phase 2, Phase 3입니다.
@@ -21,7 +60,9 @@ src/
   cau/                      # CAU 공정 A2A Agent
   skku/                     # 기존 SKKU 로봇 A2A Agent
   unist/                    # UNIST A2A Agent (작업자 승인, Unity 실행)
-    unity/A2AUnistBridge.cs  # UNIST 갠트리 로봇팔 프로젝트용
+    controller.py            # UNIST 작업 원점, 도달 검사, 승인, 구간 실행과 결과 처리
+    unity_tcp.py             # 같은 PC에서만 TCP/JSON 연결 수락
+    unity/GantryTcpClient.cs # 기존 갠트리 공개 함수를 호출하는 Unity 클라이언트
     unity/A2APathPreview.cs  # Twinverse 장면 로컬 시연용
   super_agent/
     site/                   # PC 역할별 실행
@@ -164,59 +205,75 @@ Phase 3 상세 문서는 `docs/phase3_supervisor_integration.md`에 있습니다
 
 세 기관의 프로그램을 차례로 불러 한 작업으로 잇습니다. 중앙대가 **얼마나 빠르게**, 성균관대가 **어떤 길로**를 정하고, UNIST가 사람의 승인을 받아 움직입니다.
 
+UNIST에서는 **외부 Python 에이전트**가 작업을 관리합니다. Unity와의 통신은 같은 PC의 `127.0.0.1:9103`에서 TCP/JSON으로 처리합니다. [실행 방법과 함수별 매개변수](src/unist/README.md)를 참고하세요.
+
+### 중앙대 데모로 먼저 확인하기
+
+**LLM 없이 중앙대만 시험**하려면 `uv run --frozen python -m cau.demo_agent --example`을 실행합니다. 직접 대화하려면 `--example`을 생략합니다. [입력 예시와 지원 제약](src/cau/README.md)에서 조건 유지와 초기화 방법을 확인할 수 있습니다. AWS Kafka 연동은 위의 세 역할 설정을 유지하세요.
+
+`--demo`는 중앙대의 Plan B 형식을 로컬에서 재현합니다. 중앙대 LLM, 연구용 DB, Unity 프로젝트 없이 **합성 AL6061 시편**의 후보와 선택 근거를 확인할 수 있습니다. 고정값 연습은 기존 `--practice`, 실제 중앙대 연결은 아래 연구용 혼합 구성을 참고합니다.
+
+저장소 폴더의 PowerShell 창 두 개에서 아래 명령을 각각 실행합니다. 로컬 시험 중에는 `UNIST_TRANSPORT=http`와 장비 실행 차단을 유지합니다.
+
+```powershell
+# 첫 번째 창
+$env:UNIST_TRANSPORT = "http"
+$env:UNIST_UNITY_TRANSPORT = "tcp"
+$env:UNIST_ALLOW_MACHINE_RUN = "false"
+uv run --frozen python -m super_agent.site.run main --demo
+
+# 두 번째 창
+uv run --frozen python -m unist.fake_tcp --auto-approve --speed 10
+```
+
+[대시보드](http://127.0.0.1:9000/dashboard)에서 공정조건 → 경로 → UNIST 실행을 고릅니다. 재질은 `AL6061`, 실행 방식은 **트윈에서만 실행**으로 둡니다. 실행 후 합성 데이터 항목을 펼치면 후보표가 보입니다. 두 창은 각각 Ctrl+C로 종료합니다.
+
+| 선택 기준 | `constraints.objective` | 선택 규칙 | 기본 장비 한계에서 선택한 후보 |
+| --- | --- | --- | --- |
+| 품질 우선 | `quality` | 표면 거칠기 Ra 최소 | A · 12,000 rpm · 360 mm/min |
+| 균형 | `balanced` | Ra와 MRR의 개선도를 각각 0~1로 환산해 두 값 중 작은 쪽을 최대화 | B · 12,000 rpm · 480 mm/min |
+| 생산성 우선 | `productivity` | 재료 제거율 MRR 최대 | C · 10,000 rpm · 600 mm/min |
+
+- 기관 간 Supervisor가 작업별 `global_task_id`를 관리합니다. 대화 ID인 `thread_id`를 지정하면 같은 대화에서 이전 재질과 선택 기준을 이어 쓸 수 있습니다. 비워 두면 작업 ID를 사용합니다. 메모리에 대화 128개, 대화당 최근 4회만 보관합니다.
+- 중앙대 내부에서 장비 검색 → 공정 정보 조회 → 조건 최적화 순으로 처리합니다. 직접 실행 기능은 `equipment_selection`, `process_information`, `process_planning`입니다. 작업 결과의 `artifacts.process_plan.cau_report`에 도구 호출과 응답(`messages`), 선택 근거(`metadata`), 후보표(`table`)가 남습니다.
+- Ra 상한, MRR 하한, 절입 깊이·날당 이송량·회전수·이송속도 상한을 먼저 적용합니다. 같은 대화에서는 수치 조건이 유지됩니다. 일치하는 후보가 없거나 합성 조건으로 장비 실행을 요청하면 경로 생성 전에 중단합니다. 선택한 회전수와 이송속도만 경로에 반영합니다. 절입 깊이는 후보 비교용이고 Ra는 가정값입니다.
+- PC를 분리할 때는 [현장 실행 순서](START_3PC.md)에 따라 `.\demo.cmd aws cau`, `.\demo.cmd aws unist`, `.\demo.cmd aws main`으로 실행합니다. `main`과 `main --demo`는 세 기관 모두 로컬 HTTP를 사용합니다.
+
+Plan B만 확인하려면 별도 창에서 `uv run --frozen python -m cau.cau_http_server cau.demo_agent:ask`를 실행합니다. 요청 예시는 아래와 같습니다.
+
+```powershell
+$body = @{thread_id="cau-01"; message="AL6061 시편을 품질 우선으로 가공할 조건을 추천해 주세요."} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8100 -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes($body))
+```
+
 ### 핵심 흐름
 
 | 순서 | 하는 일 | 코드 |
 | --- | --- | --- |
-| 1 | 대시보드에서 **작업 실행**을 누르면 중앙대에 재질과 장비 한계를 보내 회전수와 이송속도를 묻습니다. | `src/cau/llm_adapter.py` |
+| 1 | 대시보드에서 **작업 실행**을 누르면 중앙대에 재질과 장비 한계를 보내 회전수와 이송속도를 묻습니다. | `src/cau/demo_agent.py`, 연구용 `src/cau/llm_adapter.py` |
 | 2 | 답의 표에서 두 값을 읽습니다. UNIST 상한을 넘으면 상한으로 낮추고 그 사실을 결과에 적습니다. | `src/super_agent/supervisor/requests.py`의 `machining_conditions` |
 | 3 | 성균관대가 그 속도로 평면을 왕복하는 경로를 만듭니다. | `src/skku/surface_path.py` |
-| 4 | UNIST 프로그램이 범위를 검사해 Unity에 넘깁니다. Unity가 로봇팔이 닿는지 보고, 사람이 승인하면 움직입니다. | `src/unist/agent_adapter.py`, `bridge.py`, `unity/A2AUnistBridge.cs` |
+| 4 | UNIST 에이전트가 범위와 도달 여부를 검사하고 작업자 승인 후 구간별 명령을 전달합니다. | `src/unist/agent_adapter.py`, `controller.py`, `unity_tcp.py`, `unity/GantryTcpClient.cs` |
 
 이 순서대로 부르는 코드는 `src/super_agent/supervisor/executor.py`입니다. **답이 없으면 그 자리에서 멈추고 이유를 보여 줍니다. 다른 값으로 대신하지 않습니다.**
 
-기관을 부르는 방법은 두 가지이고 `config/unist_visit.yaml`의 `transport`로 정합니다.
+### Python에서 직접 실행하기
 
-- `http`: 메인 PC에서 함께 켜고 바로 부릅니다(성균관대, UNIST).
-- `kafka`: 다른 PC에 있어 AWS 서버를 거쳐 부릅니다(중앙대). 두 PC 모두 서버로 나가는 연결만 하므로 서로의 주소를 몰라도 됩니다. 코드는 `src/agent_shared/kafka_link.py`(연결), `src/agent_shared/kafka_worker.py`(받는 쪽), `src/super_agent/supervisor/kafka_a2a_client.py`(부르는 쪽)입니다.
+`uv run --frozen python -m super_agent.site.run main`과 `main --demo`는 로컬 HTTP로 실행됩니다. `main --practice`는 연습용 고정값을 씁니다. `cau --aws`, `unist --aws`, `main --aws`는 통합 시연에 해당합니다. 기본 시연은 중앙대 합성 데이터와 UNIST TCP 트윈을 사용합니다. 공통 실행기는 각 프로세스에 전송 방식을 전달하므로 기존 환경 변수와 충돌하지 않습니다.
 
-### 켜기
+### 연구용 혼합 구성과 중앙대 LLM
 
-모든 PC에서 한 번만 합니다.
-
-1. [uv](https://docs.astral.sh/uv/getting-started/installation/)를 설치하고 이 저장소를 받습니다. 처음 켤 때 파이썬과 패키지를 내려받으므로 인터넷이 필요합니다.
-2. `site.env.example`을 `site.env`로 복사하고 `KAFKA_BOOTSTRAP_SERVERS`에 AWS 서버 주소를 적습니다. 저장소가 공개되어 있으므로 주소는 이 파일에만 적습니다(Git에 올라가지 않습니다).
-3. Unity가 있는 PC에서는 `src/unist/unity/A2AUnistBridge.cs`를 Unity 프로젝트의 `Assets/A2A` 폴더에 복사합니다.
-
-중앙대 PC에서는 창 두 개를 켭니다. 첫 창은 중앙대 프로그램이 원래 돌아가던 파이썬으로 켭니다. 중앙대 프로그램이 이미 주소로 열려 있으면 첫 창 대신 `site.env`의 `CAU_LLM_TARGET`에 그 주소를 적습니다.
+현장 데모와 별개로 기존 연구용 백엔드와 혼합 구성이 필요할 때만 `--aws --configured`를 함께 지정합니다. 이 고급 모드는 YAML과 site.env의 설정을 그대로 사용합니다. 중앙대만 원격으로 연결하는 경우 양쪽에 같은 브로커와 `CAU_BACKEND=llm`, `CAU_TRANSPORT=kafka`, `UNIST_TRANSPORT=http`를 지정합니다. 실제 중앙대 프로그램이 필요합니다.
 
 ```powershell
+# 중앙대 PC에서 기존 Python으로 서버를 켠 뒤 별도 창에서 역할 실행
 python src/cau/cau_http_server.py 모듈이름:함수이름 --folder 중앙대_프로그램_폴더
+uv run --frozen python -m super_agent.site.run cau --aws --configured
+# 메인 PC
+uv run --frozen python -m super_agent.site.run main --aws --configured
 ```
 
-```powershell
-uv run python -m super_agent.site.run cau
-```
-
-메인 PC(UNIST PC)에서는 창 하나를 켜고 Unity에서 Play를 누릅니다. 대시보드가 저절로 열립니다.
-
-```powershell
-uv run python -m super_agent.site.run main
-```
-
-AWS 서버에 통신 칸이 없으면 처음 켜는 쪽에서 만들지 물어봅니다. 한 번만 만들면 됩니다.
-
-중앙대나 Unity 없이 혼자 연습할 때는 이렇게 켭니다. 이때 쓰는 값은 중앙대 답이 아니며 화면과 결과에도 그렇게 표시됩니다.
-
-```powershell
-uv run python -m super_agent.site.run main --practice
-```
-
-```powershell
-uv run python -m unist.fake_unity
-```
-
-### 현장에서 고칠 곳
+### 연구용 혼합 구성에서 고칠 곳
 
 고친 뒤에는 그 PC의 창에서 Ctrl+C로 끄고 다시 켭니다.
 
@@ -226,13 +283,13 @@ uv run python -m unist.fake_unity
 | 중앙대에 묻는 말을 바꾸고 싶다 | `src/cau/llm_adapter.py`의 `build_message` |
 | 중앙대 프로그램이 다른 주소에 있다 | `site.env`의 `CAU_LLM_TARGET` |
 | 중앙대 프로그램을 메인 PC에서 켠다 | 메인 PC `site.env`에 `CAU_TRANSPORT=http` |
-| UNIST PC가 메인 PC와 따로 있다 | 메인 PC `site.env`에 `UNIST_TRANSPORT=kafka`. UNIST PC에서는 `uv run python -m super_agent.site.run unist` |
+| UNIST PC가 메인 PC와 따로 있다 | 메인 PC `site.env`에 `UNIST_TRANSPORT=kafka`. UNIST PC에서는 `uv run python -m super_agent.site.run unist --aws --configured` |
 | 작업 범위나 속도 상한이 다르다 | `config/unist_visit.yaml`의 `limits` |
 | 다른 경로를 쓰고 싶다 | 메인 PC `site.env`의 `SKKU_PATH_FILE`(x,y,z mm 세 열) 또는 `src/skku/surface_path.py` |
-| 포트가 이미 쓰이고 있다 | `config/unist_visit.yaml`의 그 기관 `port`와 `base_url`. UNIST의 9003을 바꾸면 `A2AUnistBridge.cs`의 주소도 바꿉니다. |
-| 중앙대 프로그램 없이 PC끼리 이어지는지만 보고 싶다 | 중앙대 PC에서 `uv run python -m super_agent.site.run cau --practice` |
+| 포트가 이미 쓰이고 있다 | 기관의 A2A 주소는 설정 파일에서 변경합니다. Unity의 로컬 TCP 포트는 에이전트와 Unity 양쪽의 `UNIST_UNITY_TCP_PORT`로 맞춥니다. |
+| 중앙대 프로그램 없이 PC끼리 이어지는지만 보고 싶다 | 세 PC의 `demo.cmd aws` 시연 절차를 사용합니다. |
 
-실제 장비로 가는 작업은 기본으로 막혀 있습니다. 장비가 연결된 Unity 프로젝트에서는 아직 시험하지 않았으므로, 처음에는 장비 연결을 끊고 확인합니다.
+TCP 모드는 Unity 시뮬레이션 전용입니다. 실제 장비 실행 요청은 거절합니다.
 
 끝난 작업의 통신 기록과 결과는 `logs/runs`에 작업마다 JSON 파일로 남습니다. AWS 서버를 거치는 시험은 `KAFKA_TEST_BOOTSTRAP=주소:포트`로 **시험용** Kafka를 지정했을 때만 돕니다.
 

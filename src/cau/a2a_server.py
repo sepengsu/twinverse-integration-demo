@@ -1,4 +1,4 @@
-"""중앙대 A2A 서버. 설정에 따라 시연용 고정 데이터나 중앙대 LLM Agent를 연결합니다."""
+"""중앙대 A2A 서버. 고정 데이터, 후보 비교 데모, 실제 중앙대 LLM 중 하나를 연결합니다."""
 
 from __future__ import annotations
 
@@ -21,14 +21,13 @@ from a2a.utils.constants import PROTOCOL_VERSION_CURRENT, TransportProtocol
 from agent_shared.config import AgentConfig, KafkaTransportConfig, PROJECT_ROOT, load_config
 from agent_shared.kafka_worker import start_worker
 from cau.a2a_executor import CauA2AExecutor
+from cau.demo_agent import DemoCauBackend
 from cau.dummy_backend import DummyCauBackend
-from cau.llm_adapter import LlmCauBackend
 
 
 def build_agent_card(agent: AgentConfig) -> AgentCard:
     interface_url = agent.a2a.interface_url()
-    dummy = agent.backend.type == "dummy"
-    kind = "dummy" if dummy else "llm"
+    kind = agent.backend.type
     card = AgentCard(
         name=agent.name,
         description=agent.description,
@@ -48,7 +47,9 @@ def build_agent_card(agent: AgentConfig) -> AgentCard:
             AgentSkill(
                 id="process_planning",
                 name="Process planning",
-                description="Create a deterministic dummy process plan for a part." if dummy else "Recommend machining conditions with the CAU LLM agent.",
+                description={"dummy": "Create a deterministic dummy process plan for a part.",
+                             "demo": "Compare synthetic machining conditions for simulation only."}.get(
+                                 kind, "Recommend machining conditions with the CAU LLM agent."),
                 tags=["manufacturing", "planning", kind],
                 examples=["Create a process plan for Part_A on Machine_01."],
                 input_modes=["application/json"],
@@ -57,8 +58,8 @@ def build_agent_card(agent: AgentConfig) -> AgentCard:
             AgentSkill(
                 id="equipment_selection",
                 name="Equipment selection",
-                description="Select deterministic dummy equipment for a manufacturing process.",
-                tags=["manufacturing", "equipment", "dummy"],
+                description="Select equipment for a manufacturing process.",
+                tags=["manufacturing", "equipment", kind],
                 examples=["Select equipment for machining Part_A."],
                 input_modes=["application/json"],
                 output_modes=["application/json"],
@@ -66,8 +67,8 @@ def build_agent_card(agent: AgentConfig) -> AgentCard:
             AgentSkill(
                 id="process_information",
                 name="Process information",
-                description="Describe the dummy CAU process-agent capabilities.",
-                tags=["manufacturing", "metadata", "dummy"],
+                description="Describe CAU capabilities and process parameters.",
+                tags=["manufacturing", "metadata", kind],
                 examples=["Return supported process information."],
                 input_modes=["application/json"],
                 output_modes=["application/json"],
@@ -87,7 +88,11 @@ def create_cau_app(agent: AgentConfig | None = None, kafka: KafkaTransportConfig
 
     # 기본은 YAML 샘플입니다. CAU_BACKEND=llm이면 중앙대가 이미 만든 LLM Agent를 부릅니다.
     if agent.backend.type == "llm":
+        from cau.llm_adapter import LlmCauBackend
+
         backend = LlmCauBackend(agent.llm)
+    elif agent.backend.type == "demo":
+        backend = DemoCauBackend()
     else:
         backend = DummyCauBackend(agent.dummy.resolved_fixture_file(PROJECT_ROOT))
     executor = CauA2AExecutor(backend)
@@ -123,7 +128,7 @@ def create_cau_app(agent: AgentConfig | None = None, kafka: KafkaTransportConfig
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Run the standalone Dummy CAU A2A agent.")
+    parser = argparse.ArgumentParser(description="Run the standalone CAU A2A agent.")
     parser.add_argument("--config", default=None, help="Path to agents YAML file.")
     parser.add_argument("--env-file", default=None, help="Path to .env file.")
     parser.add_argument("--host", default=None, help="Override CAU A2A host.")

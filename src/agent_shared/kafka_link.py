@@ -1,4 +1,4 @@
-"""AWS 서버(Kafka)와의 연결입니다. 통신 칸(Topic) 하나를 읽고, 다른 칸에 메시지를 넣습니다.
+"""Kafka 서버와의 연결입니다. 통신 칸(Topic) 하나를 읽고, 다른 칸에 메시지를 넣습니다.
 
 켜져 있는 동안 온 메시지만 읽습니다. 연결이 끊기면 3초마다 다시 붙습니다.
 """
@@ -42,9 +42,9 @@ class KafkaLink:
             await asyncio.wait_for(self._ready.wait(), timeout=10)
             await asyncio.wait_for(self._producer.send_and_wait(topic, value=body, key=key.encode("utf-8")), timeout=20)
         except asyncio.TimeoutError:
-            raise ConnectionError(f"이 PC가 AWS 서버에 연결되지 않았습니다: {self.error}") from None
+            raise ConnectionError(f"이 PC가 Kafka 서버에 연결되지 않았습니다: {self.error}") from None
         except KafkaError as exc:
-            raise ConnectionError(f"AWS 서버의 {topic} 칸에 넣지 못했습니다: {exc}") from exc
+            raise ConnectionError(f"Kafka 서버의 {topic} 칸에 넣지 못했습니다: {exc}") from exc
 
     async def _run(self) -> None:
         while True:
@@ -58,12 +58,12 @@ class KafkaLink:
                     await consumer.position(partition)  # 읽기 시작할 자리를 먼저 정해야 첫 메시지를 놓치지 않습니다.
                 self._producer = producer
                 self._ready.set()
-                print(f"AWS 서버에 연결됐습니다: {self.topic}", flush=True)
+                print(f"Kafka 서버에 연결됐습니다: {self.topic}", flush=True)
                 async for record in consumer:
                     self.receive(record.value)
             except Exception as exc:
                 self.error = f"{type(exc).__name__}: {exc}"
-                print(f"AWS 서버에 연결하지 못해 3초 뒤 다시 붙습니다: {self.topic} ({self.error})", flush=True)
+                print(f"Kafka 서버에 연결하지 못해 3초 뒤 다시 붙습니다: {self.topic} ({self.error})", flush=True)
             finally:
                 self._ready.clear()
                 for client in (consumer, producer):

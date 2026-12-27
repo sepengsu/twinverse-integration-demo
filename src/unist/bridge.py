@@ -57,6 +57,8 @@ class UnityJob:
     trace: list[list[float]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     changed: asyncio.Event = field(default_factory=asyncio.Event)
+    # 진행 보고용으로만 보존합니다. 실행 결과나 다음 지령의 입력으로 쓰지 않습니다.
+    tcp_command: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.timestamps.setdefault("queued", _now())

@@ -48,7 +48,7 @@ class CauA2AExecutor(AgentExecutor):
             if capability == "process_planning":
                 await finish_demo_stage(stage_started)
             await updater.add_artifact(
-                [dict_to_data_part(result.model_dump(mode="json"))],
+                [dict_to_data_part(result.model_dump(mode="json", exclude_none=True))],
                 artifact_id=self._artifact_id(result),
                 name=result.artifact_type,
                 metadata={

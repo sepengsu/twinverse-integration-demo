@@ -1,7 +1,7 @@
 """UNIST T3(task_execution) 요청과 결과의 형식입니다.
 
 11/3 구상안 T3 예시의 바깥 필드를 유지하고, UNIST 갠트리 로봇팔에 필요한 좌표·이송속도·스핀들을 더했습니다.
-좌표는 작업 원점(work_origin) 기준 mm입니다. 원점은 UNIST 작업자가 Unity 화면에서 정하며,
+좌표는 작업 원점(work_origin) 기준 mm입니다. TCP 모드에서는 UNIST 작업자가 외부 콘솔에서 원점을 확인하며,
 x는 로봇팔 앞쪽, y는 왼쪽, z는 위쪽이 +입니다.
 """
 
@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from agent_shared.config import UnistLimits, UnistSiteConfig
 
@@ -87,12 +87,23 @@ class TaskResultArtifact(UnistContract):
     progress: float = 0.0
     max_deviation_mm: float | None = None
     final_error_mm: float | None = None
+    # TCP stop 응답 전용. 실행하지 않았거나 구버전인 경우 측정값은 없습니다.
+    stop_confirmed: bool | None = Field(default=None, strict=True)
+    pending_after_stop: int | None = Field(default=None, ge=0, strict=True)
+    rpm_after_stop: Number | None = Field(default=None, strict=True)
+
     min_joint_margin_deg: float | None = None
     origin_tcp_mm: list[float] | None = None
     gantry_mm: list[float] | None = None
     # [초, x, y, z] (작업 원점 기준 mm)
     trace: list[list[float]] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+
+    @field_validator("pending_after_stop", mode="before")
+    @classmethod
+    def decode_pending(cls, value: Any) -> Any:
+        # A2A의 protobuf Struct가 정수도 double로 전달합니다. 소수, 문자열, bool은 허용하지 않습니다.
+        return int(value) if type(value) is float and value.is_integer() else value
 
 
 class ErrorArtifact(UnistContract):

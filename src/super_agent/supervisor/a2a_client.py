@@ -90,18 +90,28 @@ class A2AAgentClient:
                 })
 
         async def observe_response(response: httpx.Response) -> None:
-            if observer is not None and not _is_status_poll(response.request):
+            if observer is not None:
                 # SSE 응답 본문은 SDK가 읽어야 하므로 관찰용 기록에서 소비하지 않습니다.
                 is_stream = "text/event-stream" in response.headers.get("content-type", "")
                 body = None if is_stream else _json_body(await response.aread())
+                # 비동기 HTTP의 첫 POST는 접수증입니다. 실제 실행 결과는 마지막 GET으로 옵니다.
+                final_poll = _is_status_poll(response.request)
+                if final_poll:
+                    task = body.get("task", body) if isinstance(body, dict) else {}
+                    status = task.get("status") if isinstance(task, dict) else None
+                    state = status.get("state") if isinstance(status, dict) else None
+                    if state not in {TaskState.Name(s) for s in FINAL_STATES}:
+                        return
                 observer("http_response", {
+                    **({"final_poll": True} if final_poll else {}),
                     "method": response.request.method,
                     "url": str(response.request.url.copy_with(username=None, password=None)),
                     "status_code": response.status_code,
                     "body": body,
                 })
 
-        httpx_client = httpx.AsyncClient(
+        httpx_client = await asyncio.to_thread(
+            httpx.AsyncClient,
             timeout=self.endpoint.timeout_seconds,
             event_hooks={"request": [observe_request], "response": [observe_response]} if observer else None,
         )

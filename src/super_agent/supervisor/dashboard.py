@@ -13,14 +13,16 @@ import httpx
 from pydantic import ValidationError
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, StreamingResponse
-from starlette.routing import Mount, Route
+from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 
 from super_agent.supervisor.workflow import WorkflowRequest
 from agent_shared.config import AppConfig
+from super_agent.site.check import check as check_visit
 from super_agent.supervisor.registry import CapabilityRegistry
 from super_agent.supervisor.executor import SupervisorWorkflowExecutor
 from super_agent.supervisor.telemetry import _redact
+from super_agent.supervisor.show_camera import ShowCamera
 from super_agent.supervisor.unity_preview import UnityPreviewError
 
 
@@ -44,6 +46,12 @@ class Dashboard:
         self.cancelling: set[str] = set()
         self.kafka_events = None
         self.hub = None
+        self.camera = ShowCamera()
+
+    async def show(self, request: Request) -> FileResponse | JSONResponse:
+        if not self.camera.key or not request.client or request.client.host not in {"127.0.0.1", "::1"}:
+            return JSONResponse({"error": "Start the local view with demo.cmd show."}, status_code=404)
+        return FileResponse(WEB_ROOT / "show.html", headers={"Cache-Control": "no-cache"})
 
     async def page(self, _: Request) -> FileResponse:
         return FileResponse(WEB_ROOT / "index.html", headers={"Cache-Control": "no-cache"})
@@ -104,7 +112,9 @@ class Dashboard:
                 return row
             started = time.monotonic()
             try:
-                async with httpx.AsyncClient(timeout=2.5) as client:
+                # Client construction loads the system trust store on Windows.
+                # Keep the live camera and control events flowing while that runs.
+                async with await asyncio.to_thread(httpx.AsyncClient, timeout=2.5) as client:
                     health, card = await asyncio.gather(
                         client.get(f"{origin}/health"),
                         client.get(f"{origin}/.well-known/agent-card.json"),
@@ -126,6 +136,18 @@ class Dashboard:
         })
         site = self.config.unist.model_dump(mode="json", include={"limits", "robot_id", "scene_id"}) if "unist_task" in self.config.agents else None
         return JSONResponse({"agents": rows, "site": site}, headers={"Cache-Control": "no-store"})
+
+    async def preflight(self, request: Request) -> JSONResponse:
+        origin = request.headers.get("origin")
+        if origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
+            return JSONResponse({"error": "cross_origin_request"}, status_code=403)
+        if self.hub is None or not all(
+            role in self.config.agents and self.config.agents[role].transport == "kafka"
+            for role in ("cau_process", "unist_task")
+        ):
+            return JSONResponse({"message": "방문용 Kafka 설정을 확인하세요."}, status_code=409)
+        report = await check_visit(self.config, True, self.hub)
+        return JSONResponse(report, headers={"Cache-Control": "no-store"})
 
     async def launch(self, request: Request) -> JSONResponse:
         # 대시보드에서 연 서버 자신에게만 작업을 제출합니다.
@@ -204,11 +226,12 @@ class Dashboard:
                 if time.monotonic() - heartbeat >= 10:
                     heartbeat = time.monotonic()
                     yield ": heartbeat\n\n"
-                await asyncio.sleep(0.25)
+                await asyncio.sleep(0.10)
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     async def close(self) -> None:
+        await self.camera.close()
         tasks = list(self.running.values())
         for task in tasks:
             task.cancel()
@@ -219,9 +242,12 @@ class Dashboard:
         return [
             Route("/", self.page),
             Route("/dashboard", self.page),
+            Route("/dashboard/show", self.show),
+            WebSocketRoute("/dashboard/api/show/camera", self.camera.stream),
             Route("/dashboard/api/snapshot", self.snapshot),
             Route("/dashboard/api/kafka", self.kafka_status),
             Route("/dashboard/api/agents", self.agents),
+            Route("/dashboard/api/preflight", self.preflight, methods=["POST"]),
             Route("/dashboard/api/workflows", self.launch, methods=["POST"]),
             Route("/dashboard/api/workflows/{global_task_id:str}/cancel", self.cancel, methods=["POST"]),
             Route("/dashboard/api/events", self.events),

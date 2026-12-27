@@ -1,0 +1,71 @@
+// node --test tests/test_live_flow.cjs
+// 브라우저 없이도 실제 대시보드의 이벤트 분류와 담당 전환 규칙을 확인합니다.
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const ui = path.join(__dirname,"../src/ui");
+const env = vm.createContext({
+  capabilityNames:{process_planning:"공정 계획"}, statusLabel:{failed:"실패"},
+  phaseText:{waiting_approval:"작업자 승인 대기",running:"실행 중"},
+  agentName:id => ({unist_task:"UNIST",cau_process:"중앙대",skku_robot:"성균관대"}[id]),
+  agentForNode:n => n.assigned_agent_id, completionLabel:c => c.status,
+  digits:n => String(n), isRequest:e => e.kind.endsWith("_request"),
+  isError:e => e.status === "failed",
+});
+vm.runInContext(fs.readFileSync(path.join(ui,"flow.js"),"utf8"),env);
+const {isWireEvent,describeTransfer,currentOwner} = env;
+test("로컬 HTTP는 작업 접수와 마지막 상태 응답을 구분해 정지를 확인한다",()=>{
+  const url = "http://127.0.0.1:9003/tasks/t1";
+  const task = {status:{state:"TASK_STATE_SUBMITTED"}};
+  assert.equal(isWireEvent({kind:"http_response",data:{url,method:"POST",body:{task}}}),false);
+  const out = {stop_confirmed:true,pending_after_stop:0,rpm_after_stop:0};
+  const body = {status:{state:"TASK_STATE_COMPLETED"},artifacts:[{name:"task_result",parts:[{data:out}]}]};
+  const final = {kind:"http_response",data:{url,method:"GET",body,final_poll:true}};
+  assert.ok(isWireEvent(final));
+  assert.equal(describeTransfer(final,[]).channel,"로컬 HTTP");
+  assert.match(describeTransfer(final,[]).payload,/정지 확인 · 대기점 0개 · 0 rpm/);
+});
+const workflow = {status:"working",state:{tasks:{T3:{task_node_id:"T3",assigned_agent_id:"unist_task",
+  status:"working",capability:"task_execution"}}}};
+const report = {id:3,kind:"task_progress",source:"unist_task",target:"supervisor",task_node_id:"T3",
+  data:{phase:"running",executor:"unity",progress:.31,topic:"reply",tcp_command:{op:"move",segment:3,segments:9}}};
+
+test("상태 조회, 내부 결과 복제, 준비 이벤트를 송수신으로 세지 않는다",()=>{
+  const events = ["delegation_started","kafka_request","kafka_reply","task_received","artifact_saved",
+    "http_request","http_response","workflow_finished"].map(kind=>({kind,data:{method:"GET"}}));
+  assert.deepEqual(events.filter(isWireEvent).map(e=>e.kind),["kafka_request","kafka_reply"]);
+});
+test("중앙대가 응답한 빠른 추천과 요청 질문을 분리한다",()=>{
+  const msg={id:1,kind:"kafka_request",capability:"process_planning",data:{topic:"request",
+    body:{task:{message:{parts:[{data:{constraints:{goal:"Ra 0.7"}}}]}}}}};
+  const out={id:2,kind:"kafka_reply",data:{topic:"reply",body:{task:{artifacts:[{name:"process_plan",
+    parts:[{data:{cau_report:{metadata:{selected:"B"},table:{rows:[{candidate:"B",feed_rate_mm_min:480,spindle_speed_rpm:12000}]}}}}]}]}}}};
+  assert.equal(describeTransfer(msg,[msg,out]).payload,"Ra 0.7");
+  assert.match(describeTransfer(out,[msg,out]).payload,/후보 B.*480/);
+});
+test("성균관대 로컬 HTTP와 원격 HTTP를 Kafka로 표시하지 않는다",()=>{
+  const req={id:1,kind:"http_request",data:{method:"POST",url:"http://127.0.0.1:9001/message:send"}};
+  assert.ok(isWireEvent(req));
+  assert.equal(describeTransfer(req,[req]).channel,"로컬 HTTP");
+  req.data.url="https://example.org/message:send";
+  assert.equal(describeTransfer(req,[req]).channel,"HTTP");
+});
+test("진행 보고 수신자가 Supervisor여도 동작 담당은 Unity다",()=>{
+  assert.equal(currentOwner(workflow,[report])[0],"Unity 트윈");
+  const transfer=describeTransfer(report,[report]);
+  assert.equal(transfer.channel,"Kafka");
+  assert.equal(transfer.topic,"reply");
+  assert.match(transfer.payload,/31%.*3\/9/);
+});
+test("승인 전 작업자와 모의 실행기를 구분하고 중지와 종료를 반영한다",()=>{
+  assert.equal(currentOwner(workflow,[{...report,data:{phase:"waiting_approval"}}])[0],"UNIST 작업자");
+  assert.equal(currentOwner(workflow,[{...report,data:{...report.data,executor:"fake_unity"}}])[0],"TCP 모의 실행기");
+  assert.match(currentOwner(workflow,[report,{kind:"cancel_requested"}])[1],/중지 요청/);
+  assert.equal(currentOwner({...workflow,status:"failed"},[report])[0],"작업 종료");
+});
+test("정지 미확인을 완료로 바꾸지 않는다",()=>{
+  const e={id:4,kind:"kafka_reply",data:{body:{task:{artifacts:[{name:"task_result",parts:[{data:{stop_confirmed:false}}]}]}}}};
+  assert.match(describeTransfer(e,[report,e]).payload,/정지 미확인/);
+});

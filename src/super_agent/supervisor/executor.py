@@ -40,6 +40,7 @@ from super_agent.supervisor.requests import (
     machining_conditions,
     process_request,
     surface_path_request,
+    validate_cau_report,
 )
 from super_agent.supervisor.telemetry import TraceStore
 from super_agent.supervisor.unity_preview import UnityPreviewStore, UnityPreviewError
@@ -50,6 +51,22 @@ A2AClientFactory = Callable[[AgentEndpoint], Any]
 INCOMING_KINDS = {"http_response", "kafka_reply", "task_progress"}
 # Twinverse 장면을 쓰지 않는 기능입니다.
 SCENE_FREE_CAPABILITIES = {"surface_path_planning", "task_execution"}
+
+
+def _check_execution_ids(payload: dict[str, Any], data: dict[str, Any]) -> None:
+    for key in ("global_task_id", "request_id", "path_id"):
+        if not payload.get(key) or data.get(key) != payload[key]:
+            raise ValueError(f"UNIST 결과의 {key}가 보낸 작업과 다릅니다.")
+
+
+def _matched_cancel_result(client: Any, payload: dict[str, Any]) -> A2ATaskResult | None:
+    result = getattr(client, "cancel_result", None)
+    if result and (data := result.artifact_data("task_result")) is not None:
+        try:
+            _check_execution_ids(payload, data)
+        except ValueError:
+            return None
+    return result
 
 
 class SupervisorWorkflowExecutor:
@@ -129,6 +146,22 @@ class SupervisorWorkflowExecutor:
                 state = await self._execute_node(request, graph, state, node)
                 if state.status in {WorkflowStatus.FAILED, WorkflowStatus.INPUT_REQUIRED}:
                     return state
+                # Only hold *after* a validated result and before the next delegation.
+                # Never delay approval, progress, cancellation, motion or stop handling.
+                if (request.workflow_mode == "process_path_execution"
+                        and request.input.get("execution_mode") == "unity_simulation"
+                        and request.metadata.get("presentation_hold") is True
+                        and node.capability in {"process_planning", "surface_path_planning"}
+                        and state.status == WorkflowStatus.WORKING):
+                    self.trace_store.emit(request.global_task_id, "presentation_hold", source="supervisor",
+                                          task_node_id=node.task_node_id, capability=node.capability,
+                                          data={"seconds": 4})
+                    try:
+                        await asyncio.sleep(4)
+                    except asyncio.CancelledError:
+                        state.status = WorkflowStatus.CANCELED
+                        await self._update_state(state)
+                        raise
 
         if graph.all_completed():
             if request.metadata.get("unity_preview") is True:
@@ -159,6 +192,7 @@ class SupervisorWorkflowExecutor:
         node: TaskNode,
     ) -> SharedTaskState:
         client: Any = None
+        payload: dict[str, Any] = {}
         try:
             endpoint = await self.resolver.resolve(node.capability, request.agent_id) if request.agent_id else await self.resolver.resolve(node.capability)
             graph.mark_working(node.task_node_id, assigned_agent_id=endpoint.agent_id)
@@ -182,6 +216,8 @@ class SupervisorWorkflowExecutor:
                 result = await client.send_structured_message(payload, observer=observe)
             else:
                 result = await client.send_structured_message(payload)
+            if node.capability == "task_execution" and (data := result.artifact_data("task_result")) is not None:
+                _check_execution_ids(payload, data)
             self.trace_store.emit(request.global_task_id, "task_received", source=endpoint.agent_id, target="supervisor",
                                   task_node_id=node.task_node_id, capability=node.capability, status=result.state,
                                   data=result.model_dump(mode="json"))
@@ -195,11 +231,11 @@ class SupervisorWorkflowExecutor:
                 return await self._handle_input_required_result(graph, state, node, result)
             return await self._handle_failed_result(graph, state, node, result, f"A2A task ended in state: {result.state}")
         except asyncio.CancelledError:
-            await self._handle_cancelled(graph, state, node, getattr(client, "cancel_result", None))
+            await self._handle_cancelled(graph, state, node, _matched_cancel_result(client, payload))
             raise
         except (A2AClientError, TransformationInputError, LookupError, ValidationError, ValueError) as exc:
             # 시간이 넘어 취소한 경우 상대 Agent가 돌려준 결과가 있으면 함께 남깁니다.
-            state = await self._keep_task_result(state, getattr(client, "cancel_result", None))
+            state = await self._keep_task_result(state, _matched_cancel_result(client, payload))
             self.trace_store.emit(request.global_task_id, "delegation_failed", source="supervisor",
                                   task_node_id=node.task_node_id, capability=node.capability, status="failed", data={"error": str(exc)})
             graph.mark_failed(node.task_node_id, str(exc))
@@ -227,12 +263,13 @@ class SupervisorWorkflowExecutor:
         if node.capability == "process_planning":
             return ProcessPlanningRequest(
                 request_id=f"REQ-PP-{request.global_task_id}",
+                thread_id=request.thread_id,
                 global_task_id=request.global_task_id,
                 capability="process_planning",
                 part_id=request.part_id,
                 requested_machine_id=request.requested_machine_id,
                 constraints=request.constraints,
-            ).model_dump(mode="json")
+            ).model_dump(mode="json", exclude_none=True)
 
         if node.capability == "robot_path_planning":
             # T2는 T1에서 저장한 공정 Artifact를 읽어 새 A2A 요청을 만듭니다.
@@ -278,6 +315,7 @@ class SupervisorWorkflowExecutor:
             artifact = ProcessPlanArtifact.model_validate(payload)
             if artifact.global_task_id != request.global_task_id:
                 raise ValueError("CAU ProcessPlanArtifact.global_task_id does not match workflow.")
+            validate_cau_report(artifact, request, self.site)
             conditions = machining_conditions(artifact, self.site.limits) if request.workflow_mode == "process_path_execution" else None
             state = await self.state_store.save_artifact(request.global_task_id, "process_plan", artifact)
             if conditions is not None:
@@ -305,6 +343,9 @@ class SupervisorWorkflowExecutor:
                 raise ValueError("UNIST TaskResultArtifact.global_task_id does not match workflow.")
             if artifact.status != "completed":
                 raise ValueError(f"UNIST 결과가 완료 상태가 아닙니다: {artifact.status} ({artifact.message})")
+            if artifact.stop_confirmed is False or (artifact.stop_confirmed is True and
+                    (artifact.pending_after_stop != 0 or artifact.rpm_after_stop is None or abs(artifact.rpm_after_stop) > .01)):
+                raise ValueError("UNIST 정지 확인값이 유효하지 않습니다. 현장에서 확인하세요.")
             state = await self.state_store.save_artifact(request.global_task_id, "task_result", artifact)
         else:
             if not result.artifacts:

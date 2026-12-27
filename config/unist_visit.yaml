@@ -1,5 +1,5 @@
 # UNIST 방문 통합 설정입니다. 중앙대 공정조건 → 성균관대 경로 → UNIST 실행 순서로 씁니다.
-# 서버 주소와 실제 장비 허용은 여기가 아니라 site.env에 적습니다(저장소가 공개되어 있습니다).
+# 평소에는 세 기관 모두 로컬 HTTP입니다. demo.cmd aws 실행 시에만 중앙대·UNIST가 Kafka를 사용합니다.
 environment: development
 
 supervisor:
@@ -17,10 +17,10 @@ agents:
     mode: remote
     description: 중앙대 공정조건 Agent
     capabilities: [process_planning]
-    transport: kafka
+    transport: http
     kafka_request_topic: a2a.cau_process.request
     a2a: {host: 127.0.0.1, port: 9002, base_url: "http://127.0.0.1:9002", timeout_seconds: 190}
-    backend: {type: llm}
+    backend: {type: demo}
     llm: {target: "http://127.0.0.1:8100", timeout_seconds: 180}   # 중앙대 PC에 켜 둔 중앙대 Agent의 주소
     dummy: {fixture_file: config/fixtures/cau_process_plan.yaml}   # --practice에서만 쓰는 숫자. 중앙대 답이 아닙니다.
 
@@ -48,6 +48,10 @@ kafka:
   reply_topic: a2a.supervisor.reply
 
 unist:
+  # 기관 간 A2A 전송 방식과 별도로, UNIST PC 안에서만 사용하는 연결입니다.
+  unity_transport: tcp
+  unity_tcp_port: 9103
+  approval_timeout_seconds: 300
   # 작업 원점 기준 mm. 2026-12-25에 전달받은 로봇팔 범위(X ±30, Y ±15)와 이송 F600을 상한으로 둡니다.
   # 이송속도와 스핀들은 상한을 넘으면 낮춰서 쓰고, 경로가 범위를 벗어나면 실행하지 않습니다.
   limits:
