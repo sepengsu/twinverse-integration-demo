@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_shared.config import AgentConfig, AppConfig
+
+
+# 멈춘 이유를 보여 줄 때 쓰는 기관 이름.
+LABELS = {"cau_process": "중앙대", "skku_robot": "성균관대", "unist_task": "UNIST"}
 
 
 class AgentEndpoint(BaseModel):
@@ -19,6 +24,13 @@ class AgentEndpoint(BaseModel):
     base_url: str
     timeout_seconds: float = Field(gt=0)
     streaming: bool = False
+    poll_interval_seconds: float | None = None
+    transport: Literal["http", "kafka"] = "http"
+    request_topic: str = ""
+
+    @property
+    def label(self) -> str:
+        return LABELS.get(self.agent_id, self.agent_id)
 
 
 class AgentRegistration(BaseModel):
@@ -45,6 +57,9 @@ class AgentRegistration(BaseModel):
                 base_url=agent.a2a.interface_url(),
                 timeout_seconds=float(agent.a2a.timeout_seconds),
                 streaming=agent.a2a.streaming,
+                poll_interval_seconds=agent.a2a.poll_interval_seconds,
+                transport=agent.transport,
+                request_topic=agent.request_topic(agent_id),
             ),
         )
 

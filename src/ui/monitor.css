@@ -186,3 +186,57 @@
   .monitor .event-title{font-size:11px}
   .monitor .event-summary{font-size:10px}
 }
+
+/* UNIST가 등록된 구성: Supervisor 아래에 세 기관을 나란히 둡니다. */
+[hidden]{display:none!important}
+.avatar.unist{background:#e8edf7;color:#4a659b}
+.connector .down{display:none}
+.monitor .diagram.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:12px}
+.monitor .diagram.three .agent-card{width:auto;min-width:0}
+.monitor .diagram.three #agent-supervisor{grid-area:1/1/auto/-1;display:flex;align-items:center;gap:10px;padding:5px 12px}
+.monitor .diagram.three #agent-supervisor .agent-top{margin:0;flex-direction:row-reverse;gap:10px}
+.monitor .diagram.three #agent-supervisor .agent-status{display:none}
+.monitor .diagram.three #agent-supervisor .agent-role{margin:0}
+.monitor .diagram.three #agent-supervisor .node-state{margin:0 0 0 auto;padding:0;border:0}
+.monitor .diagram.three .connector{grid-row:2;width:auto;height:26px;display:flex;justify-content:center;align-items:center}
+.monitor .diagram.three .connector svg:not(.down),.monitor .diagram.three .connector>span,.monitor .diagram.three .connector small{display:none}
+.monitor .diagram.three .connector .down{display:block;width:60px;height:26px;margin:0}
+.monitor .diagram.three #edge-cau,.monitor .diagram.three #agent-cau_process{grid-column:1}
+.monitor .diagram.three #edge-skku,.monitor .diagram.three #agent-skku_robot{grid-column:2}
+.monitor .diagram.three #edge-unist,.monitor .diagram.three #agent-unist_task{grid-column:3}
+.monitor .diagram.three #agent-cau_process,.monitor .diagram.three #agent-skku_robot,.monitor .diagram.three #agent-unist_task{grid-row:3}
+.execution-actions{display:flex;align-items:center;gap:10px}
+.monitor .execution-actions strong{color:#246b52;font-size:13px;white-space:nowrap}
+.secondary-button.danger{color:#a8483a;border-color:#e0b4ac;background:#fff6f4}
+#execution-status.failed{color:#b3432f}
+
+.path-input{border:0;padding:0;margin:0;min-width:0}
+.monitor .launch-settings .form-row.four{grid-template-columns:repeat(4,1fr)}
+.path-view{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 250px}
+.path-figure{position:relative;min-height:0;display:flex;flex-direction:column}
+.path-legend{display:flex;flex-wrap:wrap;gap:4px 16px;padding:8px 14px 0;font-size:11px;color:#526775}
+.path-legend span{display:flex;align-items:center;gap:6px}
+.path-legend i{width:20px;border-radius:3px}
+.path-legend .plan-key{height:6px;background:#c6cfd4}
+.path-legend .trace-key{height:2px;background:#257de0}
+.path-legend .limit-key{height:0;border-top:1.5px dashed #6d818d;border-radius:0}
+.path-plot{flex:1;min-height:0;overflow:hidden}
+.path-plot svg{display:block}
+.path-empty{margin:0;height:100%;display:grid;place-items:center;font-size:12px;color:#768a94}
+.path-grid{stroke:#eaeff1;stroke-width:1}
+.path-tick{font-size:11px;fill:#6d818d;font-variant-numeric:tabular-nums}
+.path-label{font-size:12px;font-weight:600;fill:#294b5a;paint-order:stroke;stroke:#fff;stroke-width:3px}
+.path-limit{fill:none;stroke:#6d818d;stroke-width:1.5;stroke-dasharray:6 4}
+.path-plan{fill:none;stroke:#c6cfd4;stroke-width:6;stroke-linejoin:round;stroke-linecap:round}
+.path-trace{fill:none;stroke:#257de0;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.path-dot{fill:#257de0;stroke:#fff;stroke-width:2}
+.path-hover{fill:none;stroke:#294b5a;stroke-width:2;pointer-events:none}
+.path-tip{position:absolute;pointer-events:none;padding:5px 8px;border-radius:5px;background:#253a45;color:#fff;font-size:11px;white-space:pre;font-variant-numeric:tabular-nums}
+.path-rows{margin:0;padding:6px 14px;border-left:1px solid #e8eef0;overflow:auto;font-size:12px}
+.path-rows div{display:flex;justify-content:space-between;gap:12px;padding:3px 0;border-bottom:1px solid #f0f4f5}
+.path-rows dt{color:#6d818d;white-space:nowrap}
+.path-rows dd{margin:0;text-align:right;color:#294b5a}
+@media(max-width:959px){.path-view{grid-template-columns:1fr}.path-rows{border-left:0;border-top:1px solid #e8eef0}.path-plot{min-height:220px}.monitor .launch-settings .form-row.four{grid-template-columns:1fr 1fr}}
+.monitor .launch-settings select{width:100%;height:34px;padding:0 10px;border:1px solid #dbe4e9;border-radius:5px;background:#fafcfd;color:#426477;font-size:13px}
+/* 노트북처럼 화면이 낮으면 아래 그림이 눌리지 않게, 줄이는 대신 세로로 넘깁니다. */
+@media(min-width:960px) and (max-height:820px){.monitor.site{height:auto;overflow:auto}.monitor.site main{height:auto}.monitor.site .lower-grid{flex:none;height:360px}}

@@ -8,7 +8,18 @@ from google.protobuf.json_format import MessageToDict, ParseDict
 from google.protobuf.struct_pb2 import Value
 from google.protobuf.timestamp_pb2 import Timestamp
 
-from a2a.types.a2a_pb2 import Part
+from a2a.types.a2a_pb2 import Part, TaskState
+
+
+# 더 기다려도 바뀌지 않는 상태.
+FINAL_STATES = {
+    TaskState.TASK_STATE_COMPLETED,
+    TaskState.TASK_STATE_FAILED,
+    TaskState.TASK_STATE_CANCELED,
+    TaskState.TASK_STATE_REJECTED,
+    TaskState.TASK_STATE_INPUT_REQUIRED,
+    TaskState.TASK_STATE_AUTH_REQUIRED,
+}
 
 
 def dict_to_data_part(data: dict[str, Any]) -> Part:

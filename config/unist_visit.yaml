@@ -1,0 +1,63 @@
+# UNIST 방문 통합 설정입니다. 중앙대 공정조건 → 성균관대 경로 → UNIST 실행 순서로 씁니다.
+# 서버 주소와 실제 장비 허용은 여기가 아니라 site.env에 적습니다(저장소가 공개되어 있습니다).
+environment: development
+
+supervisor:
+  name: super-agent
+  host: 127.0.0.1
+  port: 9000
+  log_level: INFO
+  record_dir: logs/runs      # 끝난 작업의 통신 기록과 결과가 작업마다 JSON 파일로 남습니다.
+
+agents:
+  # transport가 kafka면 다른 PC에 있는 것으로 보고 AWS 서버를 거쳐 부릅니다.
+  # http면 메인 PC에서 함께 켜고 바로 부릅니다.
+  cau_process:
+    name: cau-process-agent
+    mode: remote
+    description: 중앙대 공정조건 Agent
+    capabilities: [process_planning]
+    transport: kafka
+    kafka_request_topic: a2a.cau_process.request
+    a2a: {host: 127.0.0.1, port: 9002, base_url: "http://127.0.0.1:9002", timeout_seconds: 190}
+    backend: {type: llm}
+    llm: {target: "http://127.0.0.1:8100", timeout_seconds: 180}   # 중앙대 PC에 켜 둔 중앙대 Agent의 주소
+    dummy: {fixture_file: config/fixtures/cau_process_plan.yaml}   # --practice에서만 쓰는 숫자. 중앙대 답이 아닙니다.
+
+  skku_robot:
+    name: skku-path-agent
+    mode: remote
+    description: 성균관대 가공 경로 Agent
+    capabilities: [surface_path_planning]
+    transport: http
+    kafka_request_topic: a2a.skku_path.request
+    a2a: {host: 127.0.0.1, port: 9001, base_url: "http://127.0.0.1:9001", timeout_seconds: 60}
+
+  unist_task:
+    name: unist-gantry-agent
+    mode: remote
+    description: UNIST 갠트리 로봇팔 Agent (Unity 트윈, 작업자 승인)
+    capabilities: [task_execution]
+    transport: http
+    kafka_request_topic: a2a.unist_task.request
+    # 작업자 승인과 실행을 기다리므로 접수한 뒤 0.5초마다 상태를 물어봅니다.
+    a2a: {host: 127.0.0.1, port: 9003, base_url: "http://127.0.0.1:9003", timeout_seconds: 1800, poll_interval_seconds: 0.5}
+    backend: {type: unity}
+
+kafka:
+  reply_topic: a2a.supervisor.reply
+
+unist:
+  # 작업 원점 기준 mm. 2026-12-25에 전달받은 로봇팔 범위(X ±30, Y ±15)와 이송 F600을 상한으로 둡니다.
+  # 이송속도와 스핀들은 상한을 넘으면 낮춰서 쓰고, 경로가 범위를 벗어나면 실행하지 않습니다.
+  limits:
+    x_min_mm: -30
+    x_max_mm: 30
+    y_min_mm: -15
+    y_max_mm: 15
+    z_min_mm: 0      # 작업자가 정한 원점 높이 아래로는 내려가지 않습니다.
+    z_max_mm: 40
+    max_feed_mm_min: 600
+    max_spindle_rpm: 18000
+  scene_id: GantryRobotArm
+  robot_id: unist_gantry_5axis

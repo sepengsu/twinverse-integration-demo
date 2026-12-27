@@ -42,7 +42,7 @@ class CauA2AExecutor(AgentExecutor):
         try:
             payload = self._extract_payload(context.message)
             capability = self._extract_capability(payload)
-            await updater.start_work(self._agent_text(updater, f"CAU dummy backend started: {capability}"))
+            await updater.start_work(self._agent_text(updater, f"CAU backend started: {capability}"))
             stage_started = time.monotonic()
             result = await self._dispatch(capability, payload)
             if capability == "process_planning":
@@ -58,7 +58,7 @@ class CauA2AExecutor(AgentExecutor):
                 },
                 last_chunk=True,
             )
-            await updater.complete(self._agent_text(updater, f"CAU dummy backend completed: {capability}"))
+            await updater.complete(self._agent_text(updater, f"CAU backend completed: {capability}"))
         except UnsupportedCapability as exc:
             # 미지원 기능은 거절, 보완 가능한 입력 오류는 input_required로 구분합니다.
             await self._publish_error(updater, "unsupported_capability", str(exc), payload=exc.payload)

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any
+import math
+from typing import Any, Literal
 
+from pydantic import BaseModel, ConfigDict, Field
+
+from agent_shared.config import UnistLimits, UnistSiteConfig
 from cau.contracts import (
     EquipmentSelectionRequest,
     ProcessInformationRequest,
@@ -11,7 +15,9 @@ from cau.contracts import (
     ProcessPlanningRequest,
 )
 from skku.models import RobotTaskInput, RobotTaskRequest
-from super_agent.supervisor.workflow import WorkflowRequest
+from skku.surface_path import SurfacePathArtifact, SurfacePathInput, SurfacePathRequest, SurfaceRegion
+from super_agent.supervisor.workflow import PathExecutionInput, WorkflowRequest
+from unist.contracts import TaskExecutionRequest
 
 
 def build_direct_request(request: WorkflowRequest, *, default_source: str) -> dict:
@@ -113,8 +119,95 @@ class ProcessPlanToRobotTaskTransformer:
         return self.default_source
 
 
+class MachiningConditions(BaseModel):
+    """중앙대가 추천한 조건과, UNIST 범위에 맞춰 이번 작업에 실제로 쓰는 조건."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    artifact_type: Literal["machining_conditions"] = "machining_conditions"
+    global_task_id: str
+    plan_id: str
+    source: str
+    recommended: dict[str, float]
+    spindle_speed_rpm: float
+    feed_rate_mm_min: float
+    adjustments: list[str] = Field(default_factory=list)
+
+
+def process_request(request: WorkflowRequest, site: UnistSiteConfig) -> dict[str, Any]:
+    """T1. 장비 한계를 함께 보내 중앙대가 범위 안의 조건을 고를 수 있게 합니다."""
+    options = PathExecutionInput.model_validate(request.input)
+    limits = site.limits
+    return ProcessPlanningRequest(
+        request_id=f"REQ-PP-{request.global_task_id}", global_task_id=request.global_task_id, part_id=request.part_id,
+        material=options.material, requested_machine_id=request.requested_machine_id or site.robot_id,
+        constraints={
+            **request.constraints, "goal": request.goal,
+            "equipment_limits": {"max_feed_mm_min": limits.max_feed_mm_min, "max_spindle_rpm": limits.max_spindle_rpm},
+        },
+    ).model_dump(mode="json")
+
+
+def machining_conditions(plan: ProcessPlanArtifact, limits: UnistLimits) -> MachiningConditions:
+    """공정계획에서 스핀들과 이송속도를 찾고 UNIST 상한을 넘는 값만 낮춥니다. 낮춘 내역은 남깁니다."""
+    for operation in plan.operations:
+        spindle, feed = (_positive(operation.parameters.get(key)) for key in ("spindle_speed_rpm", "feed_rate_mm_min"))
+        if spindle is None or feed is None:
+            continue
+        adjustments = []
+        if feed > limits.max_feed_mm_min:
+            adjustments.append(f"이송속도 {feed:g} → {limits.max_feed_mm_min:g} mm/min (UNIST 상한)")
+        if spindle > limits.max_spindle_rpm:
+            adjustments.append(f"스핀들 {spindle:g} → {limits.max_spindle_rpm:g} rpm (UNIST 상한)")
+        source = operation.parameters.get("source")
+        return MachiningConditions(
+            global_task_id=plan.global_task_id, plan_id=plan.plan_id,
+            source=source if isinstance(source, str) and source else "연습용 숫자 (중앙대 답 아님)" if plan.deterministic else "중앙대 Agent",
+            recommended={"spindle_speed_rpm": spindle, "feed_rate_mm_min": feed},
+            spindle_speed_rpm=min(spindle, limits.max_spindle_rpm), feed_rate_mm_min=min(feed, limits.max_feed_mm_min),
+            adjustments=adjustments,
+        )
+    raise TransformationInputError("중앙대 공정계획에 스핀들 회전수(spindle_speed_rpm)와 이송속도(feed_rate_mm_min)가 없습니다.")
+
+
+def surface_path_request(request: WorkflowRequest, conditions: MachiningConditions, limits: UnistLimits) -> dict[str, Any]:
+    """T2. 영역을 정하지 않았으면 UNIST가 받는 범위 전체를 씁니다."""
+    options = PathExecutionInput.model_validate(request.input)
+    region = options.region or SurfaceRegion(
+        x_min_mm=limits.x_min_mm, x_max_mm=limits.x_max_mm, y_min_mm=limits.y_min_mm, y_max_mm=limits.y_max_mm,
+    )
+    return SurfacePathRequest(
+        request_id=f"REQ-SP-{request.global_task_id}", global_task_id=request.global_task_id,
+        input=SurfacePathInput(
+            part_id=request.part_id, region=region, step_over_mm=options.step_over_mm, approach_height_mm=options.approach_height_mm,
+            feed_rate_mm_min=conditions.feed_rate_mm_min, spindle_speed_rpm=conditions.spindle_speed_rpm,
+        ),
+    ).model_dump(mode="json")
+
+
+def execution_request(
+    request: WorkflowRequest, path: SurfacePathArtifact, conditions: MachiningConditions, site: UnistSiteConfig,
+) -> dict[str, Any]:
+    """T3. 성균관대 경로를 UNIST Agent가 받는 형식으로 옮깁니다."""
+    options = PathExecutionInput.model_validate(request.input)
+    return TaskExecutionRequest(
+        request_id=f"REQ-EXEC-{request.global_task_id}", global_task_id=request.global_task_id,
+        execution_mode=options.execution_mode, path_id=path.path_id, scene_id=site.scene_id, robot_id=site.robot_id,
+        frame_id=path.frame_id, unit=path.unit, tool_direction=path.tool_direction,
+        feed_rate_mm_min=path.feed_rate_mm_min, spindle_speed_rpm=path.spindle_speed_rpm,
+        targets=[target.model_dump() for target in path.targets],  # type: ignore[misc]
+        notes=[f"부품: {request.part_id}", f"공정조건: {conditions.source}", *conditions.adjustments],
+    ).model_dump(mode="json")
+
+
 class TransformationInputError(ValueError):
     """Raised when upstream artifacts do not contain data required for transformation."""
+
+
+def _positive(value: Any) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0:
+        return float(value)
+    return None
 
 
 def _string_from_mapping(data: dict[str, Any], key: str) -> str | None:

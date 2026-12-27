@@ -1,11 +1,11 @@
-"""Standalone A2A server for the Phase 1 Dummy CAU agent."""
+"""중앙대 A2A 서버. 설정에 따라 시연용 고정 데이터나 중앙대 LLM Agent를 연결합니다."""
 
 from __future__ import annotations
 
 import argparse
 from contextlib import asynccontextmanager
 from collections.abc import Sequence
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -18,14 +18,18 @@ from a2a.server.tasks import InMemoryTaskStore
 from a2a.types.a2a_pb2 import AgentCapabilities, AgentCard, AgentInterface, AgentProvider, AgentSkill
 from a2a.utils.constants import PROTOCOL_VERSION_CURRENT, TransportProtocol
 
-from agent_shared.config import AgentConfig, PROJECT_ROOT, load_config
+from agent_shared.config import AgentConfig, KafkaTransportConfig, PROJECT_ROOT, load_config
+from agent_shared.kafka_worker import start_worker
 from cau.a2a_executor import CauA2AExecutor
 from cau.dummy_backend import DummyCauBackend
+from cau.llm_adapter import LlmCauBackend
 
 
 def build_agent_card(agent: AgentConfig) -> AgentCard:
     interface_url = agent.a2a.interface_url()
-    return AgentCard(
+    dummy = agent.backend.type == "dummy"
+    kind = "dummy" if dummy else "llm"
+    card = AgentCard(
         name=agent.name,
         description=agent.description,
         supported_interfaces=[
@@ -44,8 +48,8 @@ def build_agent_card(agent: AgentConfig) -> AgentCard:
             AgentSkill(
                 id="process_planning",
                 name="Process planning",
-                description="Create a deterministic dummy process plan for a part.",
-                tags=["manufacturing", "planning", "dummy"],
+                description="Create a deterministic dummy process plan for a part." if dummy else "Recommend machining conditions with the CAU LLM agent.",
+                tags=["manufacturing", "planning", kind],
                 examples=["Create a process plan for Part_A on Machine_01."],
                 input_modes=["application/json"],
                 output_modes=["application/json"],
@@ -70,14 +74,22 @@ def build_agent_card(agent: AgentConfig) -> AgentCard:
             ),
         ],
     )
+    # 설정에 적은 기능만 Agent Card에 올립니다.
+    for skill in [skill for skill in card.skills if agent.capabilities and skill.id not in agent.capabilities]:
+        card.skills.remove(skill)
+    return card
 
 
-def create_cau_app(agent: AgentConfig | None = None) -> Starlette:
-    # 현재 CAU 서버는 YAML 샘플 백엔드를 사용합니다. 실제 기관 연동 시 이 지점을 교체합니다.
+def create_cau_app(agent: AgentConfig | None = None, kafka: KafkaTransportConfig | None = None) -> Starlette:
     if agent is None:
-        agent = load_config().require_agent("cau_process")
+        config = load_config()
+        agent, kafka = config.require_agent("cau_process"), kafka or config.kafka
 
-    backend = DummyCauBackend(agent.dummy.resolved_fixture_file(PROJECT_ROOT))
+    # 기본은 YAML 샘플입니다. CAU_BACKEND=llm이면 중앙대가 이미 만든 LLM Agent를 부릅니다.
+    if agent.backend.type == "llm":
+        backend = LlmCauBackend(agent.llm)
+    else:
+        backend = DummyCauBackend(agent.dummy.resolved_fixture_file(PROJECT_ROOT))
     executor = CauA2AExecutor(backend)
     agent_card = build_agent_card(agent)
     handler = DefaultRequestHandlerV2(
@@ -86,20 +98,20 @@ def create_cau_app(agent: AgentConfig | None = None) -> Starlette:
         agent_card=agent_card,
     )
 
+    def health_data() -> dict[str, Any]:
+        return {"status": "ok", "agent": agent.name, "capabilities": agent.capabilities, "backend": agent.backend.type}
+
     async def health(_: Request) -> JSONResponse:
-        return JSONResponse(
-            {
-                "status": "ok",
-                "agent": agent.name,
-                "capabilities": agent.capabilities,
-            }
-        )
+        return JSONResponse(health_data())
 
     @asynccontextmanager
-    async def lifespan(_: Starlette) -> AsyncIterator[None]:
+    async def lifespan(app: Starlette) -> AsyncIterator[None]:
+        app.state.kafka_worker = await start_worker("cau_process", agent, kafka, handler, agent_card, health_data)
         try:
             yield
         finally:
+            if app.state.kafka_worker is not None:
+                await app.state.kafka_worker.close()
             await handler.aclose()
 
     routes = [
@@ -126,7 +138,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     import uvicorn
 
     uvicorn.run(
-        create_cau_app(agent),
+        create_cau_app(agent, config.kafka),
         host=host,
         port=port,
         log_level=config.supervisor.log_level.lower(),

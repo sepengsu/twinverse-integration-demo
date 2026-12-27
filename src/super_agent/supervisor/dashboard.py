@@ -27,6 +27,13 @@ from super_agent.supervisor.unity_preview import UnityPreviewError
 WEB_ROOT = Path(__file__).resolve().parents[2] / "ui"
 
 
+def validation_details(exc: ValidationError) -> dict[str, Any]:
+    """어느 칸이 왜 틀렸는지 화면에 한 줄로 보여 줄 수 있게 풉니다."""
+    details = json.loads(exc.json(include_url=False))
+    lines = [": ".join(filter(None, [".".join(map(str, item["loc"])), item["msg"].removeprefix("Value error, ")])) for item in details]
+    return {"message": "; ".join(lines), "details": details}
+
+
 class Dashboard:
     def __init__(self, config: AppConfig, registry: CapabilityRegistry, executor: SupervisorWorkflowExecutor) -> None:
         self.config = config
@@ -34,7 +41,9 @@ class Dashboard:
         self.executor = executor
         self.traces = executor.trace_store
         self.running: dict[str, asyncio.Task[None]] = {}
+        self.cancelling: set[str] = set()
         self.kafka_events = None
+        self.hub = None
 
     async def page(self, _: Request) -> FileResponse:
         return FileResponse(WEB_ROOT / "index.html", headers={"Cache-Control": "no-cache"})
@@ -79,8 +88,19 @@ class Dashboard:
                 "url": url, "capabilities": registration.capabilities,
                 "mode": agent.mode, "enabled": registration.enabled,
                 "status": "disabled", "latency_ms": None, "card": None, "error": None,
+                "transport": registration.endpoint.transport, "health": None,
             }
             if not registration.enabled:
+                return row
+            endpoint = registration.endpoint
+            if endpoint.transport == "kafka" and self.hub is not None:
+                # 기관 PC에는 들어가는 포트가 없으므로 Kafka로 물어봅니다.
+                row["url"] = endpoint.request_topic
+                try:
+                    reply = await self.hub.ping(endpoint)
+                    row.update(status="online", **_redact({key: reply[key] for key in ("latency_ms", "card", "health")}))
+                except Exception as exc:
+                    row.update(status="offline", error=str(exc) or type(exc).__name__)
                 return row
             started = time.monotonic()
             try:
@@ -91,7 +111,8 @@ class Dashboard:
                     )
                 health.raise_for_status()
                 card.raise_for_status()
-                row.update(status="online", latency_ms=round((time.monotonic() - started) * 1000), card=_redact(card.json()))
+                row.update(status="online", latency_ms=round((time.monotonic() - started) * 1000),
+                           card=_redact(card.json()), health=_redact(health.json()))
             except Exception as exc:
                 row.update(status="offline", error=str(exc) or type(exc).__name__)
             return row
@@ -103,7 +124,8 @@ class Dashboard:
             "mode": "orchestrator", "enabled": True, "status": "online", "latency_ms": 0,
             "card": None, "error": None,
         })
-        return JSONResponse({"agents": rows}, headers={"Cache-Control": "no-store"})
+        site = self.config.unist.model_dump(mode="json", include={"limits", "robot_id", "scene_id"}) if "unist_task" in self.config.agents else None
+        return JSONResponse({"agents": rows, "site": site}, headers={"Cache-Control": "no-store"})
 
     async def launch(self, request: Request) -> JSONResponse:
         # 대시보드에서 연 서버 자신에게만 작업을 제출합니다.
@@ -115,7 +137,7 @@ class Dashboard:
             if not workflow.global_task_id or not workflow.goal:
                 raise ValueError("작업 ID와 목표를 입력하세요.")
         except ValidationError as exc:
-            return JSONResponse({"error": "invalid_workflow_request", "details": json.loads(exc.json())}, status_code=422)
+            return JSONResponse({"error": "invalid_workflow_request", **validation_details(exc)}, status_code=422)
         except (ValueError, TypeError) as exc:
             return JSONResponse({"error": "invalid_request", "message": str(exc)}, status_code=400)
 
@@ -138,9 +160,26 @@ class Dashboard:
                     self.traces.fail(task_id, str(exc) or type(exc).__name__)
             finally:
                 self.running.pop(task_id, None)
+                self.cancelling.discard(task_id)
 
         self.running[task_id] = asyncio.create_task(execute(), name=f"dashboard-{task_id}")
         return JSONResponse({"global_task_id": task_id, "status": "accepted"}, status_code=202)
+
+    async def cancel(self, request: Request) -> JSONResponse:
+        """대시보드에서 시작한 작업을 멈춥니다. 상대 Agent에 취소를 보내고 확인을 기다리는 일은 작업 쪽에서 합니다."""
+        origin = request.headers.get("origin")
+        if origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
+            return JSONResponse({"error": "cross_origin_request"}, status_code=403)
+        task_id = request.path_params["global_task_id"]
+        task = self.running.get(task_id)
+        if task is None:
+            return JSONResponse({"error": "not_running", "message": "진행 중인 작업이 아닙니다."}, status_code=404)
+        # 두 번 눌러도 한 번만 취소합니다. 다시 취소하면 정지 확인을 기다리는 일까지 끊깁니다.
+        if task_id not in self.cancelling:
+            self.cancelling.add(task_id)
+            self.traces.emit(task_id, "cancel_requested", source="user", target="supervisor")
+            task.cancel()
+        return JSONResponse({"global_task_id": task_id, "status": "canceling"}, status_code=202)
 
     async def events(self, request: Request) -> StreamingResponse:
         try:
@@ -184,6 +223,7 @@ class Dashboard:
             Route("/dashboard/api/kafka", self.kafka_status),
             Route("/dashboard/api/agents", self.agents),
             Route("/dashboard/api/workflows", self.launch, methods=["POST"]),
+            Route("/dashboard/api/workflows/{global_task_id:str}/cancel", self.cancel, methods=["POST"]),
             Route("/dashboard/api/events", self.events),
             Route("/dashboard/api/unity/job", self.unity_job),
             Route("/dashboard/api/unity/report", self.unity_report, methods=["POST"]),

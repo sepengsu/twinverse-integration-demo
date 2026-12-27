@@ -36,6 +36,8 @@ class A2AEndpointConfig(BaseModel):
     timeout_seconds: PositiveFloat = 60.0
     retries: int = Field(default=2, ge=0)
     streaming: bool = False
+    # 값을 넣으면 요청을 먼저 접수시키고 이 간격으로 상태를 물어봅니다. 승인을 기다리는 긴 작업에 씁니다.
+    poll_interval_seconds: PositiveFloat | None = None
 
     @model_validator(mode="after")
     def normalize_path_prefix(self) -> "A2AEndpointConfig":
@@ -59,7 +61,7 @@ class BackendConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal["dummy", "mcp", "rest", "mqtt", "a2a"] = "dummy"
+    type: Literal["dummy", "mcp", "rest", "mqtt", "a2a", "llm", "unity"] = "dummy"
 
 
 class DummyBackendConfig(BaseModel):
@@ -71,6 +73,15 @@ class DummyBackendConfig(BaseModel):
 
     def resolved_fixture_file(self, root: Path = PROJECT_ROOT) -> Path:
         return self.fixture_file if self.fixture_file.is_absolute() else root / self.fixture_file
+
+
+class CauLlmConfig(BaseModel):
+    """중앙대 LLM Agent의 주소. 프롬프트, API 키, 모델은 중앙대가 관리합니다."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target: str = "http://127.0.0.1:8100"
+    timeout_seconds: PositiveFloat = 180.0
 
 
 class McpEndpointConfig(BaseModel):
@@ -103,6 +114,15 @@ class AgentConfig(BaseModel):
     backend: BackendConfig = Field(default_factory=BackendConfig)
     dummy: DummyBackendConfig = Field(default_factory=DummyBackendConfig)
     mcp: McpEndpointConfig | None = None
+    llm: CauLlmConfig = Field(default_factory=CauLlmConfig)
+    # 성균관대 경로를 직접 만들지 않고 파일(x,y,z mm)에서 읽을 때만 적습니다.
+    path_file: Path | None = None
+    # http: 주소로 바로 부름, kafka: 다른 PC에 있어 AWS 서버를 거쳐 부름
+    transport: Literal["http", "kafka"] = "http"
+    kafka_request_topic: str = ""
+
+    def request_topic(self, agent_id: str) -> str:
+        return self.kafka_request_topic or f"a2a.{agent_id}.request"
 
 
 class SupervisorConfig(BaseModel):
@@ -115,6 +135,8 @@ class SupervisorConfig(BaseModel):
     port: int = Field(default=9000, ge=1, le=65535)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     request_timeout_seconds: PositiveFloat = 60.0
+    # 폴더를 적으면 끝난 작업의 통신 기록과 결과를 작업마다 JSON 파일로 남깁니다.
+    record_dir: Path | None = None
 
 
 class RegistryConfig(BaseModel):
@@ -158,6 +180,54 @@ class KafkaEventsConfig(BaseModel):
     max_record_bytes: int = Field(default=262144, ge=1024, le=900000)
 
 
+class KafkaTransportConfig(BaseModel):
+    """다른 PC의 기관을 부를 때 거치는 AWS 서버(Kafka)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bootstrap_servers: str = ""
+    reply_topic: str = "a2a.supervisor.reply"
+    first_reply_timeout_seconds: PositiveFloat = 20.0
+    # 기관은 일하는 동안에도 10초마다 답합니다. 이 시간 동안 소식이 없으면 끊긴 것으로 봅니다.
+    idle_reply_timeout_seconds: PositiveFloat = 25.0
+
+    def client_options(self) -> dict[str, Any]:
+        if not self.bootstrap_servers.strip():
+            raise ValueError("서버 주소가 없습니다. site.env의 KAFKA_BOOTSTRAP_SERVERS에 적으세요.")
+        return {"bootstrap_servers": self.bootstrap_servers.strip(), "request_timeout_ms": 15_000}
+
+
+class UnistLimits(BaseModel):
+    """UNIST 장비가 받는 범위. 좌표는 작업 원점 기준 mm이고 z는 위쪽이 +입니다."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    x_min_mm: float = -30.0
+    x_max_mm: float = 30.0
+    y_min_mm: float = -15.0
+    y_max_mm: float = 15.0
+    # 0이면 작업자가 원점으로 잡은 높이 아래로 내려가는 경로를 받지 않습니다.
+    z_min_mm: float = 0.0
+    z_max_mm: float = 40.0
+    max_feed_mm_min: PositiveFloat = 600.0
+    max_spindle_rpm: PositiveFloat = 18000.0
+    max_targets: int = Field(default=400, ge=2, le=5000)
+
+
+class UnistSiteConfig(BaseModel):
+    """UNIST PC에서 정하는 값. 실제 장비를 움직이는 요청은 기본으로 거절합니다."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limits: UnistLimits = Field(default_factory=UnistLimits)
+    scene_id: str = "GantryRobotArm"
+    robot_id: str = "unist_gantry_5axis"
+    allow_machine_run: bool = False
+    spindle_on_machine: bool = False
+    # 이 시간 동안 Unity가 답하지 않으면 작업을 실패로 끝냅니다.
+    unity_lost_seconds: PositiveFloat = 15.0
+
+
 class AppConfig(BaseModel):
     """Validated application configuration."""
 
@@ -169,6 +239,8 @@ class AppConfig(BaseModel):
     pilot: PilotConfig = Field(default_factory=PilotConfig)
     llm: LlmConfig = Field(default_factory=LlmConfig)
     kafka_events: KafkaEventsConfig = Field(default_factory=KafkaEventsConfig)
+    kafka: KafkaTransportConfig = Field(default_factory=KafkaTransportConfig)
+    unist: UnistSiteConfig = Field(default_factory=UnistSiteConfig)
     agents: dict[str, AgentConfig] = Field(default_factory=dict)
 
     @model_validator(mode="before")
@@ -210,6 +282,14 @@ ENV_ALIASES: dict[str, tuple[str, ...]] = {
     "CAU_AGENT_PORT": ("agents", "cau_process", "a2a", "port"),
     "SUPERVISOR_AGENT_MODEL": ("llm", "supervisor_agent_model"),
     "SUPERVISOR_AGENT_KWARGS": ("llm", "supervisor_agent_kwargs"),
+    "CAU_TRANSPORT": ("agents", "cau_process", "transport"),
+    "CAU_BACKEND": ("agents", "cau_process", "backend", "type"),
+    "CAU_LLM_TARGET": ("agents", "cau_process", "llm", "target"),
+    "SKKU_PATH_FILE": ("agents", "skku_robot", "path_file"),
+    "UNIST_TRANSPORT": ("agents", "unist_task", "transport"),
+    "UNIST_ALLOW_MACHINE_RUN": ("unist", "allow_machine_run"),
+    "UNIST_SPINDLE_ON_MACHINE": ("unist", "spindle_on_machine"),
+    "KAFKA_BOOTSTRAP_SERVERS": ("kafka", "bootstrap_servers"),
 }
 
 ENV_PREFIXES = ("SUPER_AGENT_",)
@@ -217,6 +297,12 @@ RESERVED_ENV_KEYS = {
     "SUPER_AGENT_CONFIG_FILE",
     "SUPER_AGENT_ENV_FILE",
 }
+
+
+def project_path(path: Path) -> Path:
+    """설정에 상대 경로로 적은 파일은 프로젝트 폴더에서 찾습니다."""
+
+    return path if path.is_absolute() else PROJECT_ROOT / path
 
 
 def _parse_env_value(value: str) -> Any:

@@ -8,6 +8,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231b5548'/%3E%3Cpath d='M16 44 32 16 48 44M23 34h18' fill='none' stroke='white' stroke-width='5'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/dashboard/assets/styles.css">
   <link rel="stylesheet" href="/dashboard/assets/monitor.css">
+  <script src="/dashboard/assets/path.js" defer></script>
   <script src="/dashboard/assets/app.js" defer></script>
 </head>
 <body class="monitor">
@@ -40,10 +41,12 @@
           <div class="communication-summary" aria-live="polite"><div id="current-activity" class="activity"><span>선택한 작업 · 현재 처리</span><strong id="activity-agent">작업 대기</strong><small id="activity-detail">새 작업을 실행해 주세요.</small></div><div id="latest-response" class="latest-response"><span>최근 Agent 응답</span><strong id="response-agent">응답 대기</strong><small id="response-detail">실제 수신한 Agent 이름과 시각을 표시합니다.</small></div></div>
           <div class="diagram">
             <button type="button" id="agent-cau_process" class="agent-card" data-agent="cau_process"><div class="agent-top"><span class="avatar cau">C</span><span class="agent-status unknown">확인 중</span></div><h3>중앙대 Agent</h3><div class="agent-role">공정 계획 · 설비 선택</div><div class="agent-endpoint mono">—</div><div class="agent-footer"><span class="tag amber">Dummy backend</span><span class="agent-latency">—</span></div><div class="node-state" data-node="T1">작업 대기</div></button>
-            <div class="connector" id="edge-cau"><span>요청 ←</span><svg viewBox="0 0 90 32" aria-hidden="true"><path class="request-line" d="M85 10H7m7-5-7 5 7 5"/><path class="response-line" d="M7 23h78m-7-5 7 5-7 5"/></svg><small>응답 →</small></div>
+            <div class="connector" id="edge-cau"><span>요청 ←</span><svg viewBox="0 0 90 32" aria-hidden="true"><path class="request-line" d="M85 10H7m7-5-7 5 7 5"/><path class="response-line" d="M7 23h78m-7-5 7 5-7 5"/></svg><svg class="down" viewBox="0 0 60 26" aria-hidden="true"><path class="request-line" d="M22 2v22m-5-6 5 6 5-6"/><path class="response-line" d="M38 24V2m-5 6 5-6 5 6"/></svg><small>응답 →</small></div>
             <button type="button" id="agent-supervisor" class="agent-card supervisor-card" data-agent="supervisor"><div class="agent-top"><span class="avatar supervisor">S</span><span class="agent-status unknown">확인 중</span></div><h3>Supervisor</h3><div class="agent-role">작업 조정 · 결과 연결</div><div class="agent-endpoint mono">—</div><div class="agent-footer"><span class="tag green">Orchestrator</span><span class="agent-latency">—</span></div><div class="node-state" data-node="workflow">작업 대기</div></button>
-            <div class="connector" id="edge-skku"><span>요청 →</span><svg viewBox="0 0 90 32" aria-hidden="true"><path class="request-line" d="M7 10h78m-7-5 7 5-7 5"/><path class="response-line" d="M85 23H7m7-5-7 5 7 5"/></svg><small>응답 ←</small></div>
+            <div class="connector" id="edge-skku"><span>요청 →</span><svg viewBox="0 0 90 32" aria-hidden="true"><path class="request-line" d="M7 10h78m-7-5 7 5-7 5"/><path class="response-line" d="M85 23H7m7-5-7 5 7 5"/></svg><svg class="down" viewBox="0 0 60 26" aria-hidden="true"><path class="request-line" d="M22 2v22m-5-6 5 6 5-6"/><path class="response-line" d="M38 24V2m-5 6 5-6 5 6"/></svg><small>응답 ←</small></div>
             <button type="button" id="agent-skku_robot" class="agent-card" data-agent="skku_robot"><div class="agent-top"><span class="avatar skku">K</span><span class="agent-status unknown">확인 중</span></div><h3>성균관대 Agent</h3><div class="agent-role">로봇 경로 · Twinverse MCP</div><div class="agent-endpoint mono">—</div><div class="agent-footer"><span class="tag blue">MCP · plan_only</span><span class="agent-latency">—</span></div><div class="node-state" data-node="T2">작업 대기</div></button>
+            <div class="connector" id="edge-unist" hidden><svg class="down" viewBox="0 0 60 26" aria-hidden="true"><path class="request-line" d="M22 2v22m-5-6 5 6 5-6"/><path class="response-line" d="M38 24V2m-5 6 5-6 5 6"/></svg></div>
+            <button type="button" id="agent-unist_task" class="agent-card" data-agent="unist_task" hidden><div class="agent-top"><span class="avatar unist">U</span><span class="agent-status unknown">확인 중</span></div><h3>UNIST Agent</h3><div class="agent-role">Unity 트윈 · 작업자 승인</div><div class="agent-endpoint mono">—</div><div class="agent-footer"><span class="tag blue">Unity</span><span class="agent-latency">—</span></div><div class="node-state" data-node="T3">작업 대기</div></button>
           </div>
           <div id="communication-focus" class="communication-focus">통신 기록을 선택하면 보내는 쪽과 받는 쪽을 강조합니다.</div>
         </section>
@@ -52,7 +55,8 @@
           <div class="panel-header"><div><h2>새 작업 실행</h2><p>Agent·기능 직접 실행이 기본입니다.</p></div><span class="step-label">DIRECT</span></div>
           <form id="launch-form" novalidate>
             <div class="workflow-options">
-              <div><label for="workflow-mode">실행 방식</label><select id="workflow-mode"><option value="direct" selected>Agent·기능 직접 실행 (기본)</option><option value="process_then_robot">공정 계획 → 로봇 경로</option></select></div>
+              <div><label for="workflow-mode">실행 방식</label><select id="workflow-mode"><option value="direct" selected>Agent·기능 직접 실행 (기본)</option><option value="process_then_robot">공정 계획 → 로봇 경로</option><option value="process_path_execution" hidden disabled>공정조건 → 가공 경로 → UNIST 실행</option></select></div>
+
               <div id="direct-agent-field"><label for="target-agent">실행 Agent</label><select id="target-agent"><option value="skku_robot" selected>성균관대 Agent</option></select></div>
               <div id="direct-capability-field"><label for="capability">실행 기능</label><select id="capability"><option value="robot_path_planning" selected>로봇 경로 계획</option></select></div>
             </div>
@@ -61,10 +65,16 @@
             <dialog id="launch-settings" class="launch-settings" aria-labelledby="settings-title">
             <div class="settings-heading"><div><h2 id="settings-title">작업 입력 설정</h2><p>선택한 Agent와 기능에 전달할 입력입니다.</p></div><button id="close-settings" type="button" class="secondary-button">설정 완료</button></div>
             <label for="part">부품 ID</label><input id="part" name="part" value="skku/workpiece_01" maxlength="200" spellcheck="false">
-            <div class="form-row"><div><label for="source">출발 개체</label><input id="source" name="source" value="skku/workpiece_01" maxlength="200" spellcheck="false"></div><div><label for="destination">목적 설비</label><input id="destination" name="destination" value="skku/work_table_01" maxlength="200" spellcheck="false"></div></div>
+            <fieldset id="path-input" class="path-input" hidden disabled>
+              <div class="form-row"><div><label for="material">재질</label><input id="material" value="AL6061" maxlength="100"></div><div><label for="execution-mode">실행 방식</label><select id="execution-mode"><option value="unity_simulation" selected>트윈에서만 실행</option><option id="machine-option" value="machine_dry_run" disabled>실제 장비 비접촉 실행</option></select></div></div>
+              <div class="form-row four"><div><label for="x-min">X 시작 (mm)</label><input id="x-min" type="number" step="any" required></div><div><label for="x-max">X 끝 (mm)</label><input id="x-max" type="number" step="any" required></div><div><label for="y-min">Y 시작 (mm)</label><input id="y-min" type="number" step="any" required></div><div><label for="y-max">Y 끝 (mm)</label><input id="y-max" type="number" step="any" required></div></div>
+              <div class="form-row"><div><label for="step-over">줄 간격 (mm)</label><input id="step-over" type="number" step="any" min="0.1" value="5" required></div><div><label for="approach">접근 높이 (mm)</label><input id="approach" type="number" step="any" min="1" value="10" required></div></div>
+              <p class="form-note">좌표는 UNIST 작업자가 Unity에서 정한 작업 원점 기준입니다. X는 로봇팔 앞쪽, Y는 왼쪽입니다.</p>
+            </fieldset>
+            <div id="robot-input" class="form-row"><div><label for="source">출발 개체</label><input id="source" name="source" value="skku/workpiece_01" maxlength="200" spellcheck="false"></div><div><label for="destination">목적 설비</label><input id="destination" name="destination" value="skku/work_table_01" maxlength="200" spellcheck="false"></div></div>
             <label for="goal">작업 목표</label><textarea id="goal" name="goal" rows="2" required maxlength="2000">출발 개체에서 목적 개체까지 로봇 경로를 계획합니다.</textarea>
             <details id="direct-input" class="advanced-input"><summary>추가 입력 JSON (선택한 기능의 입력 규격)</summary><textarea id="capability-input" rows="3" spellcheck="false" aria-label="기능별 추가 입력 JSON">{}</textarea></details>
-            <label class="preview-option"><input id="unity-preview" type="checkbox" checked>Unity에서 경로 확인·재생</label>
+            <label id="preview-field" class="preview-option"><input id="unity-preview" type="checkbox" checked>Unity에서 경로 확인·재생</label>
             <p id="launch-note" class="form-note">공정 계획을 거치지 않고 선택한 Agent의 기능을 실행합니다.</p>
             </dialog>
           </form>
@@ -72,7 +82,7 @@
       </div>
 
       <section id="execution-summary" class="panel execution-panel" aria-label="선택한 작업 실행 단계">
-        <div class="execution-heading"><div><h2>선택한 작업의 실행 결과</h2><p id="execution-route">Supervisor → 성균관대 → Twinverse → Unity</p></div><strong id="execution-status">작업 대기</strong></div>
+        <div class="execution-heading"><div><h2>선택한 작업의 실행 결과</h2><p id="execution-route">Supervisor → 성균관대 → Twinverse → Unity</p></div><div class="execution-actions"><strong id="execution-status">작업 대기</strong><button id="cancel-run" type="button" class="secondary-button danger" hidden>작업 중지</button></div></div>
         <div id="execution-stages" class="execution-stages"></div>
         <div id="execution-facts" class="execution-facts">새 작업을 실행하면 경로 발행과 Unity 확인 결과가 표시됩니다.</div>
         <section id="cau-result" class="cau-result" aria-label="공정 계획 결과와 로봇 입력 연결" hidden>
@@ -85,7 +95,7 @@
       <div class="section-heading"><div><h2>통신 기록</h2><span id="selected-run-label">작업을 선택해 주세요</span></div><div class="section-actions"><select id="run-select" aria-label="조회할 작업"><option value="">작업 없음</option></select><button id="export" class="secondary-button" disabled>↓ JSON 내보내기</button></div></div>
       <div class="lower-grid">
         <section class="panel timeline-panel" aria-label="통신 타임라인"><div class="timeline-toolbar"><div class="filters" role="group" aria-label="기록 종류"><button type="button" class="filter active" data-filter="all">전체</button><button type="button" class="filter" data-filter="requests">요청</button><button type="button" class="filter" data-filter="responses">응답</button><button type="button" class="filter" data-filter="errors">오류</button></div><span id="event-count">0 events</span></div><div id="timeline" class="timeline"><div class="empty-state"><div class="empty-glyph">⇄</div><h3>첫 번째 통신을 기다립니다</h3><p>새 작업을 실행하면 실제 요청과 응답이<br>시간순으로 표시됩니다.</p></div></div><div class="panel-bottom"><span class="small-dot"></span>실제 통신 기록<span>메모리 보관 · 서버 재시작 시 초기화</span></div></section>
-        <section class="panel inspector-panel" aria-label="통신 상세"><div class="inspector-header"><div><span class="eyebrow">MESSAGE INSPECTOR</span><h2 id="detail-title">통신 상세</h2></div><button id="copy" class="icon-button copy-button" disabled title="JSON 복사" aria-label="JSON 복사">⧉</button></div><div class="inspector-tabs" role="tablist" aria-label="상세 정보"><button class="detail-tab active" type="button" role="tab" aria-selected="true" data-tab="payload">데이터</button><button class="detail-tab" type="button" role="tab" aria-selected="false" data-tab="state">작업 상태</button><button class="detail-tab" type="button" role="tab" aria-selected="false" data-tab="artifacts">결과물</button></div><div id="artifact-picker" class="artifact-picker" hidden></div><div id="detail-meta" class="detail-meta">왼쪽 기록이나 에이전트를 선택하세요.</div><pre id="payload" class="json-view" tabindex="0" aria-label="선택한 JSON 데이터">// 요청, 응답, Agent Card를 여기서 확인할 수 있습니다.</pre><div class="panel-bottom"><span>JSON</span><span id="payload-size">—</span></div></section>
+        <section class="panel inspector-panel" aria-label="통신 상세"><div class="inspector-header"><div><span class="eyebrow">MESSAGE INSPECTOR</span><h2 id="detail-title">통신 상세</h2></div><button id="copy" class="icon-button copy-button" disabled title="JSON 복사" aria-label="JSON 복사">⧉</button></div><div class="inspector-tabs" role="tablist" aria-label="상세 정보"><button class="detail-tab" type="button" role="tab" aria-selected="false" data-tab="path" hidden>경로</button><button class="detail-tab active" type="button" role="tab" aria-selected="true" data-tab="payload">데이터</button><button class="detail-tab" type="button" role="tab" aria-selected="false" data-tab="state">작업 상태</button><button class="detail-tab" type="button" role="tab" aria-selected="false" data-tab="artifacts">결과물</button></div><div id="artifact-picker" class="artifact-picker" hidden></div><div id="detail-meta" class="detail-meta">왼쪽 기록이나 에이전트를 선택하세요.</div><div id="path-view" class="path-view" hidden><div class="path-figure"><div id="path-legend" class="path-legend"><span><i class="plan-key"></i>계획 경로</span><span><i class="trace-key"></i>실행 기록</span><span><i class="limit-key"></i>UNIST 작업 범위</span></div><div id="path-plot" class="path-plot"></div><div id="path-tip" class="path-tip" hidden></div></div><dl id="path-rows" class="path-rows"></dl></div><pre id="payload" class="json-view" tabindex="0" aria-label="선택한 JSON 데이터">// 요청, 응답, Agent Card를 여기서 확인할 수 있습니다.</pre><div class="panel-bottom"><span>JSON</span><span id="payload-size">—</span></div></section>
       </div>
       <footer class="page-footer"><span>A2A Console <span>·</span> Super Agent</span><span id="updated-at">연결 대기 중</span></footer>
     </div>

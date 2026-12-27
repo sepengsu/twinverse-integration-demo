@@ -65,7 +65,9 @@ uv run python -m super_agent.supervisor.send_workflow --workflow-mode process_th
 
 Agent 주소와 실행 설정은 [`../../config/agents.yaml`](../../config/agents.yaml)에 있습니다. 다른 PC의 CAU/SKKU를 호출한다면 `CAU_AGENT_URL`, `SKKU_AGENT_URL`에 Supervisor가 접근 가능한 주소를 넣습니다. 설정 우선순위와 `.env` 사용법은 [최상위 README](../../README.md)의 **설정** 절을 보세요.
 
-작업 상태와 대시보드 기록은 현재 **프로세스 메모리**에 저장됩니다. 서버를 재시작하면 기록이 사라집니다. `kafka_events`는 기본적으로 꺼져 있습니다. 켜면 가려진 통신 이벤트를 Kafka에 복사하지만, Agent 위임은 계속 A2A HTTP/JSON으로 수행합니다. Kafka는 작업 실행을 대신하는 Worker가 아닙니다.
+작업 상태와 대시보드 기록은 현재 **프로세스 메모리**에 저장됩니다. 서버를 재시작하면 기록이 사라집니다. `kafka_events`는 기본적으로 꺼져 있습니다. 켜면 가려진 통신 이벤트를 Kafka에 복사하지만, Agent 위임은 계속 A2A HTTP/JSON으로 수행합니다. 이 기능은 작업 실행을 대신하는 Worker가 아닙니다.
+
+기관에 보내는 요청 자체를 Kafka로 주고받으려면 Agent 설정의 `transport`를 `kafka`로 바꿉니다. [`supervisor/kafka_a2a_client.py`](supervisor/kafka_a2a_client.py)가 요청을 보내고 `correlation_id`로 답장을 찾습니다. UNIST 통합 설정과 실행 방법은 [최상위 README](../../README.md)의 **UNIST 방문 통합** 절에 있습니다. 이 설정에서는 끝난 작업이 `supervisor.record_dir` 폴더에 JSON으로 남습니다.
 
 Unity 재생은 선택 사항이며 [UNIST 안내](../unist/README.md)의 로컬 브리지가 필요합니다. Unity 재생 완료도 실물 로봇 완료를 의미하지 않습니다.
 

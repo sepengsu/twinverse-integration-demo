@@ -27,13 +27,15 @@ from skku.backend import (
     UnknownRobotObjectError,
 )
 from skku.models import ErrorArtifact, RobotTaskRequest
+from skku.surface_path import SurfacePathPlanner, SurfacePathRequest
 
 
 class SkkuA2AExecutor(AgentExecutor):
     """A2A 작업 상태와 SKKU 로봇 백엔드의 결과·오류를 대응시킵니다."""
 
-    def __init__(self, backend: RobotBackend) -> None:
+    def __init__(self, backend: RobotBackend | None, surface: SurfacePathPlanner | None = None) -> None:
         self.backend = backend
+        self.surface = surface or SurfacePathPlanner()
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         # 입력 검증이 통과한 뒤에만 MCP 백엔드를 호출합니다.
@@ -46,7 +48,8 @@ class SkkuA2AExecutor(AgentExecutor):
         try:
             payload = self._extract_payload(context.message)
             capability = self._extract_capability(payload)
-            request = RobotTaskRequest.model_validate(payload)
+            model = SurfacePathRequest if capability == "surface_path_planning" else RobotTaskRequest
+            request = model.model_validate(payload)
             if request.capability != capability:
                 raise UnsupportedCapability(f"Capability mismatch: {capability}", payload=payload)
 
@@ -102,7 +105,11 @@ class SkkuA2AExecutor(AgentExecutor):
         updater = TaskUpdater(event_queue, task_id, context_id)
         await updater.cancel(self._agent_text(updater, "SKKU robot task was canceled."))
 
-    async def _dispatch(self, request: RobotTaskRequest) -> BaseModel:
+    async def _dispatch(self, request: RobotTaskRequest | SurfacePathRequest) -> BaseModel:
+        if isinstance(request, SurfacePathRequest):
+            return await self.surface.plan(request)
+        if self.backend is None:
+            raise McpUnavailableError("Twinverse MCP를 연결하지 않은 구성입니다. surface_path_planning만 사용할 수 있습니다.")
         match request.capability:
             case "robot_path_planning":
                 return await self.backend.plan_robot_task(request)
@@ -152,7 +159,7 @@ class SkkuA2AExecutor(AgentExecutor):
         capability = payload.get("capability")
         if not isinstance(capability, str) or not capability:
             raise UnknownRobotObjectError("SKKU robot request payload must include a string capability.")
-        allowed = {"robot_path_planning", "robot_state_query", "path_validation"}
+        allowed = {"robot_path_planning", "robot_state_query", "path_validation", "surface_path_planning"}
         if capability not in allowed:
             raise UnsupportedCapability(f"Unsupported SKKU robot capability: {capability}", payload=payload)
         return capability

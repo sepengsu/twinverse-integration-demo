@@ -71,7 +71,9 @@ Invoke-RestMethod http://192.168.10.20:9002/health
 
 ## 실제 CAU 백엔드로 교체하려면
 
-[`backend.py`](backend.py)의 `CauBackend`가 요구하는 `create_process_plan`, `select_equipment`, `get_process_information`을 실제 CAU 서비스에 맞게 구현합니다. 반환값은 [`contracts.py`](contracts.py)의 Artifact 형식을 따라야 합니다. 그런 다음 [`a2a_server.py`](a2a_server.py)에서 `DummyCauBackend`를 생성하는 부분을 새 백엔드로 바꿉니다. 현재 `backend.type` 설정만 바꿔서는 자동으로 교체되지 않습니다.
+[`backend.py`](backend.py)의 `CauBackend`가 요구하는 `create_process_plan`, `select_equipment`, `get_process_information`을 실제 CAU 서비스에 맞게 구현합니다. 반환값은 [`contracts.py`](contracts.py)의 Artifact 형식을 따라야 합니다. 그런 다음 [`a2a_server.py`](a2a_server.py)에서 `DummyCauBackend`를 생성하는 부분을 새 백엔드로 바꿉니다.
+
+기존 중앙대 LLM Agent(`thread_id`, `message` → `messages`, `metadata`, `table`)를 그대로 부르려면 새로 구현할 것 없이 `backend.type: llm`으로 바꾸고 `llm.target`에 그 Agent의 주소를 적습니다. 주소 없이 파이썬 함수만 있으면 [`cau_http_server.py`](cau_http_server.py)가 주소를 열어 줍니다. [`llm_adapter.py`](llm_adapter.py)가 답의 표에서 스핀들 회전수와 이송속도를 찾아 `process_plan`으로 바꿉니다. `process_planning`만 지원합니다. 켜는 순서는 [최상위 README](../../README.md)의 **UNIST 방문 통합** 절에 있습니다.
 
 입력 누락은 A2A `input_required`, 지원하지 않는 기능은 거절, 백엔드 오류는 실패로 반환합니다. 더미 결과는 프로세스 메모리에서 `request_id`별로 재사용되며 서버를 다시 켜면 캐시가 사라집니다.
 

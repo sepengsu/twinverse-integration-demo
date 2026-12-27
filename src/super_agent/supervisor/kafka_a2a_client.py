@@ -1,0 +1,142 @@
+"""다른 PC에 있는 기관을 AWS 서버(Kafka)를 거쳐 부르는 쪽입니다.
+
+요청은 그 기관의 요청 칸에 넣고, 답은 함께 쓰는 답장 칸에서 correlation_id가 같은 것만 골라 읽습니다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from typing import Any
+
+from google.protobuf.json_format import MessageToDict, ParseDict, ParseError
+
+from a2a.types.a2a_pb2 import Message, Role, Task
+
+from agent_shared.a2a import FINAL_STATES, dict_to_data_part
+from agent_shared.config import KafkaTransportConfig
+from agent_shared.kafka_contracts import KafkaReplyEnvelope, KafkaRequestEnvelope
+from agent_shared.kafka_link import KafkaLink
+from super_agent.supervisor.a2a_client import A2AClientError, A2ATaskResult, task_progress, task_result
+from super_agent.supervisor.registry import AgentEndpoint
+
+
+logger = logging.getLogger("a2a.kafka_client")
+Observer = Callable[[str, dict[str, Any]], None]
+Replies = asyncio.Queue[KafkaReplyEnvelope]
+
+
+class KafkaRequestReply:
+    """대시보드가 함께 쓰는 연결 하나. 답장이 오면 기다리는 요청에 나눠 줍니다."""
+
+    def __init__(self, config: KafkaTransportConfig) -> None:
+        self.config = config
+        self.link = KafkaLink(config, config.reply_topic, self._deliver)
+        self._waiting: dict[str, Replies] = {}
+
+    def _deliver(self, raw: bytes | None) -> None:
+        try:
+            reply = KafkaReplyEnvelope.model_validate_json(raw or b"")
+        except ValueError as exc:
+            logger.warning("읽을 수 없는 답장을 건너뜁니다: %s", exc)
+            return
+        if reply.correlation_id in self._waiting:
+            self._waiting[reply.correlation_id].put_nowait(reply)
+
+    def request(self, endpoint: AgentEndpoint, request_id: str, global_task_id: str, capability: str, **content: Any) -> KafkaRequestEnvelope:
+        return KafkaRequestEnvelope(
+            request_id=request_id, global_task_id=global_task_id, correlation_id=uuid.uuid4().hex, target_agent=endpoint.agent_id,
+            capability=capability, reply_topic=self.config.reply_topic, **content,
+        )
+
+    @contextmanager
+    def replies(self, request: KafkaRequestEnvelope) -> Iterator[Replies]:
+        self._waiting[request.correlation_id] = queue = Replies()
+        try:
+            yield queue
+        finally:
+            del self._waiting[request.correlation_id]
+
+    async def send(self, endpoint: AgentEndpoint, request: KafkaRequestEnvelope) -> None:
+        try:
+            await self.link.send(endpoint.request_topic, request.global_task_id, request.encode())
+        except ConnectionError as exc:
+            raise A2AClientError(str(exc)) from exc
+
+    async def ping(self, endpoint: AgentEndpoint, *, timeout: float = 5.0) -> dict[str, Any]:
+        """그 기관의 프로그램이 켜져 있는지 묻고 Agent Card와 상태를 받습니다."""
+        request, started = self.request(endpoint, "PING", "PING", "ping", operation="ping"), time.monotonic()
+        with self.replies(request) as queue:
+            await self.send(endpoint, request)
+            try:
+                reply = await asyncio.wait_for(queue.get(), timeout=timeout)
+            except asyncio.TimeoutError:
+                raise A2AClientError(f"{endpoint.label} PC에서 답이 없습니다. 그쪽 프로그램이 켜져 있는지 확인하세요.") from None
+        return {"latency_ms": round((time.monotonic() - started) * 1000), **(reply.agent or {})}
+
+
+class KafkaA2AClient:
+    """A2AAgentClient와 똑같이 부르고, 전송만 AWS 서버를 씁니다."""
+
+    supports_observer = True
+
+    def __init__(self, endpoint: AgentEndpoint, hub: KafkaRequestReply) -> None:
+        self.endpoint, self.hub = endpoint, hub
+        self.cancel_result: A2ATaskResult | None = None
+
+    async def send_structured_message(self, payload: dict[str, Any], *, observer: Observer | None = None) -> A2ATaskResult:
+        message = Message(message_id=uuid.uuid4().hex, role=Role.ROLE_USER, parts=[dict_to_data_part(payload)])
+        request = self.hub.request(
+            self.endpoint, payload["request_id"], payload["global_task_id"], payload["capability"], task={"message": MessageToDict(message)},
+        )
+        with self.hub.replies(request) as queue:
+            if observer is not None:
+                observer("kafka_request", {"topic": self.endpoint.request_topic, "body": request.model_dump(mode="json", exclude_none=True)})
+            await self.hub.send(self.endpoint, request)
+            try:
+                return task_result(await self._wait(queue, observer))
+            except (asyncio.CancelledError, A2AClientError):
+                await self._cancel(request, queue)
+                raise
+
+    async def _wait(self, queue: Replies, observer: Observer | None) -> Task:
+        """끝났다는 답이 올 때까지 기다립니다. 소식이 끊기면 이유를 담아 A2AClientError를 냅니다."""
+        config, label = self.hub.config, self.endpoint.label
+        deadline, seen = time.monotonic() + self.endpoint.timeout_seconds, None
+        while time.monotonic() < deadline:
+            quiet = config.first_reply_timeout_seconds if seen is None else config.idle_reply_timeout_seconds
+            try:
+                reply = await asyncio.wait_for(queue.get(), timeout=quiet)
+                task = ParseDict(reply.task, Task())
+            except asyncio.TimeoutError:
+                if seen is None:
+                    raise A2AClientError(f"{label} PC에서 {quiet:.0f}초 안에 답이 없습니다. 그쪽 프로그램이 켜져 있는지 확인하세요.") from None
+                raise A2AClientError(f"{label} PC의 소식이 {quiet:.0f}초 동안 끊겼습니다. 인터넷과 그쪽 프로그램, 현장 상태를 확인하세요.") from None
+            except ParseError as exc:
+                raise A2AClientError(f"{label}의 답을 읽지 못했습니다: {exc}") from exc
+            now = (task.status.state, task.status.message.message_id, len(task.artifacts))
+            final = task.status.state in FINAL_STATES
+            if observer is not None and final:
+                observer("kafka_reply", {"topic": config.reply_topic, "body": reply.model_dump(mode="json", exclude_none=True)})
+            elif observer is not None and now != seen:
+                observer("task_progress", task_progress(task))
+            if final:
+                return task
+            seen = now
+        raise A2AClientError(f"{label}에서 {self.endpoint.timeout_seconds:.0f}초 안에 끝나지 않아 취소를 요청했습니다.")
+
+    async def _cancel(self, request: KafkaRequestEnvelope, queue: Replies) -> None:
+        """기다리기를 그만둘 때 그 기관에도 취소를 알리고, 멈췄다는 답을 8초까지 기다립니다."""
+        try:
+            async with asyncio.timeout(8):
+                await self.hub.send(self.endpoint, request.model_copy(update={"operation": "cancel", "task": {}}))
+                while self.cancel_result is None:
+                    task = ParseDict((await queue.get()).task, Task())
+                    if task.status.state in FINAL_STATES:
+                        self.cancel_result = task_result(task)
+        except (TimeoutError, A2AClientError):
+            logger.warning("%s의 취소 확인을 받지 못했습니다.", self.endpoint.label)

@@ -19,7 +19,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         default="Plan the selected agent task.",
         help="High-level manufacturing goal.",
     )
-    parser.add_argument("--workflow-mode", choices=["direct", "process_then_robot"], default="direct")
+    parser.add_argument("--workflow-mode", choices=["direct", "process_then_robot", "process_path_execution"], default="direct")
     parser.add_argument("--capability", default="robot_path_planning", help="Capability for direct execution.")
     parser.add_argument("--agent-id", default=None, help="Optional registered agent to select explicitly.")
     parser.add_argument("--input-json", default="{}", help="Additional capability-specific input JSON object.")
@@ -58,7 +58,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (ValueError, json.JSONDecodeError) as exc:
         parser.error(str(exc))
 
-    response = _post_json(args.url, payload)
+    # UNIST 실행은 작업자 승인을 기다리므로 넉넉히 기다립니다.
+    response = _post_json(args.url, payload, timeout=2000.0 if args.workflow_mode == "process_path_execution" else 120.0)
     if args.pretty:
         print(json.dumps(response, ensure_ascii=False, indent=2))
     else:
@@ -66,7 +67,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-def _post_json(url: str, payload: dict[str, Any]) -> dict[str, Any]:
+def _post_json(url: str, payload: dict[str, Any], *, timeout: float = 120.0) -> dict[str, Any]:
     data = json.dumps(payload).encode("utf-8")
     http_request = request.Request(
         url,
@@ -75,7 +76,7 @@ def _post_json(url: str, payload: dict[str, Any]) -> dict[str, Any]:
         method="POST",
     )
     try:
-        with request.urlopen(http_request, timeout=120.0) as response:
+        with request.urlopen(http_request, timeout=timeout) as response:
             body = response.read().decode("utf-8")
     except error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
@@ -110,6 +111,9 @@ def _print_summary(response: dict[str, Any]) -> None:
             path = robot_plan.get("path")
             path_id = path.get("path_id") if isinstance(path, dict) else None
             print(f"robot_plan: {robot_plan.get('plan_id')} -> {path_id}")
+        task_result = artifacts.get("task_result")
+        if isinstance(task_result, dict):
+            print(f"task_result: {task_result.get('status')} ({task_result.get('executor')}) - {task_result.get('message')}")
 
     errors = response.get("errors")
     if errors:

@@ -6,7 +6,10 @@ import asyncio
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from skku.surface_path import Positive, SurfaceRegion
+from unist.contracts import ExecutionMode
 
 
 class TaskStatus(StrEnum):
@@ -35,7 +38,7 @@ class TaskNode(BaseModel):
 
 
 class TaskGraph(BaseModel):
-    """이 시연에서 필요한 1~2단계 의존 관계만 표현하는 작업 그래프."""
+    """이 시연에서 필요한 1~3단계 의존 관계만 표현하는 작업 그래프."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -127,7 +130,20 @@ class WorkflowStatus(StrEnum):
     WORKING = "working"
     COMPLETED = "completed"
     FAILED = "failed"
+    CANCELED = "canceled"
     INPUT_REQUIRED = "input_required"
+
+
+class PathExecutionInput(BaseModel):
+    """process_path_execution 모드의 input. 비워 두면 UNIST 범위 전체를 5 mm 간격으로 왕복합니다."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    material: str | None = None
+    region: SurfaceRegion | None = None
+    step_over_mm: Positive = 5.0
+    approach_height_mm: Positive = 10.0
+    execution_mode: ExecutionMode = "unity_simulation"
 
 
 class WorkflowRequest(BaseModel):
@@ -139,7 +155,7 @@ class WorkflowRequest(BaseModel):
     request_id: str | None = None
     global_task_id: str = Field(min_length=1)
     goal: str = Field(min_length=1)
-    workflow_mode: Literal["direct", "process_then_robot"] = "direct"
+    workflow_mode: Literal["direct", "process_then_robot", "process_path_execution"] = "direct"
     capability: str = Field(default="robot_path_planning", min_length=1)
     agent_id: str | None = None
     input: dict[str, Any] = Field(default_factory=dict)
@@ -154,8 +170,17 @@ class WorkflowRequest(BaseModel):
     def check_mode_options(self) -> "WorkflowRequest":
         if self.workflow_mode == "process_then_robot" and not self.part_id:
             raise ValueError("공정 후 로봇 경로 모드에는 부품 ID가 필요합니다.")
-        if self.workflow_mode == "process_then_robot" and self.agent_id:
+        if self.workflow_mode != "direct" and self.agent_id:
             raise ValueError("기관 직접 지정은 direct 모드에서 사용하세요.")
+        if self.workflow_mode == "process_path_execution":
+            if not self.part_id:
+                raise ValueError("공정조건 → 경로 → UNIST 실행 모드에는 부품 ID가 필요합니다.")
+            if self.metadata.get("unity_preview") is True:
+                raise ValueError("Unity 재생은 성균관대 Twinverse 경로 작업에서만 사용할 수 있습니다.")
+            try:
+                PathExecutionInput.model_validate(self.input)
+            except ValidationError as exc:
+                raise ValueError("; ".join(f"input.{'.'.join(map(str, item['loc']))}: {item['msg']}" for item in exc.errors())) from exc
         if self.workflow_mode == "direct" and self.metadata.get("unity_preview") is True and self.capability != "robot_path_planning":
             raise ValueError("Unity 재생은 robot_path_planning 기능에서만 사용할 수 있습니다.")
         return self
@@ -176,12 +201,17 @@ class SharedTaskState(BaseModel):
 
 
 class DeterministicPilotPlanner:
-    """직접 실행은 한 단계, 기관 협업은 CAU→SKKU 두 단계로 고정합니다."""
+    """직접 실행은 한 단계, 기관 협업은 CAU→SKKU 두 단계 또는 CAU→SKKU→UNIST 세 단계로 고정합니다."""
 
     async def create_plan(self, request: WorkflowRequest) -> TaskGraph:
         graph = TaskGraph(global_task_id=request.global_task_id)
         if request.workflow_mode == "direct":
             graph.add_task(TaskNode(task_node_id="T1", capability=request.capability))
+            return graph
+        if request.workflow_mode == "process_path_execution":
+            graph.add_task(TaskNode(task_node_id="T1", capability="process_planning"))
+            graph.add_task(TaskNode(task_node_id="T2", capability="surface_path_planning", depends_on=["T1"]))
+            graph.add_task(TaskNode(task_node_id="T3", capability="task_execution", depends_on=["T2"]))
             return graph
         graph.add_task(
             TaskNode(

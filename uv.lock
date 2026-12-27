@@ -1514,6 +1514,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "a2a-sdk", extra = ["http-server"] },
+    { name = "aiokafka" },
     { name = "fastmcp" },
     { name = "pydantic" },
     { name = "python-dotenv" },
@@ -1529,6 +1530,7 @@ kafka = [
 [package.metadata]
 requires-dist = [
     { name = "a2a-sdk", extras = ["http-server"], specifier = ">=1.1.2,<2" },
+    { name = "aiokafka", specifier = ">=0.14,<1" },
     { name = "aiokafka", marker = "extra == 'kafka'", specifier = ">=0.14,<1" },
     { name = "fastmcp", specifier = ">=4.0.3,<5" },
     { name = "pydantic", specifier = ">=2.12,<3" },

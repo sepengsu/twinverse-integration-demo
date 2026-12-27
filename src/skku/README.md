@@ -16,6 +16,9 @@ Supervisor → A2A HTTP/JSON → SKKU 서버(:9001) → SkkuA2AExecutor
 | `robot_path_planning` | 출발·목적 개체를 기준으로 경로 계획 발행 | `robot_plan` |
 | `robot_state_query` | Twinverse 개체와 콘솔 상태 조회 | `robot_state` |
 | `path_validation` | 요청 형식과 계획 전용 조건의 검증 상태 반환 | `path_validation` |
+| `surface_path_planning` | 평면을 왕복하는 가공 경로 계산(Twinverse를 쓰지 않음) | `surface_path` |
+
+`surface_path_planning`은 UNIST 통합 설정(`config/unist_visit.yaml`)에서만 켜지며 [`surface_path.py`](surface_path.py)에 있습니다. 연구실의 다른 알고리즘으로 만든 경로는 CSV로 저장해 `SKKU_PATH_FILE`로 넣습니다.
 
 경로 계획은 **출발 → 상승 → 접근 → 도착** 네 타깃을 만듭니다. `manage_path`의 `make_path`, `make_object_anchor_target`, `connect_targets`만 사용합니다. MCP의 발행 성공은 Unity의 명령 승인이나 로봇의 이동 완료를 뜻하지 않습니다. 충돌 검사기는 없으므로 `collision_free`는 `null`, `collision_check`는 `not_performed`입니다.
 

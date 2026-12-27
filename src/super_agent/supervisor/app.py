@@ -20,18 +20,20 @@ from a2a.types.a2a_pb2 import AgentCapabilities, AgentCard, AgentInterface, Agen
 from a2a.utils.constants import PROTOCOL_VERSION_CURRENT, TransportProtocol
 
 from super_agent.supervisor.workflow import DeterministicPilotPlanner, InMemoryStateStore, WorkflowRequest
-from agent_shared.config import AppConfig, SupervisorConfig, load_config
-from super_agent.supervisor.registry import CapabilityRegistry
+from agent_shared.config import AppConfig, SupervisorConfig, load_config, project_path
+from super_agent.supervisor.a2a_client import A2AAgentClient
+from super_agent.supervisor.kafka_a2a_client import KafkaA2AClient, KafkaRequestReply
+from super_agent.supervisor.registry import AgentEndpoint, CapabilityRegistry
 from super_agent.supervisor.executor import SupervisorA2AExecutor, SupervisorWorkflowExecutor
 from super_agent.supervisor.requests import ProcessPlanToRobotTaskTransformer
-from super_agent.supervisor.dashboard import Dashboard
-from super_agent.supervisor.telemetry import WorkflowAlreadyExists
+from super_agent.supervisor.dashboard import Dashboard, validation_details
+from super_agent.supervisor.telemetry import TraceStore, WorkflowAlreadyExists
 from super_agent.supervisor.kafka_events import KafkaEventBridge
 
 
-def build_agent_card(supervisor: SupervisorConfig) -> AgentCard:
+def build_agent_card(supervisor: SupervisorConfig, *, with_unist: bool = False) -> AgentCard:
     base_url = f"http://{supervisor.host}:{supervisor.port}"
-    return AgentCard(
+    card = AgentCard(
         name=supervisor.name,
         description="Delegate one selected agent skill by default, or run an optional process-to-robot workflow.",
         supported_interfaces=[
@@ -67,6 +69,17 @@ def build_agent_card(supervisor: SupervisorConfig) -> AgentCard:
             )
         ],
     )
+    if with_unist:
+        card.skills.append(AgentSkill(
+            id="unist_path_execution",
+            name="CAU conditions to UNIST execution",
+            description="Optional process_path_execution mode: CAU machining conditions, SKKU tool path, then operator-approved execution on the UNIST gantry robot twin.",
+            tags=["manufacturing", "workflow", "a2a", "operator-approval"],
+            examples=["Plan a tool path for a flat specimen and run it on the UNIST twin after approval."],
+            input_modes=["application/json"],
+            output_modes=["application/json"],
+        ))
+    return card
 
 
 def create_supervisor_app(
@@ -80,6 +93,13 @@ def create_supervisor_app(
         config = load_config()
 
     registry = CapabilityRegistry.from_config(config)
+    # 다른 PC에 있는 기관(transport: kafka)은 AWS 서버를 거쳐, 나머지는 주소로 바로 부릅니다.
+    away = any(agent.transport == "kafka" for agent in config.enabled_agents().values())
+    hub = KafkaRequestReply(config.kafka) if away else None
+
+    def client_for(endpoint: AgentEndpoint) -> A2AAgentClient | KafkaA2AClient:
+        return KafkaA2AClient(endpoint, hub) if hub is not None and endpoint.transport == "kafka" else A2AAgentClient(endpoint)
+
     if state_store is None and workflow_executor is not None:
         state_store = workflow_executor.state_store
     if state_store is None:
@@ -90,6 +110,9 @@ def create_supervisor_app(
             resolver=registry,
             state_store=state_store,
             task_transformer=ProcessPlanToRobotTaskTransformer(default_source=config.pilot.default_source),
+            a2a_client_factory=client_for,
+            trace_store=TraceStore(record_dir=project_path(config.supervisor.record_dir) if config.supervisor.record_dir else None),
+            site=config.unist,
         )
 
     kafka_events = KafkaEventBridge(config.kafka_events)
@@ -98,8 +121,9 @@ def create_supervisor_app(
         workflow_executor.trace_store.event_sink = kafka_events.submit
     dashboard = Dashboard(config, registry, workflow_executor)
     dashboard.kafka_events = kafka_events
+    dashboard.hub = hub
 
-    agent_card = build_agent_card(config.supervisor)
+    agent_card = build_agent_card(config.supervisor, with_unist="task_execution" in registry.capability_index())
     a2a_handler = DefaultRequestHandlerV2(
         agent_executor=SupervisorA2AExecutor(workflow_executor),
         task_store=InMemoryTaskStore(),
@@ -127,7 +151,7 @@ def create_supervisor_app(
             payload = await request.json()
             workflow_request = WorkflowRequest.model_validate(payload)
         except ValidationError as exc:
-            return JSONResponse({"error": "invalid_workflow_request", "details": exc.errors()}, status_code=422)
+            return JSONResponse({"error": "invalid_workflow_request", **validation_details(exc)}, status_code=422)
         except Exception as exc:
             return JSONResponse({"error": "invalid_json", "message": str(exc)}, status_code=400)
 
@@ -147,10 +171,14 @@ def create_supervisor_app(
     @asynccontextmanager
     async def lifespan(_: Starlette) -> AsyncIterator[None]:
         await kafka_events.start()
+        if hub is not None:
+            await hub.link.start()
         try:
             yield
         finally:
             await dashboard.close()
+            if hub is not None:
+                await hub.link.close()
             await kafka_events.close()
             await a2a_handler.aclose()
 

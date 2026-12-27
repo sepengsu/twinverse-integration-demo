@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import copy
+import json
+import logging
+import re
 from collections import OrderedDict, deque
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 from collections.abc import Callable
 
 from super_agent.supervisor.workflow import SharedTaskState, WorkflowRequest
+
+
+logger = logging.getLogger("a2a.telemetry")
 
 
 class WorkflowAlreadyExists(ValueError):
@@ -35,8 +42,9 @@ def _redact(value: Any) -> Any:
 class TraceStore:
     """최근 작업·이벤트만 보관하고 SSE가 이어받을 번호를 부여합니다."""
 
-    def __init__(self, *, max_workflows: int = 100, max_events: int = 3000) -> None:
+    def __init__(self, *, max_workflows: int = 100, max_events: int = 3000, record_dir: Path | None = None) -> None:
         self.max_workflows = max_workflows
+        self.record_dir = record_dir
         self.events: deque[dict[str, Any]] = deque(maxlen=max_events)
         self.workflows: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.cursor = 0
@@ -74,13 +82,27 @@ class TraceStore:
     def finish(self, state: SharedTaskState) -> None:
         self.set_state(state)
         self.emit(state.global_task_id, "workflow_finished", status=state.status.value, data=state.model_dump(mode="json"))
+        self._record(state.global_task_id)
 
-    def fail(self, task_id: str, message: str) -> None:
+    def fail(self, task_id: str, message: str, *, status: str = "failed") -> None:
         row = self.workflows.get(task_id)
         if row is not None:
-            row["status"] = "failed"
+            row["status"] = status
             row["error"] = message
-        self.emit(task_id, "workflow_finished", status="failed", data={"error": message})
+        self.emit(task_id, "workflow_finished", status=status, data={"error": message})
+        self._record(task_id)
+
+    def _record(self, task_id: str) -> None:
+        """끝난 작업을 파일로 남깁니다. 화면의 기록은 서버를 끄면 사라집니다."""
+        if self.record_dir is None:
+            return
+        body = {"workflow": self.workflows.get(task_id), "events": [event for event in self.events if event["global_task_id"] == task_id]}
+        try:
+            self.record_dir.mkdir(parents=True, exist_ok=True)
+            name = re.sub(r"[^0-9A-Za-z._-]", "_", task_id)[:120]
+            (self.record_dir / f"{name}.json").write_text(json.dumps(body, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError as exc:
+            logger.warning("작업 기록을 파일로 남기지 못했습니다: %s", exc)
 
     def emit(self, task_id: str, kind: str, **fields: Any) -> dict[str, Any]:
         self.cursor += 1

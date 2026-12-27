@@ -1,0 +1,121 @@
+"""실제 Kafka로 주고받는 시험. KAFKA_TEST_BOOTSTRAP(예: 127.0.0.1:29092)이 있을 때만 돕니다."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import unittest
+import uuid
+from typing import Any
+from unittest.mock import patch
+
+from aiokafka import AIOKafkaConsumer
+
+from agent_shared.config import KafkaTransportConfig
+from agent_shared.kafka_contracts import KafkaRequestEnvelope
+from super_agent.site.run import topics_ready
+from super_agent.supervisor.a2a_client import A2AClientError
+from super_agent.supervisor.kafka_a2a_client import KafkaA2AClient, KafkaRequestReply
+from tests.site_support import endpoint, free_port, never, payload, unist_agent, unist_site, until
+from tests.test_path_execution import SMALL, visit, whole_site
+
+
+BOOTSTRAP = os.environ.get("KAFKA_TEST_BOOTSTRAP", "")
+
+
+@unittest.skipUnless(BOOTSTRAP, "KAFKA_TEST_BOOTSTRAP이 없습니다.")
+class KafkaTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.prefix = f"a2a.test-{uuid.uuid4().hex[:10]}"
+        self.kafka = KafkaTransportConfig(bootstrap_servers=BOOTSTRAP, reply_topic=f"{self.prefix}.supervisor.reply", first_reply_timeout_seconds=15)
+        self.topic = f"{self.prefix}.unist_task.request"
+        names = [self.kafka.reply_topic, *(f"{self.prefix}.{name}.request" for name in ("cau_process", "skku_robot", "unist_task"))]
+        with patch("builtins.input", return_value="y"):
+            self.assertTrue(await topics_ready(self.kafka, names))
+
+    def unist(self, **options: Any) -> Any:
+        return unist_site(kafka=self.kafka, transport="kafka", kafka_request_topic=self.topic, **options)
+
+    async def client(self) -> KafkaA2AClient:
+        hub = KafkaRequestReply(self.kafka)
+        await hub.link.start()
+        self.addAsyncCleanup(hub.link.close)
+        await until(lambda: hub.link.connected, timeout=30)
+        return KafkaA2AClient(endpoint(unist_agent(free_port(), transport="kafka", kafka_request_topic=self.topic)), hub)
+
+    async def test_whole_workflow_over_kafka(self) -> None:
+        async with whole_site(topics=self.prefix, kafka={"bootstrap_servers": BOOTSTRAP}) as (client, unist_app, _, _):
+            await until(lambda: unist_app.state.kafka_worker.link.connected, timeout=30)
+            agents = (await client.get("/dashboard/api/agents")).json()["agents"]
+            body = (await client.post("/workflow", json=visit("TASK-K", input=SMALL))).json()
+            events = (await client.get("/dashboard/api/snapshot")).json()["events"]
+        self.assertEqual(body["status"], "completed", body["errors"])
+        self.assertEqual({row["id"]: row["status"] for row in agents}, dict.fromkeys(("supervisor", "cau_process", "skku_robot", "unist_task"), "online"))
+        self.assertTrue(agents[3]["health"]["unity"]["connected"])
+        requests, replies = ([event["data"] for event in events if event["kind"] == kind] for kind in ("kafka_request", "kafka_reply"))
+        self.assertEqual([item["topic"].rsplit(".", 2)[1] for item in requests], ["cau_process", "skku_robot", "unist_task"])
+        self.assertEqual({item["body"]["global_task_id"] for item in requests + replies}, {"TASK-K"})
+        self.assertEqual([item["body"]["correlation_id"] for item in requests], [item["body"]["correlation_id"] for item in replies])
+        self.assertFalse([event for event in events if event["kind"].startswith("http_")])
+
+    async def test_cancel_reaches_unity_and_returns_result(self) -> None:
+        client = await self.client()
+        async with self.unist(decide=never) as (_, app):
+            await until(lambda: app.state.kafka_worker.link.connected, timeout=30)
+            task = asyncio.create_task(client.send_structured_message(payload()))
+            await until(lambda: app.state.bridge.job and app.state.bridge.job.phase == "waiting_approval")
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertEqual(client.cancel_result.state, "canceled")
+        self.assertEqual(client.cancel_result.artifact_data("task_result")["status"], "stopped")
+
+    async def test_requests_sent_while_unist_was_off_are_not_executed(self) -> None:
+        self.kafka.first_reply_timeout_seconds = 2
+        client = await self.client()
+        with self.assertRaisesRegex(A2AClientError, "UNIST PC에서 2초 안에 답이 없습니다"):
+            await client.send_structured_message(payload(request_id="REQ-LATE"))
+        async with self.unist() as (_, app):
+            await until(lambda: app.state.kafka_worker.link.connected, timeout=30)
+            # 못 읽는 메시지가 끼어도 다음 요청은 처리합니다.
+            await client.hub.link.send(self.topic, "k", b"{not json")
+            result = await client.send_structured_message(payload(request_id="REQ-NOW"))
+            self.assertEqual(app.state.bridge.job.request.request_id, "REQ-NOW")
+        self.assertEqual(result.state, "completed")
+
+    async def test_program_closed_while_working_is_reported(self) -> None:
+        self.kafka.idle_reply_timeout_seconds = 2
+        client = await self.client()
+        with patch("agent_shared.kafka_worker.HEARTBEAT_SECONDS", 0.5):
+            async with self.unist(decide=never) as (_, app):
+                await until(lambda: app.state.kafka_worker.link.connected, timeout=30)
+                task = asyncio.create_task(client.send_structured_message(payload()))
+                await until(lambda: app.state.bridge.job and app.state.bridge.job.phase == "waiting_approval")
+                await asyncio.sleep(3)
+                self.assertFalse(task.done())  # 승인을 기다리는 동안에는 끊긴 것으로 보지 않습니다.
+        with self.assertRaisesRegex(A2AClientError, "소식이 2초 동안 끊겼습니다"):
+            await task
+
+    async def test_silent_agent_and_message_format(self) -> None:
+        self.kafka.first_reply_timeout_seconds = 2
+        client = await self.client()
+        with self.assertRaisesRegex(A2AClientError, "답이 없습니다"):
+            await client.send_structured_message(payload())
+        with self.assertRaisesRegex(A2AClientError, "UNIST PC에서 답이 없습니다"):
+            await client.hub.ping(client.endpoint, timeout=1)
+        consumer = AIOKafkaConsumer(self.topic, bootstrap_servers=BOOTSTRAP, auto_offset_reset="earliest")
+        await consumer.start()
+        try:
+            sent = json.loads((await asyncio.wait_for(consumer.getone(), 10)).value)
+        finally:
+            await consumer.stop()
+        # 11/3 구상안 봉투 예시의 필드와 같아야 합니다.
+        self.assertEqual(set(sent), {"schema_version", "request_id", "global_task_id", "correlation_id", "source_agent",
+                                     "target_agent", "capability", "reply_topic", "task"})
+        self.assertEqual(sent["task"]["message"]["parts"][0]["data"]["path_id"], "PATH-001")
+        KafkaRequestEnvelope.model_validate(sent)
+
+
+if __name__ == "__main__":
+    unittest.main()
