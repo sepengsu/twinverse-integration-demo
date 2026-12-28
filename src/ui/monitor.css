@@ -1,12 +1,11 @@
-#cau-options[hidden], #cau-demo-result[hidden] { display:none }
-.film-banner, #load-al6061[hidden] {display:none}
+#cau-options[hidden] {display:none}
 #visit-check[hidden] {display:none}
 #site-mode {font-size:13px;font-weight:700;white-space:nowrap;color:#155748;background:#e2f4ec;padding:6px 10px;border-radius:5px}
 #site-mode[data-remote="true"] {background:#e6efff;color:#184d92}
 @media(max-width:1280px) {
   .monitor.site .topbar-right {gap:9px;flex-wrap:wrap}
   .monitor.site .topbar {min-height:46px;height:auto}
-  .monitor.site .breadcrumb, .site.presentation #film-id {display:none}
+  .monitor.site .breadcrumb {display:none}
 }
 #visit-message {color:#526775;font-size:15px}
 #visit-results {margin:16px 0 22px}
@@ -14,32 +13,7 @@
 #visit-results .pass span {color:#16604a}
 #visit-results .review span {color:#964b02}
 #visit-results strong {overflow-wrap:anywhere}
-.site.presentation .film-banner {display:flex;align-items:center;gap:18px;color:#15463c;font-size:18px}
-.site.presentation #film-id {font:600 17px Consolas,monospace;color:#385764}
-.site.presentation #film-mode {font-size:15px;font-weight:600;color:#17685b}
-.site.presentation .breadcrumb {display:none}
-.site.presentation .topbar {min-height:56px}
-.site.presentation #cau-decision, .site.presentation #cau-demo-result table {font-size:16px}
-.site.presentation #execution-facts {font-size:15px;line-height:1.45}
-.site.presentation .execution-step strong, .site.presentation .execution-step small {font-size:15px}
-.site.presentation .agent-card h3, .site.presentation #execution-status {font-size:19px}
-.site.presentation .agent-status, .site.presentation .agent-role, .site.presentation .node-state {font-size:14px}
-.site.presentation .launch-settings {width:min(900px,92vw);max-height:93dvh}
-.site.presentation .launch-settings :is(label,input,select,textarea,button,.form-note) {font-size:16px}
-.site.presentation #load-al6061 {border-color:#438574;background:#e3f3ea;color:#164f40}
-.site.presentation :is(.activity,.latest-response) strong {font-size:22px}
-.site.presentation :is(.activity,.latest-response) small {font-size:14px}
-.site.presentation :is(.activity,.latest-response)>span {font-size:13px}
-.site.presentation :is(#execution-stages,.execution-facts) {height:auto;max-height:none}
-@media(max-width:1000px) {.site.presentation .film-banner strong, .site.presentation #film-mode {display:none}}
-#cau-demo-result { margin:10px 0; overflow:auto; color:var(--ink) }
-#cau-demo-result summary { cursor:pointer; font-weight:600 }
-#cau-demo-result p { margin:6px 0; white-space:pre-line; overflow-wrap:anywhere; line-height:1.55 }
-#cau-demo-result p:empty, #cau-demo-result table[hidden], #cau-priority[hidden] { display:none }
-#cau-demo-result table { width:100%; margin-top:8px; border-collapse:collapse; font-variant-numeric:tabular-nums }
-#cau-demo-result th, #cau-demo-result td { padding:5px 8px; text-align:right; white-space:nowrap }
-#cau-demo-result .selected { background:#e4f4ec; color:#156749; font-weight:600 }
-/* The recording view keeps the graph and its actual messages in one viewport. */
+/* The dashboard keeps the graph and its actual messages in one viewport. */
 .monitor .sidebar,.monitor .page-heading,.monitor .stats,.monitor .page-footer{display:none}
 .monitor main{margin:0}
 .monitor .content{padding:12px 16px;width:100%;max-width:none}
@@ -64,7 +38,6 @@
 .monitor .launch-settings label[for=goal]{margin-top:16px}
 .monitor .launch-settings .form-row{margin:14px 0;display:grid;grid-template-columns:1fr 1fr}
 .monitor .launch-settings .form-note{display:block;font-size:11px}
-.monitor .launch-settings .preview-option{margin:16px 0 0}
 .monitor .launch-settings .advanced-input{margin:16px 0}
 .monitor .network-panel>.panel-header{padding:10px 14px 0;align-items:center}
 .network-tools{display:flex;align-items:center;gap:14px}
@@ -168,7 +141,6 @@
 .cau-handoff.linked .handoff-arrow,.cau-handoff.linked>strong{color:#207856}
 .cau-handoff.mismatch>strong{color:#b35b47}
 @media(max-width:959px){.cau-handoff{align-items:flex-start;flex-direction:column}.cau-handoff>strong{margin-left:0}.cau-result-heading{gap:7px}.cau-operations{flex-wrap:wrap}.cau-estimate{margin-left:0}}
-.monitor.presentation .event-title,.monitor.presentation .json-view{font-size:13px}
 @media(min-width:960px){
   .monitor{height:100dvh;overflow:hidden}
   .monitor .launch-panel form{padding-top:6px;padding-bottom:6px}
@@ -334,12 +306,6 @@
 .site .diagram.three .agent-card:not(#agent-supervisor) h3{grid-column:1;grid-row:1}
 .site .diagram.three .agent-card:not(#agent-supervisor) .agent-role{margin:0}
 .site .diagram.three .agent-card:not(#agent-supervisor) .node-state{margin:0;text-align:right;border:0;overflow-wrap:anywhere;min-width:0}
-.site.presentation .diagram.three{display:none}
-.site.presentation #flow-owner{font-size:31px}
-.site.presentation #flow-action,.site.presentation #flow-payload,.site.presentation .flow-route strong{font-size:22px}
-.site.presentation #flow-history strong{font-size:15px}
-.site.presentation #flow-history span,.site.presentation .flow-caption{font-size:14px}
-.site.presentation #flow-command{font-size:18px}
 .site .execution-step strong{white-space:nowrap}
 .site .execution-step small{word-break:keep-all}
 @media(min-width:960px){
@@ -353,7 +319,7 @@
   #flow-history button{padding:6px 10px}
   #flow-run{display:none}
   .flow-route{width:42%;gap:6px}
-  .flow-route strong,.site.presentation .flow-route strong{font-size:17px}
+  .flow-route strong{font-size:17px}
   .flow-body{padding-left:14px}
   .site .diagram.three .agent-card:not(#agent-supervisor){display:block}
   .site .diagram.three .agent-card:not(#agent-supervisor) .agent-top{float:right}

@@ -65,7 +65,6 @@ function currentOwner(current, events) {
   if (current.status !== "working") return [current.status === "completed" ? "Supervisor" : "작업 종료", completionLabel(current)];
   if (events.some(e => e.kind === "cancel_requested")) return ["Supervisor", "중지 요청 · 종료 확인 대기"];
   const node = Object.values(current.state?.tasks || {}).find(t => t.status === "working");
-  if (current.unity && !node) return ["Unity", completionLabel(current)];
   if (!node) return ["Supervisor", events.some(isWireEvent) ? "응답 처리 및 작업 조정" : "요청 접수"];
   const who = agentName(agentForNode(node,current));
   const last = events.findLast(e => e.task_node_id === node.task_node_id && isWireEvent(e));

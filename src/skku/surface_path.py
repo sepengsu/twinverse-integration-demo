@@ -37,6 +37,7 @@ class SurfaceRegion(RobotContract):
 
 
 class SurfacePathInput(RobotContract):
+    goal: str = Field(default="", exclude_if=lambda value: not value)
     part_id: str = ""
     region: SurfaceRegion
     step_over_mm: Positive = 5.0

@@ -24,7 +24,7 @@ class CauRequest(CauContract):
 
 
 class CauReport(CauContract):
-    """중앙대 Plan B 응답과 대화 식별자. 작업 식별자는 매 요청마다 별도 관리합니다."""
+    """중앙대 응답과 대화 식별자. 작업 식별자는 매 요청마다 별도 관리합니다."""
 
     thread_id: str = Field(min_length=1)
     messages: list[dict[str, Any]]
@@ -81,47 +81,6 @@ class EquipmentSelectionRequest(CauRequest):
     constraints: dict[str, Any] = Field(default_factory=dict)
 
 
-class EquipmentCandidate(CauContract):
-    equipment_id: str
-    equipment_type: str
-    reason: str = ""
-
-
-class EquipmentSelectionArtifact(CauContract):
-    schema_version: str = "1.0"
-    artifact_type: Literal["equipment_selection"] = "equipment_selection"
-    request_id: str
-    global_task_id: str
-    selection_id: str
-    selected_equipment: list[EquipmentCandidate]
-    cau_report: CauReport | None = None
-    deterministic: bool = True
-
-
 class ProcessInformationRequest(CauRequest):
     capability: Literal["process_information"] = "process_information"
     topic: str = "capabilities"
-
-
-class ProcessInformationArtifact(CauContract):
-    schema_version: str = "1.0"
-    artifact_type: Literal["process_information"] = "process_information"
-    request_id: str
-    global_task_id: str
-    information_id: str
-    supported_capabilities: list[str]
-    supported_processes: list[str]
-    supported_materials: list[str]
-    cau_report: CauReport | None = None
-    notes: list[str] = Field(default_factory=list)
-
-
-class ErrorArtifact(CauContract):
-    schema_version: str = "1.0"
-    artifact_type: Literal["error"] = "error"
-    request_id: str | None = None
-    global_task_id: str | None = None
-    capability: str | None = None
-    error_code: str
-    message: str
-    details: list[str] = Field(default_factory=list)

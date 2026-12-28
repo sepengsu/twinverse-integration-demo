@@ -14,9 +14,10 @@ from a2a.server.events.event_queue_v2 import EventQueue
 from a2a.server.tasks import TaskUpdater
 from a2a.types.a2a_pb2 import Message, Part, Task, TaskState as A2ATaskState, TaskStatus as A2AStatus
 
-from cau.contracts import ProcessPlanArtifact, ProcessPlanningRequest
 from agent_shared.a2a import dict_to_data_part, part_to_data, timestamp_now
 from agent_shared.config import UnistSiteConfig
+from agent_shared.process_contracts import ProcessPlanArtifact, ProcessPlanningRequest
+from agent_shared.task_contracts import TaskResultArtifact
 from super_agent.supervisor.a2a_client import A2AAgentClient, A2AClientError, A2ATaskResult
 from super_agent.supervisor.workflow import (
     DeterministicPilotPlanner,
@@ -43,8 +44,6 @@ from super_agent.supervisor.requests import (
     validate_cau_report,
 )
 from super_agent.supervisor.telemetry import TraceStore
-from super_agent.supervisor.unity_preview import UnityPreviewStore, UnityPreviewError
-from unist.contracts import TaskResultArtifact
 
 
 A2AClientFactory = Callable[[AgentEndpoint], Any]
@@ -90,7 +89,6 @@ class SupervisorWorkflowExecutor:
         self.task_transformer = task_transformer
         self.a2a_client_factory = a2a_client_factory
         self.trace_store = trace_store if trace_store is not None else TraceStore()
-        self.unity_previews = UnityPreviewStore(self.trace_store)
         self._robot_lock = asyncio.Lock()
 
     async def run(self, request: WorkflowRequest) -> SharedTaskState:
@@ -146,36 +144,8 @@ class SupervisorWorkflowExecutor:
                 state = await self._execute_node(request, graph, state, node)
                 if state.status in {WorkflowStatus.FAILED, WorkflowStatus.INPUT_REQUIRED}:
                     return state
-                # Only hold *after* a validated result and before the next delegation.
-                # Never delay approval, progress, cancellation, motion or stop handling.
-                if (request.workflow_mode == "process_path_execution"
-                        and request.input.get("execution_mode") == "unity_simulation"
-                        and request.metadata.get("presentation_hold") is True
-                        and node.capability in {"process_planning", "surface_path_planning"}
-                        and state.status == WorkflowStatus.WORKING):
-                    self.trace_store.emit(request.global_task_id, "presentation_hold", source="supervisor",
-                                          task_node_id=node.task_node_id, capability=node.capability,
-                                          data={"seconds": 4})
-                    try:
-                        await asyncio.sleep(4)
-                    except asyncio.CancelledError:
-                        state.status = WorkflowStatus.CANCELED
-                        await self._update_state(state)
-                        raise
 
         if graph.all_completed():
-            if request.metadata.get("unity_preview") is True:
-                # 경로 발행과 Unity 명령 승인·로컬 재생은 별개의 완료 단계입니다.
-                try:
-                    plan = RobotPlanArtifact.model_validate(state.artifacts["robot_plan"])
-                    self.unity_previews.start(plan)
-                    preview = await self.unity_previews.wait(request.global_task_id)
-                    state.artifacts["unity_preview"] = {"artifact_type": "unity_preview", **preview}
-                except UnityPreviewError as exc:
-                    state.status = WorkflowStatus.FAILED
-                    state.errors.append({"stage": "unity_preview", "error": str(exc)})
-                    state.tasks = _clone_tasks(graph)
-                    return await self._update_state(state)
             state.status = WorkflowStatus.COMPLETED
         elif any(node.status == TaskStatus.INPUT_REQUIRED for node in graph.tasks.values()):
             state.status = WorkflowStatus.INPUT_REQUIRED

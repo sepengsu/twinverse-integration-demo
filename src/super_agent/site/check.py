@@ -1,4 +1,4 @@
-"""촬영 전 세 토픽과 에이전트 상태만 점검합니다. 작업을 제출하거나 토픽을 수정하지 않습니다."""
+"""Kafka 세 토픽과 에이전트 상태만 점검합니다. 작업을 제출하거나 토픽을 수정하지 않습니다."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def peer_status(role: str, reply: dict[str, Any]) -> dict[str, Any]:
     h = reply.get("health") or {}
     status = {"online": h.get("status") == "ok", "latency_ms": reply["latency_ms"]}
     if role == "cau_process":
-        return {**status, "demo": h.get("backend") == "demo"}
+        return status
     unity = h.get("unity") or {}
     pose = unity.get("idle_pose") or {}
     rpm = pose.get("rpm")
@@ -88,9 +88,7 @@ async def check(config: AppConfig, ping: bool, shared: KafkaRequestReply | None 
                               "round_trip": None, "unity_ready": None}
     report["settings"] = {
         "kafka": all(config.agents[role].enabled and config.agents[role].transport == "kafka" for role in ROLES),
-        "demo": config.agents["cau_process"].backend.type == "demo",
-        "simulation_only": (config.unist.unity_transport == "tcp" and not config.unist.allow_machine_run
-                            and not config.unist.spindle_on_machine),
+        "simulation_only": not config.unist.allow_machine_run,
     }
     if not report["settings"]["kafka"]:
         report["error"] = "KafkaDisabled"
@@ -103,8 +101,7 @@ async def check(config: AppConfig, ping: bool, shared: KafkaRequestReply | None 
             async with asyncio.timeout(25):
                 agents = report["agents"] = await ping_agents(config, shared)
             report["round_trip"] = all(agents[r]["online"] for r in ROLES)
-            report["unity_ready"] = (report["round_trip"] and agents["cau_process"]["demo"]
-                                     and agents["unist_task"]["unity_ready"])
+            report["unity_ready"] = report["round_trip"] and agents["unist_task"]["unity_ready"]
     except Exception as exc:
         report["error"] = type(exc).__name__
     return report

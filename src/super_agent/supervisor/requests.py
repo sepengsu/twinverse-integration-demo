@@ -8,18 +8,16 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_shared.config import UnistLimits, UnistSiteConfig
-from cau.backend import CauBackendError
-from cau.contracts import (
+from agent_shared.process_contracts import (
     EquipmentSelectionRequest,
     ProcessInformationRequest,
     ProcessPlanArtifact,
     ProcessPlanningRequest,
 )
-from cau.plan_b import LIMIT_COLUMNS, violations
+from agent_shared.task_contracts import TaskExecutionRequest
 from skku.models import RobotTaskInput, RobotTaskRequest
 from skku.surface_path import SurfacePathArtifact, SurfacePathInput, SurfacePathRequest, SurfaceRegion
 from super_agent.supervisor.workflow import PathExecutionInput, WorkflowRequest
-from unist.contracts import TaskExecutionRequest
 
 
 def build_direct_request(request: WorkflowRequest, *, default_source: str) -> dict:
@@ -166,44 +164,18 @@ def process_request(request: WorkflowRequest, site: UnistSiteConfig) -> dict[str
 
 
 def validate_cau_report(plan: ProcessPlanArtifact, request: WorkflowRequest, site: UnistSiteConfig) -> None:
-    """CAU가 선택한 행과 실제 경로 입력을 대조합니다. 합성 조건은 모의 실행만 허용합니다."""
+    """원격 응답의 대화와 요청 식별자를 대조하고 합성 조건의 사용 범위를 제한합니다."""
     report = plan.cau_report
     if report is None:
         return
     thread_id = request.thread_id or (request.input.get("thread_id") if request.workflow_mode == "direct" else None)
     if report.thread_id != (thread_id or request.global_task_id):
         raise TransformationInputError("중앙대 응답의 thread_id가 요청과 다릅니다.")
-    if report.metadata.get("demo") is not True:
-        return
-    if request.workflow_mode == "process_path_execution":
-        if PathExecutionInput.model_validate(request.input).execution_mode != "unity_simulation":
-            raise TransformationInputError("중앙대 데모의 합성 조건은 트윈 시뮬레이션에만 사용할 수 있습니다.")
-        if plan.machine_id != site.robot_id or plan.request_id != f"REQ-PP-{request.global_task_id}":
+    if request.workflow_mode == "process_path_execution" and report.metadata.get("demo") is True:
+        if plan.request_id != f"REQ-PP-{request.global_task_id}" or plan.machine_id != site.robot_id:
             raise TransformationInputError("중앙대 응답의 장비 또는 공정 요청 ID가 다릅니다.")
-    rows = report.table.get("rows")
-    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict) or len(plan.operations) != 1:
-        raise TransformationInputError("중앙대 데모 후보표 또는 공정 단계가 잘못되었습니다.")
-    selected = rows[0]
-    params = plan.operations[0].parameters
-    if not selected.get("candidate") or selected["candidate"] != report.metadata.get("selected") or any(
-        selected.get(k) != params.get(k) for k in ("candidate", *LIMIT_COLUMNS.values())
-    ):
-        raise TransformationInputError("중앙대 선택 후보와 전달된 공정 조건이 다릅니다.")
-    if request.workflow_mode == "process_path_execution":
-        for key, bound in (("spindle_speed_rpm", site.limits.max_spindle_rpm), ("feed_rate_mm_min", site.limits.max_feed_mm_min)):
-            value = _positive(selected.get(key))
-            if value is None or value > bound:
-                raise TransformationInputError("중앙대 데모 조건이 UNIST 장비 한계를 벗어났습니다.")
-    if report.metadata.get("engine") == "rules":
-        limits = report.metadata.get("applied_limits")
-        if not isinstance(limits, dict):
-            raise TransformationInputError("중앙대 데모의 적용 조건이 없습니다.")
-        try:
-            failures = violations(selected, limits)
-        except CauBackendError as exc:
-            raise TransformationInputError(str(exc)) from exc
-        if failures:
-            raise TransformationInputError("중앙대 데모의 선택 후보가 제약을 위반했습니다. " + ", ".join(failures))
+        if PathExecutionInput.model_validate(request.input).execution_mode != "unity_simulation":
+            raise TransformationInputError("합성 조건은 지정된 트윈의 시뮬레이션에만 사용할 수 있습니다.")
 
 
 def machining_conditions(plan: ProcessPlanArtifact, limits: UnistLimits) -> MachiningConditions:
@@ -220,7 +192,7 @@ def machining_conditions(plan: ProcessPlanArtifact, limits: UnistLimits) -> Mach
         source = operation.parameters.get("source")
         return MachiningConditions(
             global_task_id=plan.global_task_id, plan_id=plan.plan_id,
-            source=source if isinstance(source, str) and source else "연습용 숫자 (중앙대 답 아님)" if plan.deterministic else "중앙대 Agent",
+            source=source if isinstance(source, str) and source else "중앙대 Agent",
             recommended={"spindle_speed_rpm": spindle, "feed_rate_mm_min": feed},
             spindle_speed_rpm=min(spindle, limits.max_spindle_rpm), feed_rate_mm_min=min(feed, limits.max_feed_mm_min),
             adjustments=adjustments,

@@ -14,7 +14,6 @@ from a2a.client import ClientConfig, create_client
 from a2a.types.a2a_pb2 import Message, Role, SendMessageConfiguration, SendMessageRequest, Task, TaskState
 from a2a.utils.constants import TransportProtocol
 
-from cau.a2a_server import create_cau_app
 from agent_shared.a2a import dict_to_data_part, part_to_data
 from super_agent.supervisor.workflow import TaskGraph, TaskNode, TaskStatus, WorkflowRequest
 from agent_shared.config import (
@@ -22,14 +21,13 @@ from agent_shared.config import (
     AgentConfig,
     AppConfig,
     BackendConfig,
-    DummyBackendConfig,
     McpEndpointConfig,
-    PROJECT_ROOT,
     PilotConfig,
     RegistryConfig,
     SupervisorConfig,
 )
-from cau.contracts import OperationStep, ProcessPlanArtifact
+from tests.site_support import contract_app
+from agent_shared.process_contracts import OperationStep, ProcessPlanArtifact
 from super_agent.supervisor.registry import CapabilityRegistry, UnsupportedCapabilityError
 from skku.app import create_skku_app
 from skku.backends.twinverse_mcp import TwinverseMcpBackend
@@ -276,14 +274,11 @@ class Phase3SupervisorIntegrationTests(unittest.IsolatedAsyncioTestCase):
         agent = AgentConfig(
             name="cau-process-agent-test",
             enabled=True,
-            mode="dummy",
             description="Test CAU A2A agent",
             capabilities=["process_planning", "equipment_selection", "process_information"],
             a2a=A2AEndpointConfig(host="127.0.0.1", port=port, base_url=base_url, streaming=False),
-            backend=BackendConfig(type="dummy"),
-            dummy=DummyBackendConfig(fixture_file=PROJECT_ROOT / "config" / "fixtures" / "cau_process_plan.yaml"),
         )
-        await self._start_app(create_cau_app(agent), port)
+        await self._start_app(contract_app(agent), port)
 
     async def _start_skku(self, port: int) -> None:
         base_url = f"http://127.0.0.1:{port}"
@@ -345,7 +340,6 @@ def _app_config(supervisor_port: int, skku_port: int, cau_port: int) -> AppConfi
             "cau_process": AgentConfig(
                 name="cau-process-agent-test",
                 enabled=True,
-                mode="dummy",
                 description="Test CAU A2A agent",
                 capabilities=["process_planning", "equipment_selection", "process_information"],
                 a2a=A2AEndpointConfig(
@@ -355,8 +349,6 @@ def _app_config(supervisor_port: int, skku_port: int, cau_port: int) -> AppConfi
                     timeout_seconds=2,
                     streaming=False,
                 ),
-                backend=BackendConfig(type="dummy"),
-                dummy=DummyBackendConfig(fixture_file=PROJECT_ROOT / "config" / "fixtures" / "cau_process_plan.yaml"),
             ),
         },
     )

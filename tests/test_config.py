@@ -32,13 +32,13 @@ agents:
   cau_process:
     name: cau-process-agent
     enabled: true
-    mode: dummy
+    mode: remote
     a2a:
       host: 127.0.0.1
       port: 9002
       base_url: http://127.0.0.1:9002
     backend:
-      type: dummy
+      type: a2a
 """
 
 

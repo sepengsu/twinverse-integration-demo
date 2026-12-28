@@ -15,7 +15,28 @@ const env = vm.createContext({
   isError:e => e.status === "failed",
 });
 vm.runInContext(fs.readFileSync(path.join(ui,"flow.js"),"utf8"),env);
+vm.runInContext(fs.readFileSync(path.join(ui,"chat.js"),"utf8"),env);
 const {isWireEvent,describeTransfer,currentOwner} = env;
+test("대화는 같은 세션의 시도만 시간순으로 묶고 직접 실행은 분리한다",()=>{
+  const row=(id,thread_id)=>({global_task_id:id,request:{thread_id}});
+  const rows=[row("a2","A"),row("b1","B"),row("direct","A"),row("a1","A")];
+  const groups=env.chatGroups(rows,{a2:{step:1},b1:{step:1},a1:{step:1}});
+  assert.equal(groups.size,3);
+  assert.deepEqual(Array.from(groups.get("client:A"),item=>item.row.global_task_id),["a1","a2"]);
+  assert.equal(groups.get("run:direct")[0].turn,null);
+  assert.equal(groups.get("client:B")[0].row.global_task_id,"b1");
+});
+test("대기와 취소는 해당 작업의 진행 상태와 Client 답변을 반영한다",()=>{
+  const row={global_task_id:"a",request:{agent_id:"unist_task"}};
+  env.snapshot={events:[
+    {global_task_id:"a",kind:"task_progress",data:{phase:"waiting_approval"}},
+    {global_task_id:"b",kind:"task_progress",data:{phase:"running"}},
+  ]};
+  assert.equal(env.chatReplies(row,{status:"working"})[0].text,"작업자 승인 대기");
+  const reply=env.chatReplies({...row,status:"canceled"},{status:"failed",answer:"취소했습니다."})[0];
+  assert.equal(reply.status,"canceled");
+  assert.equal(reply.text,"취소했습니다.");
+});
 test("로컬 HTTP는 작업 접수와 마지막 상태 응답을 구분해 정지를 확인한다",()=>{
   const url = "http://127.0.0.1:9003/tasks/t1";
   const task = {status:{state:"TASK_STATE_SUBMITTED"}};

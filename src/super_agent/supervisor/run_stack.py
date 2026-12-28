@@ -1,8 +1,4 @@
-"""한 PC에서 CAU·SKKU·Supervisor를 함께 띄우는 시연용 실행기입니다.
-
-선택하면 형제 폴더의 Twinverse FastMCP도 시작합니다. 원격 CAU PC와 연결할 때는
-로컬 CAU까지 실행하는 이 명령 대신 각 서버를 따로 실행합니다.
-"""
+"""로컬 SKKU와 Supervisor를 실행합니다. Twinverse FastMCP도 함께 시작할 수 있습니다."""
 
 from __future__ import annotations
 
@@ -14,12 +10,13 @@ import signal
 import subprocess
 import sys
 import time
+import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from urllib import error, request
 
-from agent_shared.config import PROJECT_ROOT, load_config
+from agent_shared.config import PROJECT_ROOT, SiteMode, load_config
 
 
 class ManagedProcess:
@@ -30,8 +27,8 @@ class ManagedProcess:
         self.process = process
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run the local Super Agent Phase 3 stack.")
+def main(argv: Sequence[str] | None = None, *, site_mode: SiteMode | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run the local SKKU and Supervisor stack.")
     parser.add_argument("--config", default=None, help="Path to agents YAML file.")
     parser.add_argument("--env-file", default=None, help="Path to .env file.")
     parser.add_argument(
@@ -61,10 +58,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Submit a sample workflow after the Supervisor becomes healthy.",
     )
+    parser.add_argument("--open-browser", action="store_true", help="Open the dashboard after startup.")
     args = parser.parse_args(argv)
 
-    config = load_config(args.config, args.env_file)
+    config = load_config(args.config, args.env_file, site_mode=site_mode)
     env = _child_environment(args.config, args.env_file)
+    if site_mode:
+        env["TWINVERSE_SITE_MODE"] = site_mode
+    env["NO_PROXY"] = ",".join(filter(None, [env.get("NO_PROXY"), "127.0.0.1", "localhost"]))
     processes: list[ManagedProcess] = []
 
     try:
@@ -74,19 +75,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"[stack] Waiting {args.twinverse_startup_seconds:.1f}s for Twinverse FastMCP startup...", flush=True)
             time.sleep(args.twinverse_startup_seconds)
 
-        cau = config.require_agent("cau_process")
         skku = config.require_agent("skku_robot")
-
-        processes.append(
-            _start_python_module(
-                "cau",
-                "cau.a2a_server",
-                env,
-                config_file=args.config,
-                env_file=args.env_file,
-            )
-        )
-        _wait_http_ok(f"{cau.a2a.base_url_string()}/health", args.health_timeout_seconds)
 
         processes.append(
             _start_python_module(
@@ -112,12 +101,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         _wait_http_ok(f"{supervisor_url}/health", args.health_timeout_seconds)
 
         print("", flush=True)
-        print("[stack] Local Phase 3 stack is running.", flush=True)
+        print("[stack] Supervisor and SKKU are running.", flush=True)
         print(f"[stack] Supervisor: {supervisor_url}", flush=True)
         print(f"[stack] Dashboard:  {supervisor_url}/dashboard", flush=True)
-        print(f"[stack] CAU:        {cau.a2a.base_url_string()}", flush=True)
         print(f"[stack] SKKU:       {skku.a2a.base_url_string()}", flush=True)
         print("[stack] Press Ctrl+C to stop all child processes.", flush=True)
+
+        start_page = f"{supervisor_url}/dashboard"
+        if site_mode == "aws":
+            start_page = f"{supervisor_url}/client"
+            print(f"[stack] Client:     {start_page}", flush=True)
+        if args.open_browser:
+            webbrowser.open(start_page)
 
         if args.run_sample:
             response = _post_json(

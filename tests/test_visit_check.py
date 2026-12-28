@@ -1,4 +1,4 @@
-"""공용 Kafka에 연결하지 않고 촬영 전 점검과 A2A 식별자 처리를 시험합니다."""
+"""공용 Kafka에 연결하지 않고 기관 연결 점검과 A2A 식별자 처리를 시험합니다."""
 
 import asyncio
 import json
@@ -26,7 +26,6 @@ class CheckTests(unittest.IsolatedAsyncioTestCase):
         self.config.kafka.bootstrap_servers = "test.invalid:9092"
         self.config.agents["cau_process"].transport = "kafka"
         self.config.agents["unist_task"].transport = "kafka"
-        self.config.agents["cau_process"].backend.type = "demo"
         self.endpoint = AgentRegistration.from_agent_config("unist_task", self.config.agents["unist_task"]).endpoint
 
     async def test_missing_topic_never_created_or_pinged(self):
@@ -43,6 +42,21 @@ class CheckTests(unittest.IsolatedAsyncioTestCase):
             admin.close.assert_awaited_once()
             admin.create_topics.assert_not_called()
             ping.assert_not_called()
+
+    async def test_remote_cau_does_not_need_a_demo_backend(self):
+        topics = [self.config.agents[k].request_topic(k) for k in ("cau_process", "unist_task")]
+        topics.append(self.config.kafka.reply_topic)
+        agents = {
+            "cau_process": peer_status("cau_process", {"health": {"status": "ok"}, "latency_ms": 1}),
+            "unist_task": {"online": True, "unity_ready": False},
+        }
+        with patch("super_agent.site.check.inspect_topics", return_value=[topic_status(t, metadata(t)) for t in topics]), \
+             patch("super_agent.site.check.ping_agents", return_value=agents):
+            for ready in (False, True):
+                agents["unist_task"]["unity_ready"] = ready
+                report = await check(self.config, True)
+                self.assertTrue(report["round_trip"])
+                self.assertIs(report["unity_ready"], ready)
 
     def test_leader_and_isr_are_required(self):
         self.assertTrue(topic_status("a", metadata("a"))["ready"])

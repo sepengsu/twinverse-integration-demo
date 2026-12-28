@@ -8,8 +8,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from agent_shared.task_contracts import ExecutionMode
 from skku.surface_path import Positive, SurfaceRegion
-from unist.contracts import ExecutionMode
 
 
 class TaskStatus(StrEnum):
@@ -38,7 +38,7 @@ class TaskNode(BaseModel):
 
 
 class TaskGraph(BaseModel):
-    """이 시연에서 필요한 1~3단계 의존 관계만 표현하는 작업 그래프."""
+    """기관별 작업 의존 관계를 표현하는 그래프."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -178,14 +178,12 @@ class WorkflowRequest(BaseModel):
         if self.workflow_mode == "process_path_execution":
             if not self.part_id:
                 raise ValueError("공정조건 → 경로 → UNIST 실행 모드에는 부품 ID가 필요합니다.")
-            if self.metadata.get("unity_preview") is True:
-                raise ValueError("Unity 재생은 성균관대 Twinverse 경로 작업에서만 사용할 수 있습니다.")
             try:
                 PathExecutionInput.model_validate(self.input)
             except ValidationError as exc:
                 raise ValueError("; ".join(f"input.{'.'.join(map(str, item['loc']))}: {item['msg']}" for item in exc.errors())) from exc
-        if self.workflow_mode == "direct" and self.metadata.get("unity_preview") is True and self.capability != "robot_path_planning":
-            raise ValueError("Unity 재생은 robot_path_planning 기능에서만 사용할 수 있습니다.")
+        if self.metadata.get("unity_preview") is True:
+            raise ValueError("로컬 Unity 미리보기는 지원하지 않습니다. 시뮬레이션은 UNIST에 요청하세요.")
         return self
 
 

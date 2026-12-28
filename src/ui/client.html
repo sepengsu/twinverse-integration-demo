@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Twinverse · 작업 대화</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23132f36' width='32' height='32' rx='8'/%3E%3Cpath stroke='%235be0c1' fill='none' stroke-width='2' d='m6 11 10-6 10 6v11l-10 6-10-6zm0 0 10 6 10-6M16 17v11'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/dashboard/assets/client.css">
+  <script src="/dashboard/assets/client.js" defer></script>
+</head>
+<body>
+  <svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zm0 4 9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
+  </svg>
+  <button id="shade" aria-label="작업 순서 닫기" tabindex="-1" hidden></button>
+  <aside id="rail" aria-label="대화 진행 상황">
+    <div class="brand">
+      <svg viewBox="0 0 36 36" aria-hidden="true"><path fill="#9df7df" d="M18 1 34 10 18 19 2 10z"/><path fill="#50d6bc" d="M2 14 16 22v13L2 27z"/><path fill="#20a795" d="M34 14 20 22v13l14-8z"/><path d="m10 10 8-4 8 4-8 4z" fill="#133039"/></svg>
+      Twinverse
+      <button class="icon mobile" id="hide-rail" aria-label="작업 순서 닫기"><svg><use href="#close"/></svg></button>
+    </div>
+    <nav>
+      <div class="progress-title"><h2>작업 순서</h2><span id="count">0 / 6</span></div>
+      <div class="track"><div id="progress"></div></div>
+      <ol id="steps"></ol>
+    </nav>
+    <div class="rail-base">
+      <div class="mode"><svg><use href="#layers"/></svg><div><strong>Unity 시뮬레이션</strong><p>실제 장비 제어 꺼짐</p></div></div>
+      <a href="/dashboard" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M10 10v10"/></svg>
+        통신 대시보드
+        <svg viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></svg>
+      </a>
+    </div>
+  </aside>
+  <main>
+    <header>
+      <button class="icon mobile" id="show-rail" aria-label="작업 순서 보기" aria-controls="rail" aria-expanded="false">
+        <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      </button>
+      <h1>작업 대화</h1><span class="divider"></span><span id="stage">대화 준비 중</span>
+      <button id="new" class="outline"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>새 대화</button>
+    </header>
+    <section id="conversation" aria-label="대화 내용" tabindex="0">
+      <div id="welcome" class="welcome">
+        <svg class="illustration" viewBox="0 0 280 175" fill="none" aria-hidden="true">
+          <defs>
+            <pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.1" fill="#c1d7dc"/></pattern>
+            <linearGradient id="metal"><stop stop-color="#abc1c6"/><stop offset=".35" stop-color="white"/><stop offset="1" stop-color="#95aeb7"/></linearGradient>
+            <linearGradient id="head"><stop stop-color="#1f4854"/><stop offset=".43" stop-color="#406572"/><stop offset="1" stop-color="#0b2a34"/></linearGradient>
+          </defs>
+          <rect x="4" y="20" width="271" height="130" fill="url(#dots)" rx="64"/>
+          <path d="m23 115 136-59 103 50-133 64z" fill="#e5edef"/>
+          <g stroke="#567781" stroke-width="1.4" stroke-linejoin="round">
+            <path fill="#b9ced3" d="m29 97 92 46v14l-92-46z"/>
+            <path fill="#7899a1" d="m121 143 128-59v14l-128 59z"/>
+            <path fill="#f0f8f8" d="m29 97 129-59 91 46-128 59z"/>
+            <path d="m34 105 82 41m11 1 115-53" stroke="#e3edee"/>
+            <path d="m47 97 110-50 74 37-110 50z" stroke="#a2bfbe" stroke-dasharray="3 4"/>
+          </g>
+          <path d="m216 83-94 43-11-5 94-43-11-5-94 43-11-5 94-43-11-5-94 43-11-5 94-43" stroke="#21ae94" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="67" cy="101" r="3" fill="#147368"/>
+          <g stroke="#183e4b" stroke-width="1.5">
+            <path d="M111 74v12l-4 4v-9z" fill="#18b097"/>
+            <path fill="url(#metal)" d="M105 63v21l7-6V63z"/>
+            <path d="m105 73 7-6m-7 14 7-6"/>
+            <path fill="url(#head)" d="M92 43v12l6 10q10 6 21 0l6-10V43z"/>
+            <path fill="url(#metal)" d="M87 19v27c0 11 43 11 43 0V19"/>
+            <path fill="url(#head)" d="M86 10v16c0 12 45 12 45 0V10"/>
+            <ellipse cx="108.5" cy="10" rx="22.5" ry="8" fill="#436b77"/>
+          </g>
+          <path d="M89 34c4 9 35 9 39 0" stroke="#18b097" stroke-width="4"/>
+          <path stroke="#2cbfa4" stroke-dasharray="3 2" d="M108 84v12"/>
+          <circle cx="108" cy="96" r="4" fill="#168e7c"/>
+        </svg>
+        <h2>어떤 공정이 필요한가요?</h2>
+        <p>원하는 조건을 말하거나 입력하세요.<br>중앙대 에이전트가 첫 공정 조건을 제안합니다.</p>
+        <div class="examples">
+          <button>AL6061 가공 조건을 추천해 줘<svg><use href="#arrow"/></svg></button>
+          <button>표면 거칠기 Ra 0.7 µm 이하로 해 줘<svg><use href="#arrow"/></svg></button>
+        </div>
+      </div>
+      <div id="messages" role="log" aria-live="polite" aria-relevant="additions text"></div>
+    </section>
+    <div class="compose-area">
+      <div id="alert" role="alert" hidden></div>
+      <form id="composer">
+        <fieldset id="path-fields" hidden disabled>
+          <legend class="sr-only">경로 설정</legend>
+          <label>줄 간격 <input id="spacing" value="5" type="number" min="0.1" step="any" required>mm</label>
+          <label>접근 높이 <input id="height" value="10" type="number" min="0.1" step="any" required>mm</label>
+        </fieldset>
+        <label class="sr-only" for="draft">에이전트에 보낼 내용</label>
+        <textarea id="draft" rows="2" maxlength="2000" placeholder="요청을 입력하거나 음성 입력을 선택하세요" disabled></textarea>
+        <div class="tools">
+          <button type="button" id="mic" aria-pressed="false" disabled>
+            <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6"/></svg>
+            <span>음성 입력</span>
+          </button>
+          <span id="listen" role="status"></span>
+          <button type="button" id="cancel" class="outline" hidden>요청 취소</button>
+          <button type="submit" id="send" class="primary" disabled><span>보내기</span><svg><use href="#arrow"/></svg></button>
+        </div>
+      </form>
+      <div class="finished" id="finished" hidden>
+        <strong>6단계를 모두 완료했습니다.</strong><button class="primary" id="another">새 대화 시작</button>
+      </div>
+      <p id="helper">음성은 브라우저의 인식 서비스에서 처리될 수 있습니다. 인식된 글을 확인한 뒤 전송하세요.</p>
+    </div>
+  </main>
+  <dialog id="restart">
+    <h2>새 대화를 시작할까요?</h2><p>현재 대화를 닫고 첫 번째 CAU 요청부터 다시 시작합니다.</p>
+    <form method="dialog"><button class="outline" value="back">돌아가기</button><button value="reset" class="primary">새 대화 시작</button></form>
+  </dialog>
+</body>
+</html>

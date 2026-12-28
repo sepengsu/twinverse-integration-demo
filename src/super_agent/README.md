@@ -1,78 +1,25 @@
-# Supervisor Agent
+# Supervisor
 
-Supervisor는 사용자 요청을 받아 CAU·SKKU A2A Agent에 위임하고 결과를 한 작업 상태로 묶습니다. 웹 UI도 이 서버에서 제공합니다. 기본 포트는 `9000`입니다.
+메인 PC의 [실행 절차](../../README.md)와 [기관별 설정](../../config/unist_visit.yaml)을 사용합니다. SKKU와 Supervisor는 로컬에서 실행하며 CAU와 UNIST는 원격 A2A 워커로 등록합니다.
 
-## 실행 흐름
-
-```text
-사용자 / 웹 UI → Supervisor(:9000) → 기능별 Agent 주소 선택
-                                  → CAU 또는 SKKU에 A2A 메시지
-                                  ← Artifact를 검증·저장
-                                  → 선택한 경우 Unity 로컬 재생 확인
-```
-
-기본 `direct` 모드는 선택한 Agent 기능 하나를 실행합니다. `process_then_robot` 모드는 CAU의 `process_plan`을 받은 뒤 그 설비 ID를 SKKU 로봇 요청의 목적지로 전달합니다. SKKU 요청은 두 모드 모두 `plan_only`입니다. 두 단계의 작업 상태와 결과는 `global_task_id`로 연결합니다.
-
-현재 작업 순서는 `DeterministicPilotPlanner`가 정합니다. `config/agents.yaml`에 LLM 모델명이 설정되어 있지만 이 실행 흐름에서 LLM을 호출하지는 않습니다.
-
-## 핵심 파일 지도
-
-| 파일 | 무엇을 볼 수 있나요? |
+| 경로 | 역할 |
 | --- | --- |
-| [`supervisor/app.py`](supervisor/app.py) | HTTP/A2A 서버, Agent Card, 의존 구성 |
-| [`supervisor/executor.py`](supervisor/executor.py) | A2A 위임부터 결과 검증·Unity 선택까지의 실행 순서 |
-| [`supervisor/workflow.py`](supervisor/workflow.py) | 요청 형식, 1~2단계 작업, 상태 저장 |
-| [`supervisor/requests.py`](supervisor/requests.py) | 직접 요청과 CAU 공정 결과의 SKKU 입력 변환 |
-| [`supervisor/registry.py`](supervisor/registry.py) | 기능을 제공하는 Agent 주소 선택 |
-| [`supervisor/a2a_client.py`](supervisor/a2a_client.py) | 공식 A2A SDK로 하위 Agent 호출 |
-| [`supervisor/dashboard.py`](supervisor/dashboard.py) | 웹 UI API, 연결 상태, Unity 브리지 경로 |
-| [`supervisor/telemetry.py`](supervisor/telemetry.py) | 작업별 통신 기록과 민감 필드 가림 |
-| [`supervisor/unity_preview.py`](supervisor/unity_preview.py) | Unity 작업별 승인·진행률 검증 |
-| [`supervisor/kafka_events.py`](supervisor/kafka_events.py) | 선택적 Kafka **이벤트 복사** |
+| [site/run.py](site/run.py) | 실행 모드 선택, 원격 모드의 토픽 점검 |
+| [site/check.py](site/check.py) | 브로커, 토픽, 워커 응답과 UNIST 대기 상태 확인 |
+| [supervisor/client.py](supervisor/client.py) | 대화 상태와 입력별 CAU 3회, SKKU 2회, UNIST 1회 호출 |
+| [supervisor/dashboard.py](supervisor/dashboard.py) | 화면 제공, 작업 시작·취소, 이벤트 스트림 |
+| [supervisor/registry.py](supervisor/registry.py) | 기능별 Agent 선택과 전송 방식 확인 |
+| [supervisor/workflow.py](supervisor/workflow.py) | 요청 검증, 작업 의존 관계와 메모리 상태 |
+| [supervisor/executor.py](supervisor/executor.py) | A2A 위임, 결과 검증, 실패와 취소 처리 |
+| [supervisor/requests.py](supervisor/requests.py) | 공정 조건과 경로를 다음 기관의 요청으로 변환 |
+| [supervisor/kafka_a2a_client.py](supervisor/kafka_a2a_client.py) | 요청 토픽과 응답 토픽 사이에서 ID 대조 |
+| [supervisor/telemetry.py](supervisor/telemetry.py) | 대시보드의 실시간 기록과 작업별 JSON 저장 |
 
-처음 읽을 때는 `app.py` → `executor.py` → `workflow.py` → `requests.py` 순서가 좋습니다. 웹 화면 자체는 [`../ui`](../ui)에 있습니다.
+## HTTP 인터페이스
 
-## 실행과 확인
+- `GET /client`에서 입력을 보내면 `POST /client/api/sessions/{id}`가 한 단계만 실행합니다. 대화는 `POST /client/api/sessions`로 생성하고 `GET /client/api/sessions/{id}`로 조회합니다.
+- `GET /dashboard`는 진행 중인 작업과 A2A 통신을 보여 줍니다. `GET /dashboard/api/snapshot`의 `client_turns`는 보관 중인 작업 ID에 해당하는 Client 단계, 답변, 주요 수치를 담습니다. 대화는 작업 요청의 `thread_id`로 구분합니다. `POST /dashboard/api/workflows`는 비동기로 작업을 시작합니다. `POST /dashboard/api/workflows/{global_task_id}/cancel`은 실행 중인 작업을 취소합니다.
+- `POST /workflow`는 작업 완료까지 기다리며 `GET /workflow/{global_task_id}`는 메모리에 저장된 작업 상태를 반환합니다. `direct`는 단일 기능, `process_then_robot`은 공정 계획과 로봇 경로, `process_path_execution`은 공정 조건과 표면 경로 및 UNIST 실행을 연결합니다.
+- `GET /health`는 활성화된 기능 목록을 반환합니다. `GET /.well-known/agent-card.json`에서 Supervisor의 A2A Agent Card를 읽을 수 있습니다.
 
-명령은 **저장소 최상위 폴더**에서 실행합니다. CAU와 SKKU 서버를 각각 준비한 후:
-
-```powershell
-uv sync
-uv run python -m super_agent.supervisor.app
-```
-
-같은 PC에서 세 A2A 서버를 한 번에 띄우려면 `uv run python -m super_agent.supervisor.run_stack`을 사용합니다. Twinverse FastMCP는 별도로 준비해야 합니다. 자세한 순서는 [최상위 README](../../README.md)의 **전체 local stack 실행** 절을 보세요.
-
-```powershell
-Invoke-RestMethod http://127.0.0.1:9000/health
-```
-
-웹 UI는 `http://127.0.0.1:9000/dashboard`입니다. Agent 연결, 실행 단계, 실제 A2A 요청·응답과 Artifact를 볼 수 있습니다. UI 사용법은 [대시보드 문서](../../docs/dashboard.md)를 보세요.
-
-직접 로봇 경로 예시:
-
-```powershell
-uv run python -m super_agent.supervisor.send_workflow --agent-id skku_robot
-```
-
-CAU→SKKU 협업 예시:
-
-```powershell
-uv run python -m super_agent.supervisor.send_workflow --workflow-mode process_then_robot --source skku/workpiece_01 --requested-machine-id skku/work_table_01
-```
-
-## 설정·저장·Kafka
-
-Agent 주소와 실행 설정은 [`../../config/agents.yaml`](../../config/agents.yaml)에 있습니다. 다른 PC의 CAU/SKKU를 호출한다면 `CAU_AGENT_URL`, `SKKU_AGENT_URL`에 Supervisor가 접근 가능한 주소를 넣습니다. 설정 우선순위와 `.env` 사용법은 [최상위 README](../../README.md)의 **설정** 절을 보세요.
-
-작업 상태와 대시보드 기록은 현재 **프로세스 메모리**에 저장됩니다. 서버를 재시작하면 기록이 사라집니다. `kafka_events`는 기본적으로 꺼져 있습니다. 켜면 가려진 통신 이벤트를 Kafka에 복사하지만, Agent 위임은 계속 A2A HTTP/JSON으로 수행합니다. 이 기능은 작업 실행을 대신하는 Worker가 아닙니다.
-
-기관에 보내는 요청 자체를 Kafka로 주고받으려면 Agent 설정의 `transport`를 `kafka`로 바꿉니다. [`supervisor/kafka_a2a_client.py`](supervisor/kafka_a2a_client.py)가 요청을 보내고 `correlation_id`로 답장을 찾습니다. UNIST 통합 설정과 실행 방법은 [최상위 README](../../README.md)의 **UNIST 방문 통합** 절에 있습니다. 이 설정에서는 끝난 작업이 `supervisor.record_dir` 폴더에 JSON으로 남습니다.
-
-Unity 재생은 선택 사항이며 [UNIST 안내](../unist/README.md)의 로컬 브리지가 필요합니다. Unity 재생 완료도 실물 로봇 완료를 의미하지 않습니다.
-
-## 관련 문서와 검증
-
-- [Phase 3 Supervisor 구현과 실패 전파](../../docs/phase3_supervisor_integration.md)
-- [전체 구조 그림](../../docs/architecture_graph.md)
-- 테스트: 저장소 최상위 폴더에서 `uv run python -m unittest discover -s tests -v`.
+Kafka에 실리는 요청은 [KafkaRequestEnvelope](../agent_shared/kafka_contracts.py)의 `task.message`에 A2A Message를 담습니다. 원격 워커는 `correlation_id`, `request_id`, `global_task_id`를 그대로 유지하고 응답의 `task`에 A2A Task를 담아 반환합니다. 처리 중에는 진행 상태를 계속 전송합니다.

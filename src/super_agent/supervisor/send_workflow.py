@@ -23,7 +23,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--capability", default="robot_path_planning", help="Capability for direct execution.")
     parser.add_argument("--agent-id", default=None, help="Optional registered agent to select explicitly.")
     parser.add_argument("--input-json", default="{}", help="Additional capability-specific input JSON object.")
-    parser.add_argument("--unity-preview", action="store_true", help="Wait for local Unity playback for robot planning.")
     parser.add_argument("--part-id", default="skku/workpiece_01", help="Part ID to plan for.")
     parser.add_argument("--source", default=None, help="Optional robot source object. Defaults to pilot.default_source.")
     parser.add_argument("--requested-machine-id", default=None, help="Optional CAU machine override.")
@@ -37,7 +36,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         "part_id": args.part_id,
         "workflow_mode": args.workflow_mode,
         "capability": args.capability,
-        "metadata": {"unity_preview": args.unity_preview},
     }
     if args.source:
         payload["source"] = args.source

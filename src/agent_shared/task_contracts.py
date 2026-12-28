@@ -106,17 +106,6 @@ class TaskResultArtifact(UnistContract):
         return int(value) if type(value) is float and value.is_integer() else value
 
 
-class ErrorArtifact(UnistContract):
-    schema_version: Literal["1.0"] = "1.0"
-    artifact_type: Literal["error"] = "error"
-    request_id: str | None = None
-    global_task_id: str | None = None
-    capability: str | None = None
-    error_code: str
-    message: str
-    details: list[str] = Field(default_factory=list)
-
-
 def check_request(request: TaskExecutionRequest, site: UnistSiteConfig) -> list[str]:
     """움직이기 전에 요청이 UNIST 범위 안인지 확인합니다. 문제가 없으면 빈 목록입니다."""
     limits, problems = site.limits, []
@@ -125,7 +114,7 @@ def check_request(request: TaskExecutionRequest, site: UnistSiteConfig) -> list[
     if request.robot_id and request.robot_id != site.robot_id:
         problems.append(f"robot_id가 다릅니다: 요청 {request.robot_id}, 이 PC {site.robot_id}")
     if request.execution_mode == "machine_dry_run" and not site.allow_machine_run:
-        problems.append("이 PC는 실제 장비 실행을 받지 않도록 설정돼 있습니다(UNIST_ALLOW_MACHINE_RUN=false).")
+        problems.append("이 설정에서는 실제 장비 실행을 요청할 수 없습니다.")
     if request.feed_rate_mm_min > limits.max_feed_mm_min:
         problems.append(f"이송속도 {request.feed_rate_mm_min:g} mm/min이 상한 {limits.max_feed_mm_min:g}을 넘습니다.")
     if request.spindle_speed_rpm > limits.max_spindle_rpm:
@@ -148,12 +137,3 @@ def check_request(request: TaskExecutionRequest, site: UnistSiteConfig) -> list[
 def _inside(position: list[float], limits: UnistLimits, tolerance: float = 1e-3) -> bool:
     ranges = ((limits.x_min_mm, limits.x_max_mm), (limits.y_min_mm, limits.y_max_mm), (limits.z_min_mm, limits.z_max_mm))
     return all(low - tolerance <= value <= high + tolerance for value, (low, high) in zip(position, ranges))
-
-
-def result_from_job(request: TaskExecutionRequest, **values: Any) -> TaskResultArtifact:
-    return TaskResultArtifact(
-        request_id=request.request_id, global_task_id=request.global_task_id, path_id=request.path_id,
-        execution_mode=request.execution_mode, feed_rate_mm_min=request.feed_rate_mm_min,
-        spindle_speed_rpm=request.spindle_speed_rpm, path_length_mm=round(request.path_length_mm(), 3),
-        planned_seconds=round(request.estimated_seconds(), 2), **values,
-    )
