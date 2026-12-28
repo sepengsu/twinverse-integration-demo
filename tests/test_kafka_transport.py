@@ -20,6 +20,7 @@ from super_agent.supervisor.kafka_a2a_client import KafkaA2AClient, KafkaRequest
 from tests.test_gcode import gcode_site, make
 from tests.site_support import endpoint, free_port, never, payload, unist_agent, unist_site, until
 from tests.test_path_execution import SMALL, visit, whole_site
+from tests.test_work import Desk
 
 
 BOOTSTRAP = os.environ.get("KAFKA_TEST_BOOTSTRAP", "")
@@ -49,6 +50,19 @@ class KafkaTransportTests(unittest.IsolatedAsyncioTestCase):
         sent = [(event["kind"], event["source"], event["target"]) for event in events if event["kind"].startswith(("kafka_", "http_"))]
         self.assertEqual(sent, [("kafka_request", "supervisor", "cau_process"), ("kafka_reply", "cau_process", "supervisor"),
                                 ("kafka_request", "supervisor", "skku_robot"), ("kafka_reply", "skku_robot", "supervisor")])
+
+    async def test_conversation_reaches_both_agents_over_kafka(self) -> None:
+        async with gcode_site(topics=self.prefix, kafka={"bootstrap_servers": BOOTSTRAP, "first_reply_timeout_seconds": 15}) as client:
+            for _ in range(100):
+                if all(row["status"] == "online" for row in (await client.get("/dashboard/api/agents")).json()["agents"]):
+                    break
+                await asyncio.sleep(.2)
+            state = await Desk(client).say("6 mm 엔드밀로 슬롯 3개, 깊이 1 mm")
+            events = (await client.get("/dashboard/api/snapshot")).json()["events"]
+        self.assertTrue(state["plan"]["possible"], state["lines"])
+        self.assertEqual([line["via"] for line in state["lines"] if line["who"] == "agent"], ["Kafka", "Kafka", "실측"])
+        self.assertEqual([event["target"] for event in events if event["kind"] == "kafka_request"], ["cau_process", "skku_robot"])
+        self.assertFalse([event for event in events if event["kind"].startswith("http_")])
 
     def unist(self, **options: Any) -> Any:
         return unist_site(kafka=self.kafka, transport="kafka", kafka_request_topic=self.topic, **options)

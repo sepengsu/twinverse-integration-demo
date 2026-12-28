@@ -164,8 +164,12 @@ class LlmConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    supervisor_agent_model: str = "openrouter:gemini-3-flash-preview"
-    supervisor_agent_kwargs: dict[str, Any] = Field(default_factory=lambda: {"reasoning_effort": "minimal"})
+    supervisor_agent_model: str = "openrouter:anthropic/claude-sonnet-5.6"
+    supervisor_agent_kwargs: dict[str, Any] = Field(default_factory=lambda: {"reasoning_effort": "low"})
+    # 비우면 위 모델의 제공자 주소를 씁니다. 다른 서버의 OpenAI 호환 주소를 쓸 때만 적습니다.
+    supervisor_agent_url: str = ""
+    # 제공자별 API 키. 없으면 Supervisor는 LLM 없이 정해진 규칙으로 움직입니다.
+    keys: dict[str, SecretStr] = Field(default_factory=dict)
 
 
 class KafkaEventsConfig(BaseModel):
@@ -289,6 +293,8 @@ ENV_ALIASES: dict[str, tuple[str, ...]] = {
     "CAU_AGENT_PORT": ("agents", "cau_process", "a2a", "port"),
     "SUPERVISOR_AGENT_MODEL": ("llm", "supervisor_agent_model"),
     "SUPERVISOR_AGENT_KWARGS": ("llm", "supervisor_agent_kwargs"),
+    "SUPERVISOR_AGENT_URL": ("llm", "supervisor_agent_url"),
+    **{f"{name.upper()}_API_KEY": ("llm", "keys", name) for name in ("openrouter", "openai", "google", "anthropic")},
     "CAU_TRANSPORT": ("agents", "cau_process", "transport"),
     "CAU_BACKEND": ("agents", "cau_process", "backend", "type"),
     "CAU_LLM_TARGET": ("agents", "cau_process", "llm", "target"),
@@ -376,7 +382,7 @@ def _apply_environment_overrides(data: dict[str, Any], environment: Mapping[str,
 SiteMode = Literal["local", "practice", "gcode", "aws", "configured"]
 
 
-def _apply_site_mode(data: dict[str, Any], mode: str) -> None:
+def _apply_site_mode(data: dict[str, Any], mode: str, *, real_cau: bool = False) -> None:
     """Apply the launcher choice last, including in each child process."""
     if mode == "configured":  # Explicit opt-in for custom, mixed-site deployments.
         return
@@ -391,9 +397,12 @@ def _apply_site_mode(data: dict[str, Any], mode: str) -> None:
     for role, agent in agents.items():
         remote = bool(server) if gcode else mode == "aws" and role in {"cau_process", "unist_task"}
         agent["transport"] = "kafka" if remote else "http"
-    # 중앙대 데모의 합성 조건은 트윈에만 쓰므로, 실제 장비로 갈 수 있는 G-code에는 연습용 숫자를 씁니다.
-    agents["cau_process"]["backend"] = {"type": "dummy" if gcode or mode == "practice" else "demo"}
+    # 중앙대 데모의 합성 조건은 트윈에만 쓰므로, 실제 장비로 갈 수 있는 G-code에는 중앙대 Agent의 답이나 연습용 숫자를 씁니다.
+    agents["cau_process"]["backend"] = {"type": "llm" if gcode and real_cau else "dummy" if gcode or mode == "practice" else "demo"}
     data.setdefault("unist", {}).update(unity_transport="gcode" if gcode else "tcp", allow_machine_run=False, spindle_on_machine=False)
+    if gcode:
+        # G-code의 0점은 UNIST 판재의 왼쪽 위 모서리입니다. 화면의 처음 범위를 시편 안으로 잡습니다.
+        data["unist"].setdefault("limits", {}).update(x_min_mm=0, x_max_mm=60, y_min_mm=0, y_max_mm=30)
     data["kafka_events"] = {"enabled": False}
     if mode not in ("aws", "gcode"):
         data.setdefault("kafka", {})["bootstrap_servers"] = ""
@@ -425,7 +434,8 @@ def load_config(
     # The parent sets this per child only. A stored site.env cannot select AWS.
     mode = site_mode or os.environ.get("TWINVERSE_SITE_MODE")
     if mode:
-        _apply_site_mode(data, mode)
+        # 중앙대 Agent의 주소를 적은 PC에서만 그 Agent에 묻습니다.
+        _apply_site_mode(data, mode, real_cau=bool(environment.get("CAU_LLM_TARGET")))
     cau = data.get("agents", {}).get("cau_process", {})
     if cau.get("backend", {}).get("type") == "demo":
         cau["capabilities"] = ["process_planning", "equipment_selection", "process_information"]

@@ -15,6 +15,7 @@ from pydantic import Field, model_validator
 from skku.backend import PathGenerationError
 from skku.gcode import cross_hatch, split
 from skku.models import RobotContract
+from skku.reach import check_specimen
 
 
 Number = Annotated[float, Field(allow_inf_nan=False)]
@@ -95,6 +96,10 @@ class SurfacePathPlanner:
         if values.gcode:
             if self.path_file is not None:
                 raise PathGenerationError("G-code는 화면에 넣은 범위로 만듭니다. site.env의 SKKU_PATH_FILE 줄을 지우고 다시 켜세요.")
+            # 갠트리는 지금 자리에 두고 로봇팔만 움직입니다. 시편 밖이거나 팔이 닿지 않으면 만들지 않습니다.
+            report = check_specimen(area=(region.x_min_mm, region.x_max_mm, region.y_min_mm, region.y_max_mm), gantry=(0.0, 0.0, 0.0), lift_mm=values.lift_mm)
+            if report.verdict != "full":
+                raise PathGenerationError(report.message)
             gcode, points = cross_hatch((region.x_min_mm, region.x_max_mm), (region.y_min_mm, region.y_max_mm),
                                         values.step_over_mm, values.feed_rate_mm_min, values.lift_mm)
         else:

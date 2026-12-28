@@ -33,9 +33,12 @@ from cau.plan_b import FEED, SPINDLE, build_message, demo_plan, last_text
 NAMES = {
     SPINDLE: ("spindlespeedrpm", "spindlespeed", "spindle", "rpm", "n", "s", "주축회전수", "스핀들속도", "스핀들회전수", "스핀들", "회전수"),
     FEED: ("feedratemmmin", "feedrate", "feedspeed", "tablefeed", "vf", "feed", "f", "이송속도", "이송"),
+    # 아래 둘은 표에 있을 때만 씁니다.
+    "tool_diameter_mm": ("tooldiametermm", "tooldiameter", "cutterdiameter", "diameter", "d", "공구직경", "공구지름", "엔드밀직경", "엔드밀지름", "엔드밀", "직경", "지름"),
+    "step_down_mm": ("axialdepthmm", "axialdepth", "axialdepthofcut", "depthofcut", "ap", "절입", "절입깊이", "축방향절입", "한번에깎는깊이"),
 }
 # 단위가 적혀 있는데 아래와 다르면 쓰지 않습니다. mm/tooth 값을 mm/min으로 읽으면 안 됩니다.
-UNITS = {SPINDLE: ("rpm", "revmin", "rmin", "min1"), FEED: ("mmmin", "mmpermin")}
+UNITS = {SPINDLE: ("rpm", "revmin", "rmin", "min1"), FEED: ("mmmin", "mmpermin"), "tool_diameter_mm": ("mm",), "step_down_mm": ("mm",)}
 # 이 이름들은 날당·회전당 이송일 수도 있어, 단위가 함께 적혀 있을 때만 씁니다.
 NEEDS_UNIT = ("feed", "f", "이송", "n", "s")
 
@@ -51,14 +54,14 @@ class LlmCauBackend:
         if isinstance(answer.get("metadata"), dict) and answer["metadata"].get("demo") is True:
             return demo_plan(request, CauReport.model_validate({**answer, "thread_id": thread_id}))
         rows = table_rows(answer.get("table"))
-        found = [conditions for row in rows if (conditions := read_conditions(row))]
+        found = [(conditions, row) for row in rows if (conditions := read_conditions(row))]
         if not found:
             names = ", ".join(dict.fromkeys(str(key) for row in rows for key in row)) or "표 없음"
             raise CauBackendError(f"중앙대 응답에서 스핀들 회전수와 이송속도를 찾지 못했습니다. 받은 열: {names} (src/cau/llm_adapter.py의 NAMES에 더하면 읽습니다)")
         # 여러 줄이면 장비 한계 안에 드는 첫 줄을 씁니다.
         limits = request.constraints.get("equipment_limits") or {}
         most = {SPINDLE: limits.get("max_spindle_rpm", math.inf), FEED: limits.get("max_feed_mm_min", math.inf)}
-        chosen = next((item for item in found if all(item[key] <= most[key] for key in most)), found[0])
+        chosen, row = next((item for item in found if all(item[0][key] <= most[key] for key in most)), found[0])
         machine = request.requested_machine_id or "Machine_01"
         return ProcessPlanArtifact(
             request_id=request.request_id, global_task_id=request.global_task_id, plan_id=f"PP-{request.global_task_id}",
@@ -66,7 +69,7 @@ class LlmCauBackend:
             operations=[OperationStep(
                 operation_id="OP-001", name="machining", sequence=1, part_id=request.part_id, resource_id=machine,
                 description=last_text(answer.get("messages"))[:500], estimated_duration_seconds=0,
-                parameters={**chosen, "source": "중앙대 LLM Agent", "candidates": len(found)},
+                parameters={**chosen, "source": "중앙대 LLM Agent", "candidates": len(found), "table_row": dict(row)},
             )],
         )
 

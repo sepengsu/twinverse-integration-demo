@@ -13,7 +13,9 @@ Supervisor는 사용자 요청을 받아 CAU·SKKU A2A Agent에 위임하고 결
 
 기본 `direct` 모드는 선택한 Agent 기능 하나를 실행합니다. `process_then_robot` 모드는 CAU의 `process_plan`을 받은 뒤 그 설비 ID를 SKKU 로봇 요청의 목적지로 전달합니다. SKKU 요청은 두 모드 모두 `plan_only`입니다. 두 단계의 작업 상태와 결과는 `global_task_id`로 연결합니다.
 
-현재 작업 순서는 `DeterministicPilotPlanner`가 정합니다. `config/agents.yaml`에 LLM 모델명이 설정되어 있지만 이 실행 흐름에서 LLM을 호출하지는 않습니다.
+위 두 모드의 작업 순서는 `DeterministicPilotPlanner`가 정하고 LLM을 쓰지 않습니다.
+
+[가공 작업실](http://127.0.0.1:9000/dashboard/work)(`.\demo.cmd gcode`)에서는 Supervisor가 대화를 보고 순서를 정합니다. 할 일을 하나 고르고, 그 기관을 부르고, 결과를 보고 다시 고르기를 되풀이합니다. G-code가 만들어지면 화면의 3D 그림과 G-code를 다시 읽어 잰 값을 지시와 비교하고(`judge`), 다르면 고쳐서 다시 시킵니다. 고르고 비교하는 일은 LLM이 하고, 키가 없거나 답이 없으면 규칙이 대신합니다. 부르는 방법은 `direct` 모드와 같아 통신 기록에 그대로 남습니다.
 
 ## 핵심 파일 지도
 
@@ -25,6 +27,9 @@ Supervisor는 사용자 요청을 받아 CAU·SKKU A2A Agent에 위임하고 결
 | [`supervisor/requests.py`](supervisor/requests.py) | 직접 요청과 CAU 공정 결과의 SKKU 입력 변환 |
 | [`supervisor/registry.py`](supervisor/registry.py) | 기능을 제공하는 Agent 주소 선택 |
 | [`supervisor/a2a_client.py`](supervisor/a2a_client.py) | 공식 A2A SDK로 하위 Agent 호출 |
+| [`supervisor/agent.py`](supervisor/agent.py) | 가공 작업실의 Supervisor. LLM에 주는 역할 설명, 세 도구(중앙대에 묻기, 성균관대에 맡기기, 결과 확인), 값의 출처 |
+| [`supervisor/rules.py`](supervisor/rules.py) | 한국어 지시에서 숫자 읽기, LLM 없이 다음 일 고르기 |
+| [`supervisor/llm.py`](supervisor/llm.py) | LLM 호출. 제공자와 모델은 `SUPERVISOR_AGENT_MODEL`로 정함 |
 | [`supervisor/dashboard.py`](supervisor/dashboard.py) | 웹 UI API, 연결 상태, Unity 브리지 경로 |
 | [`supervisor/telemetry.py`](supervisor/telemetry.py) | 작업별 통신 기록과 민감 필드 가림 |
 | [`supervisor/unity_preview.py`](supervisor/unity_preview.py) | Unity 작업별 승인·진행률 검증 |

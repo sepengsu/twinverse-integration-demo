@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>가공 작업실</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231b5548'/%3E%3Cpath d='M16 44 32 16 48 44M23 34h18' fill='none' stroke='white' stroke-width='5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/dashboard/assets/work.css">
+  <script type="importmap">{"imports": {"three": "/dashboard/assets/vendor/three.module.min.js"}}</script>
+  <script type="module" src="/dashboard/assets/work.js"></script>
+</head>
+<body>
+  <header>
+    <h1>가공 작업실</h1>
+    <ol id="agents" aria-label="Agent 상태"></ol>
+    <nav><span id="brain" class="tag"></span><span id="via" class="tag"></span>
+      <a class="round" href="/dashboard" data-icon="list" title="통신 기록" aria-label="통신 기록"></a>
+      <button class="round" id="reset" type="button" data-icon="plus" title="새 작업" aria-label="새 작업"></button></nav>
+  </header>
+  <main>
+    <section class="panel talk" aria-label="Supervisor와 대화">
+      <div id="lines" aria-live="polite"></div>
+      <div id="hints"></div>
+      <form id="say"><textarea id="text" rows="1" maxlength="2000" placeholder="무엇을 가공할까요?" aria-label="지시"></textarea><button id="send" type="submit" data-icon="send" title="보내기" aria-label="보내기"></button></form>
+    </section>
+    <section class="stage" aria-label="3D 가공 화면">
+      <div id="view"></div>
+      <div id="headline" role="status"></div>
+      <div class="rail">
+        <button type="button" data-look="기본" data-icon="cube" title="기본 시점" aria-label="기본 시점"></button>
+        <button type="button" data-look="위" data-icon="top" title="위에서" aria-label="위에서"></button>
+        <button type="button" data-look="옆" data-icon="side" title="옆에서" aria-label="옆에서"></button>
+        <hr>
+        <button type="button" data-layer="path" data-icon="route" aria-pressed="true" title="공구 경로" aria-label="공구 경로"></button>
+        <button type="button" data-layer="sizes" data-icon="ruler" aria-pressed="true" title="치수" aria-label="치수"></button>
+        <button type="button" data-layer="reach" data-icon="reach" aria-pressed="true" title="도달 범위" aria-label="도달 범위"></button>
+      </div>
+      <div id="player" hidden><button id="play" type="button" aria-label="재생 또는 멈춤"></button><input id="seek" type="range" min="0" max="1000" value="0" aria-label="가공 시각"><span id="clock"></span></div>
+    </section>
+    <section class="sheet">
+      <div class="panel"><h2>가공 조건</h2><table><tbody id="table"></tbody></table><ul id="notes"></ul></div>
+      <div class="panel grow"><h2>G-code</h2>
+        <div class="files" id="files" hidden><button type="button" data-file="lifted"></button><button type="button" data-file="real"></button></div>
+        <pre id="gcode" tabindex="0" aria-label="G-code"></pre></div>
+    </section>
+  </main>
+  <dialog id="confirm"><h2></h2><p id="doubt"></p>
+    <ul><li>시험용으로 먼저 확인</li><li>시편 원점: 우측 하단</li><li>실행 전 스핀들 켜기, 끝나면 끄기</li></ul>
+    <form method="dialog"><button value="no">취소</button><button value="yes" class="main">올리기</button></form></dialog>
+</body>
+</html>

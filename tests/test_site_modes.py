@@ -64,6 +64,14 @@ class SiteModeTests(unittest.TestCase):
                 self.assertEqual((config.kafka.bootstrap_servers, config.agents["cau_process"].backend.type), (server, "dummy"))
                 self.assertFalse(config.unist.allow_machine_run or config.unist.spindle_on_machine or config.kafka_events.enabled)
 
+    def test_gcode_mode_asks_the_real_cau_agent_only_when_its_address_is_given(self):
+        for target, backend in (("", "dummy"), ("http://127.0.0.1:8100", "llm")):
+            with patch.dict(os.environ, {"CAU_LLM_TARGET": target} if target else {}):
+                config = self.config("gcode")
+                self.assertEqual(config.agents["cau_process"].backend.type, backend)
+                # 처음 범위는 UNIST 판재 안이고, 0점은 왼쪽 위 모서리입니다.
+                self.assertEqual((config.unist.limits.x_min_mm, config.unist.limits.x_max_mm, config.unist.limits.y_min_mm, config.unist.limits.y_max_mm), (0, 60, 0, 30))
+
     def test_explicit_roles_and_switch_back(self):
         for role, n in [("main", 3), ("cau", 2), ("unist", 2)]:
             with patch.object(run, "topics_ready", return_value=True) as topics, patch.object(run, "_start_python_module", side_effect=KeyboardInterrupt) as start:

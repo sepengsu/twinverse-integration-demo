@@ -22,7 +22,7 @@ from super_agent.supervisor.workflow import WorkflowRequest
 from tests.site_support import approve, free_port, never, reject, serve, unist_site, until
 
 
-def visit_config(folder: Path, *, topics: str = "", cau: dict[str, Any] | None = None, kafka: dict[str, Any] | None = None) -> AppConfig:
+def visit_config(folder: Path, *, topics: str = "", cau: dict[str, Any] | None = None, kafka: dict[str, Any] | None = None, llm: dict[str, Any] | None = None) -> AppConfig:
     """실제 방문 설정 파일을 읽고 포트와 저장 폴더만 바꿉니다. topics를 주면 세 기관 모두 Kafka로 부릅니다."""
     data = load_config("config/unist_visit.yaml", folder / "none.env").model_dump()
     for name, agent in data["agents"].items():
@@ -32,6 +32,8 @@ def visit_config(folder: Path, *, topics: str = "", cau: dict[str, Any] | None =
     if topics:
         data["kafka"]["reply_topic"] = f"{topics}.supervisor.reply"
     data["kafka"].update(kafka or {})
+    # 이 PC에 진짜 API 키가 있어도 시험에서는 쓰지 않습니다.
+    data["llm"].update({"keys": {}, **(llm or {})})
     # 따로 정하지 않으면 중앙대 자리는 연습용 숫자로 답합니다.
     data["agents"]["cau_process"].update(cau or {"backend": {"type": "dummy"}})
     data["agents"]["unist_task"]["a2a"].update(poll_interval_seconds=0.05)

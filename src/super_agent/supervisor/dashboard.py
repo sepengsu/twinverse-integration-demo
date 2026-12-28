@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
+import mimetypes
 import re
 import time
 from pathlib import Path
@@ -13,11 +16,12 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 from pydantic import ValidationError
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, StreamingResponse
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 
 from super_agent.supervisor import aarb
+from super_agent.supervisor.agent import Work
 from super_agent.supervisor.workflow import WorkflowRequest
 from agent_shared.config import AppConfig
 from super_agent.site.check import check as check_visit
@@ -29,6 +33,8 @@ from super_agent.supervisor.unity_preview import UnityPreviewError
 
 
 WEB_ROOT = Path(__file__).resolve().parents[2] / "ui"
+# 일부 Windows에서는 .js가 text/plain으로 등록되어 있어 브라우저가 3D 화면의 모듈을 거절합니다.
+mimetypes.add_type("text/javascript", ".js")
 
 
 def validation_details(exc: ValidationError) -> dict[str, Any]:
@@ -49,6 +55,8 @@ class Dashboard:
         self.kafka_events = None
         self.hub = None
         self.camera = ShowCamera()
+        self.work = Work(config, executor)
+        self.work_turn: asyncio.Task[None] | None = None
 
     async def show(self, request: Request) -> FileResponse | JSONResponse:
         if not self.camera.key or not request.client or request.client.host not in {"127.0.0.1", "::1"}:
@@ -218,12 +226,16 @@ class Dashboard:
         if not text or not aarb.ready(unist):
             return JSONResponse({"error": "nothing_to_upload", "message": "올릴 G-code나 AARB 주소, 토큰이 없습니다."}, status_code=409)
         name = re.sub(r"[^0-9A-Za-z._-]", "_", task_id)[:100] + ".nc"
-        # 내용이 같은 파일은 서버 목록에 새로 나오지 않아, 작업 번호를 주석 한 줄로 넣습니다.
-        text = text.replace("M62\n", f"M62\n({name})\n", 1)
+        return await self._send_to_aarb(task_id, name, text, "grinding")
+
+    async def _send_to_aarb(self, task_id: str, name: str, text: str, process: str) -> JSONResponse:
+        unist = self.config.unist
+        # 내용이 같은 파일은 서버 목록에 새로 나오지 않아, 파일 이름을 주석 한 줄로 넣습니다.
+        text = text.replace("G17\n", f"G17\n({name})\n", 1)
         step = {"capability": "gcode_upload", "data": {"method": "POST", "url": f"{unist.aarb_url}/api/twin/gcode"}}
         self.traces.emit(task_id, "http_request", source="supervisor", target="unist_task", **step)
         try:
-            result = await aarb.upload(unist, name, text)
+            result = await aarb.upload(unist, name, text, process)
         except aarb.UploadError as exc:
             self.traces.emit(task_id, "http_response", source="unist_task", target="supervisor", status="failed",
                              capability="gcode_upload", data={**step["data"], "error": str(exc)})
@@ -233,6 +245,67 @@ class Dashboard:
                          capability="gcode_upload", data={**step["data"], "body": result})
         self.traces._record(task_id)
         return JSONResponse(result)
+
+    async def work_page(self, _: Request) -> FileResponse:
+        return FileResponse(WEB_ROOT / "work.html", headers={"Cache-Control": "no-cache"})
+
+    async def work_state(self, request: Request) -> JSONResponse:
+        """대화와 마지막 결과. 화면이 본 뒤로(seen) 바뀐 것이 생길 때까지 20초까지 기다렸다가 답하고, 이미 가진 결과(have)는 다시 보내지 않습니다."""
+        work = self.work
+
+        def stamp() -> str:
+            now = [work.lines, work.table, work.uploads, work.busy, work.plan and work.plan["plan_id"]]
+            return hashlib.sha1(json.dumps(now, default=str).encode()).hexdigest()[:12]
+
+        for _ in range(200):
+            if stamp() != request.query_params.get("seen") or await request.is_disconnected():
+                break
+            await asyncio.sleep(0.1)
+        plan = work.plan
+        return JSONResponse({
+            "stamp": stamp(),
+            "id": work.id, "busy": work.busy, "lines": work.lines, "table": work.table, "uploads": work.uploads,
+            "plan_id": plan and plan["plan_id"], "plan": None if plan is None or plan["plan_id"] == request.query_params.get("have") else plan,
+            "model": work.llm.model if work.llm.ready else "", "aarb": aarb.ready(self.config.unist),
+            "via": "Kafka" if any(agent.transport == "kafka" for agent in self.config.agents.values()) else "HTTP",
+        }, headers={"Cache-Control": "no-store"})
+
+    async def work_picture(self, request: Request) -> Response:
+        """Supervisor가 확인할 때 본 그림(위에서 본 모습)."""
+        images = self.work.pictures.get(request.query_params.get("plan", ""))
+        return Response(base64.b64decode(images[0].partition(",")[2]), media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"}) if images else Response(status_code=404)
+
+    async def work_action(self, request: Request) -> JSONResponse:
+        """say: 지시하기, picture: 화면의 3D 그림 전하기, reset: 새 대화, upload: 마지막 G-code를 사람이 눌러 올리기."""
+        origin = request.headers.get("origin")
+        if origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
+            return JSONResponse({"error": "cross_origin_request"}, status_code=403)
+        work, action = self.work, request.path_params["action"]
+        try:
+            given = await request.json()
+            text = str(given.get("text", "")).strip()[:2000]
+        except (ValueError, AttributeError):
+            return JSONResponse({"error": "invalid_json"}, status_code=400)
+        if action == "picture":
+            work.show(str(given.get("plan_id")), given.get("images"))
+            return JSONResponse({"id": work.id}, status_code=202)
+        if work.busy:
+            return JSONResponse({"error": "busy", "message": "앞의 지시를 처리하고 있습니다."}, status_code=409)
+        if action == "say" and text:
+            work.busy = True
+            self.work_turn = asyncio.create_task(work.turn(text), name="work")
+        elif action == "reset":
+            work.reset()
+        elif action == "upload" and work.plan and work.plan["possible"] and aarb.ready(self.config.unist):
+            lifted, task_id = given.get("lifted") is not False, work.plan["global_task_id"]
+            name = f"{task_id}{'-test' if lifted else ''}.nc"
+            response = await self._send_to_aarb(task_id, name, work.plan["lifted_gcode" if lifted else "gcode"], "milling")
+            if response.status_code == 200:
+                work.uploads.append({"plan_id": work.plan["plan_id"], "lifted": lifted, "name": name})
+            return response
+        else:
+            return JSONResponse({"error": "invalid_action", "message": "지금은 할 수 없습니다."}, status_code=400)
+        return JSONResponse({"id": work.id}, status_code=202)
 
     async def events(self, request: Request) -> StreamingResponse:
         try:
@@ -263,17 +336,23 @@ class Dashboard:
 
     async def close(self) -> None:
         await self.camera.close()
-        tasks = list(self.running.values())
+        tasks = [*self.running.values(), *([self.work_turn] if self.work_turn else [])]
         for task in tasks:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        if self.work.llm.client is not None:
+            await self.work.llm.client.aclose()
 
     def routes(self) -> list:
         return [
             Route("/", self.page),
             Route("/dashboard", self.page),
             Route("/dashboard/show", self.show),
+            # 가공 작업실은 G-code를 넘기는 구성(.\demo.cmd gcode)에서만 엽니다.
+            *([Route("/dashboard/work", self.work_page), Route("/dashboard/api/work", self.work_state),
+               Route("/dashboard/api/work/picture", self.work_picture, methods=["GET"]),
+               Route("/dashboard/api/work/{action:str}", self.work_action, methods=["POST"])] if self.config.unist.unity_transport == "gcode" else []),
             WebSocketRoute("/dashboard/api/show/camera", self.camera.stream),
             Route("/dashboard/api/snapshot", self.snapshot),
             Route("/dashboard/api/kafka", self.kafka_status),

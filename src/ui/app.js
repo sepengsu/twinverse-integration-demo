@@ -5,7 +5,7 @@ const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"
 const statusLabel = {pending:"대기",working:"진행 중",completed:"완료",failed:"실패",blocked:"선행 작업 실패",input_required:"입력 필요",accepted:"접수됨",canceled:"취소됨",rejected:"거절됨"};
 const names = {supervisor:"Supervisor",cau_process:"중앙대",skku_robot:"성균관대",unist_task:"UNIST",user:"사용자",unity:"Unity"};
 const labels = {workflow_started:"워크플로 시작",delegation_started:"작업 요청 준비",http_request:"요청 전송",http_response:"응답 수신",task_received:"A2A 작업 결과",artifact_saved:"결과물 저장",payload_transformed:"로봇 작업으로 변환",delegation_failed:"에이전트 통신 실패",workflow_finished:"워크플로 종료",cancel_requested:"중지 요청",conditions_chosen:"공정조건을 직접 고름"};
-const capabilityNames = {robot_path_planning:"로봇 경로 계획",robot_state_query:"로봇 상태 조회",path_validation:"경로 검증",process_planning:"공정 계획",equipment_selection:"설비 선택",process_information:"공정 정보 조회",surface_path_planning:"가공 경로 계산",task_execution:"UNIST 실행",gcode_upload:"AARB에 G-code 올리기"};
+const capabilityNames = {robot_path_planning:"로봇 경로 계획",robot_state_query:"로봇 상태 조회",path_validation:"경로 검증",process_planning:"공정 계획",equipment_selection:"설비 선택",process_information:"공정 정보 조회",surface_path_planning:"가공 경로 계산",slot_milling:"슬롯 G-code",task_execution:"UNIST 실행",gcode_upload:"AARB에 G-code 올리기"};
 const defaultGoals = {process_path_execution:"평면 시편 위를 일정한 간격으로 지나가는 비접촉 경로를 실행합니다.",robot_path_planning:"출발 개체에서 목적 개체까지 로봇 경로를 계획합니다.",process_then_robot:"부품의 공정 계획을 생성하고 필요한 로봇 운반 경로를 계획합니다.",robot_state_query:"로봇과 장면의 현재 상태를 조회합니다.",path_validation:"로봇 경로 요청의 검증 상태를 확인합니다.",process_planning:"부품의 공정 계획을 생성합니다.",equipment_selection:"부품의 공정에 사용할 설비를 선택합니다.",process_information:"지원하는 공정과 기능 정보를 조회합니다."};
 let previewWanted = true;
 let followLive = true;
@@ -329,6 +329,7 @@ function updateSiteMode() {
 function openSite(value) {
   // UNIST가 등록된 구성: 세 기관을 나란히 놓고, 쓸 수 있는 실행 방식만 남깁니다.
   site = value;
+  $("to-work").hidden = !usesGcode();
   document.body.classList.add("site");
   $("flow").hidden = false;
   $("flow-controls").append($("follow-live"));

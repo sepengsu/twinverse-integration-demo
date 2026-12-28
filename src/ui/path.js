@@ -179,7 +179,7 @@ function fillPathForm() {
   $("mode-field").hidden = $("approach-field").hidden = true; $("lift-field").hidden = false; $("step-over").value = 2.5;
   document.querySelector(`#workflow-mode [value="${PATH_MODE}"]`).textContent = `공정조건 → G-code → ${site?.aarb ? "UNIST AARB" : "UNIST Agent"}`;
   $("goal").value = "평면 시편을 일정한 간격으로 훑는 G-code를 만듭니다.";
-  $("path-note").textContent = "좌표는 UNIST G-code의 원점(X0 Y0 Z0) 기준입니다. 세로 줄은 가로 줄의 두 배 간격으로 지나갑니다.";
+  $("path-note").textContent = "앞에서 로봇을 바라볼 때 시편의 왼쪽 위 모서리가 0이고, X는 앞으로, Y는 오른쪽으로 커집니다. 로봇팔만 움직입니다.";
 }
 function pathInput() {
   const number = id => Number($(id).value);

@@ -119,11 +119,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Unity TCP/JSON 연결 127.0.0.1:{config.unist.unity_tcp_port}")
             print(f"이 PC의 다른 창에서 작업자 콘솔을 실행하세요. uv run python -m unist.operator --port {config.unist.unity_tcp_port}")
         if args.role == "main":
-            dashboard = f"http://{config.supervisor.host}:{config.supervisor.port}/dashboard"
-            print(f"\n대시보드: {dashboard}")
+            dashboard = f"http://{config.supervisor.host}:{config.supervisor.port}/dashboard" + ("/work" if mode == "gcode" else "")
+            print(f"\n{'가공 작업실' if mode == 'gcode' else '대시보드'}: {dashboard}")
             if args.cau_away:
                 print("중앙대 PC에서는 .\\demo.cmd gcode cau 를 켭니다.")
-            print("'작업 실행'을 누른 뒤 'AARB에 올리기'나 'G-code 복사'로 UNIST에 넘깁니다." if mode == "gcode"
+            print("가공할 내용을 말로 적습니다. G-code는 화면의 버튼으로 UNIST에 넘깁니다." if mode == "gcode"
                   else "Unity에서 Play를 누른 뒤 대시보드에서 '작업 실행'을 누릅니다.")
             if not args.no_browser:
                 webbrowser.open(dashboard)

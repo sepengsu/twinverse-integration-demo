@@ -23,7 +23,7 @@ def ready(site: UnistSiteConfig) -> bool:
     return bool(site.aarb_url and site.aarb_token.get_secret_value())
 
 
-async def upload(site: UnistSiteConfig, name: str, text: str) -> dict[str, Any]:
+async def upload(site: UnistSiteConfig, name: str, text: str, process: str = "grinding") -> dict[str, Any]:
     data = text.encode("utf-8")
     sha = hashlib.sha256(data).hexdigest()
     headers = {"Authorization": f"Bearer {site.aarb_token.get_secret_value()}"}
@@ -33,7 +33,7 @@ async def upload(site: UnistSiteConfig, name: str, text: str) -> dict[str, Any]:
                 "Content-Type": "application/octet-stream", "X-File-Name": quote(name), "X-Sha256": sha})
             sent.raise_for_status()
             listed = await client.post("/api/twin/gcode", json={
-                "file": {"sha256": sha, "size": len(data), "name": name}, "station": "gantry", "process": "grinding"})
+                "file": {"sha256": sha, "size": len(data), "name": name}, "station": "gantry", "process": process})
             listed.raise_for_status()
             back = await client.get(f"/api/twin/blobs/{sha}")
             back.raise_for_status()

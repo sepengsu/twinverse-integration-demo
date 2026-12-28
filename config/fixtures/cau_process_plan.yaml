@@ -17,6 +17,8 @@ process_plan:
       parameters:
         spindle_speed_rpm: 12000
         feed_rate_mm_min: 800
+        tool_diameter_mm: 6
+        step_down_mm: 0.2
     - operation_id: OP-003
       name: unload
       description: Unload the completed workpiece from the machine.

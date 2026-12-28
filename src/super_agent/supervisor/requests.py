@@ -234,16 +234,10 @@ def surface_path_request(request: WorkflowRequest, conditions: MachiningConditio
     region = options.region or SurfaceRegion(
         x_min_mm=limits.x_min_mm, x_max_mm=limits.x_max_mm, y_min_mm=limits.y_min_mm, y_max_mm=limits.y_max_mm,
     )
-    gcode = options.execution_mode == "gcode"
-    # G-code 방식에서는 UNIST 프로그램이 범위를 확인하지 않으므로 여기서 확인합니다.
-    if gcode and not (limits.x_min_mm <= region.x_min_mm and region.x_max_mm <= limits.x_max_mm
-                      and limits.y_min_mm <= region.y_min_mm and region.y_max_mm <= limits.y_max_mm):
-        raise TransformationInputError(f"가공 범위가 UNIST 작업 범위 X {limits.x_min_mm:g}~{limits.x_max_mm:g}, "
-                                       f"Y {limits.y_min_mm:g}~{limits.y_max_mm:g} mm를 벗어났습니다.")
     return SurfacePathRequest(
         request_id=f"REQ-SP-{request.global_task_id}", global_task_id=request.global_task_id,
         input=SurfacePathInput(
-            gcode=gcode, lift_mm=options.lift_mm,
+            gcode=options.execution_mode == "gcode", lift_mm=options.lift_mm,
             part_id=request.part_id, region=region, step_over_mm=options.step_over_mm, approach_height_mm=options.approach_height_mm,
             feed_rate_mm_min=conditions.feed_rate_mm_min, spindle_speed_rpm=conditions.spindle_speed_rpm,
         ),

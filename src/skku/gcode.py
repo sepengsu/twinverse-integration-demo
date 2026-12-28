@@ -23,16 +23,19 @@ def split(low: float, high: float, gap: float) -> list[float]:
 
 
 def cross_hatch(
-    x: tuple[float, float], y: tuple[float, float], gap: float, feed: float, lift: float,
+    x: tuple[float, float], y: tuple[float, float], gap: float, feed: float, lift: float, *, gantry: bool = False,
 ) -> tuple[str, list[dict[str, Any]]]:
-    """G-code와, 그 G-code가 지나가는 점을 함께 돌려줍니다. 세로 줄 간격은 예시처럼 가로 줄의 두 배입니다."""
-    text, points, at = ["%", "G21 G90 G94 G17", "M62"], [], {}
+    """G-code와, 그 G-code가 지나가는 점을 함께 돌려줍니다. 세로 줄 간격은 예시처럼 가로 줄의 두 배입니다.
+
+    gantry가 참이면 UNIST 예시처럼 M62를 넣어 갠트리로 움직이고, 아니면 로봇팔만 움직입니다.
+    """
+    text, points, at = ["%", "G21 G90 G94 G17", *(["M62"] if gantry else [])], [], {}
 
     def go(speed: float | None = None, role: str = "waypoint", **axes: float) -> None:
         at.update(axes)
         points.append({"role": role, "position": [round(at[name], 4) for name in "xyz"]})
-        words = [f"{name.upper()}{_number(value)}" for name, value in axes.items()]
-        text.append(" ".join(["G01", *words, *([f"F{_number(speed)}"] if speed else [])]))
+        words = [f"{name.upper()}{word(value)}" for name, value in axes.items()]
+        text.append(" ".join(["G01", *words, *([f"F{word(speed)}"] if speed else [])]))
 
     text.append("(가로 줄 래스터)")
     go(feed, x=x[0], y=y[0], z=SAFE_Z + lift)
@@ -53,9 +56,9 @@ def cross_hatch(
         go(feed, "pass_end", x=column, y=y[index % 2])
     go(Z_FEED, z=NEAR_Z + lift)
     go(Z_FEED, z=SAFE_Z + lift)
-    return "\n".join([*text, "M63", "M30", "%"]), points
+    return "\n".join([*text, *(["M63"] if gantry else []), "M30", "%"]), points
 
 
-def _number(value: float) -> str:
+def word(value: float) -> str:
     """예시처럼 30은 30., 0.5는 0.5로 씁니다."""
     return f"{round(value, 4) + 0.0:.4f}".rstrip("0")
