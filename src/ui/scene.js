@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 import { RoomEnvironment } from "./vendor/RoomEnvironment.js";
 
-const CELL = 0.4;           // 격자 간격(mm)
+const CELL = 0.3;           // 격자 간격(mm)
 const FLUTE = 15, STICK_OUT = 25;  // UNIST 기본 엔드밀의 날 길이와 튀어나온 길이(mm)
 // G-code의 X(앞), Y(오른쪽), Z(위)를 화면의 앞, 오른쪽, 위로 옮깁니다. 로봇 앞에 서서 로봇을 바라보는 방향입니다.
 const at = (x, y, z = 0) => new THREE.Vector3(y, z, x);
@@ -83,13 +83,15 @@ class Plate extends THREE.Group {
     }
     this.place.needsUpdate = this.tint.needsUpdate = true;
   }
-  cut(x, y, z, radius) {
-    const {stepX, stepY, rows, columns, place, tint} = this;
-    for (let i = Math.max(0, Math.ceil((x - radius) / stepX)); i <= Math.min(rows - 1, Math.floor((x + radius) / stepX)); i++) {
-      const half = Math.sqrt(Math.max(0, radius * radius - (i * stepX - x) ** 2));
-      for (let j = Math.max(0, Math.ceil((y - half) / stepY)); j <= Math.min(columns - 1, Math.floor((y + half) / stepY)); j++) {
-        const k = i * columns + j;
-        if (place.getY(k) > z) { place.setY(k, z); tint.setXYZ(k, 0.26, 0.32, 0.36); }
+  /** 공구가 a에서 b로 곧게 갈 때 지나는 자리를 깎습니다. 원을 띄엄띄엄 찍으면 폭이 군데군데 좁아져, 선까지의 거리로 셈합니다. */
+  cut([ax, ay], [bx, by], z, radius) {
+    const {stepX, stepY, rows, columns, place, tint} = this, dx = bx - ax, dy = by - ay, long = dx * dx + dy * dy || 1;
+    for (let i = Math.max(0, Math.ceil((Math.min(ax, bx) - radius) / stepX)); i <= Math.min(rows - 1, Math.floor((Math.max(ax, bx) + radius) / stepX)); i++) {
+      for (let j = Math.max(0, Math.ceil((Math.min(ay, by) - radius) / stepY)); j <= Math.min(columns - 1, Math.floor((Math.max(ay, by) + radius) / stepY)); j++) {
+        const px = i * stepX - ax, py = j * stepY - ay, share = Math.max(0, Math.min(1, (px * dx + py * dy) / long)), k = i * columns + j;
+        if ((px - share * dx) ** 2 + (py - share * dy) ** 2 > radius * radius + 1e-6 || place.getY(k) <= z) continue;
+        place.setY(k, z);
+        tint.setXYZ(k, 0.26, 0.32, 0.36);
       }
     }
     place.needsUpdate = tint.needsUpdate = true;
@@ -323,13 +325,14 @@ export class MillingScene {
     this.tool = endMill(this.radius * 2);
     stage.add(this.tool);
 
-    // 점마다 도착하는 시각(초)과, 깎는 자리를 0.4 mm마다 끊은 목록
+    // 점마다 도착하는 시각(초)과, 깎는 길을 짧게 끊은 목록 [시작, 끝, 깊이, 도착 시각]
     this.legs = [];
     this.bites = [];
     let clock = 0;
     for (let k = 1; k < points.length; k++) {
       const [ax, ay, az] = points[k - 1], [bx, by, bz, feed] = points[k], far = Math.hypot(bx - ax, by - ay, bz - az), takes = far / feed * 60;
-      if (Math.min(az, bz) < 0) for (let n = Math.max(1, Math.ceil(far / CELL)), i = 0; i <= n; i++) this.bites.push([ax + (bx - ax) * i / n, ay + (by - ay) * i / n, az + (bz - az) * i / n, clock + takes * i / n]);
+      const spot = share => [ax + (bx - ax) * share, ay + (by - ay) * share];
+      if (Math.min(az, bz) < 0) for (let n = Math.max(1, Math.ceil(far)), i = 1; i <= n; i++) this.bites.push([spot((i - 1) / n), spot(i / n), az + (bz - az) * i / n, clock + takes * i / n]);
       this.legs.push({from: at(ax, ay, az), to: at(bx, by, bz), start: clock, takes, cuts: Math.min(az, bz) < 0});
       clock += takes;
     }

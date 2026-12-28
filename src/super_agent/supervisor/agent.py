@@ -182,7 +182,7 @@ class Work:
         try:
             return await self.llm.ask([system, *self.memory], TOOLS)
         except LlmError as exc:
-            if not exc.refused or not self._forget_pictures():
+            if not exc.refused or not self._drop_pictures():
                 raise
             # 그림을 못 읽는 모델이면 그림을 빼고 다시 묻고, 다음부터는 보내지 않습니다.
             message = await self.llm.ask([system, *self.memory], TOOLS)
@@ -197,13 +197,12 @@ class Work:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self.arrived.wait(), PICTURE_WAIT)
         images = self.pictures.get(self.plan["plan_id"], []) if self.llm.sees else []
-        self._forget_pictures()  # 지난 결과의 그림은 빼서 대화가 무거워지지 않게 합니다.
         self.looked = bool(images)
         text = f"{LOOK} {json.dumps(self.plan['measured'])}" + ("" if images else " 그림은 받지 못했으니 잰 값만 보고 판단하세요.")
         self.memory.append({"role": "user", "content": [{"type": "text", "text": text}, *({"type": "image_url", "image_url": {"url": image}} for image in images)]})
 
-    def _forget_pictures(self) -> bool:
-        """LLM에 보낼 대화에서 그림을 뺍니다. 뺀 것이 있으면 True입니다."""
+    def _drop_pictures(self) -> bool:
+        """그림을 못 읽는 모델일 때만, LLM에 보낼 대화에서 그림을 뺍니다. 뺀 것이 있으면 True입니다."""
         found = [message for message in self.memory if isinstance(message.get("content"), list) and len(message["content"]) > 1]
         for message in found:
             message["content"] = message["content"][:1]

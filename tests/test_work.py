@@ -243,8 +243,8 @@ class LlmTests(unittest.IsolatedAsyncioTestCase):
             ("cau_process", "done"), ("skku_robot", "done"), ("supervisor", "refused"), ("skku_robot", "done"), ("supervisor", "done")])
         self.assertEqual((len(state["plan"]["slots"]), latest(state)[-1]["via"]), (4, "그림, 실측"))
         self.assertEqual((state["lines"][-1]["by"], latest(state)[-1]["by"], latest(state)[-1]["plan_id"]), ("LLM", "LLM", state["plan_id"]))
-        # 만들기 전에는 그림이 없고, 만든 뒤에는 지금 결과의 그림 두 장만 보냅니다.
-        self.assertEqual([pictures(request) for request in asked], [0, 0, 2, 2, 2, 2])
+        # 앞 결과의 그림도 지우지 않아, 결과마다 두 장씩 쌓입니다.
+        self.assertEqual([pictures(request) for request in asked], [0, 0, 2, 2, 4, 4])
         look = next(part["text"] for part in asked[2]["messages"][-1]["content"] if part["type"] == "text")
         self.assertIn('"slot_count": 2', look)
 
