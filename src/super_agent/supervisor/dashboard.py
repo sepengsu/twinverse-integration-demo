@@ -13,10 +13,11 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 from pydantic import ValidationError
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, StreamingResponse
+from starlette.responses import HTMLResponse, JSONResponse, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from super_agent.supervisor.work_api import Workshop
 from super_agent.supervisor.client import ClientMessage, ClientSession, STAGES
 from super_agent.supervisor.workflow import SharedTaskState, WorkflowRequest
 from agent_shared.config import AppConfig
@@ -42,14 +43,18 @@ class Dashboard:
         self.registry = registry
         self.executor = executor
         self.traces = executor.trace_store
+        self.workshop = Workshop(config, executor)
         self.running: dict[str, asyncio.Task[SharedTaskState]] = {}
         self.sessions: OrderedDict[str, ClientSession] = OrderedDict()
         self.cancelling: set[str] = set()
         self.kafka_events = None
         self.hub = None
 
-    async def page(self, _: Request) -> FileResponse:
-        return FileResponse(WEB_ROOT / "index.html", headers={"Cache-Control": "no-cache"})
+    async def page(self, _: Request) -> HTMLResponse:
+        # 대화 방식은 서버 시작 시 검증한 설정만 사용합니다. 모든 진입 주소가 같은 화면을 엽니다.
+        html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(html.replace("{{supervisor_mode}}", self.config.supervisor.mode),
+                            headers={"Cache-Control": "no-store"})
 
     async def snapshot(self, _: Request) -> JSONResponse:
         snapshot = self.traces.snapshot()
@@ -67,6 +72,7 @@ class Dashboard:
                         "metrics": turn.get("metrics", []),
                     }
         snapshot["client_turns"] = turns
+        snapshot["work_turns"] = self.workshop.turns(self.traces.workflows)
         snapshot["kafka_events"] = self.kafka_events.snapshot() if self.kafka_events else {"enabled": False}
         return JSONResponse(snapshot, headers={"Cache-Control": "no-store"})
 
@@ -192,9 +198,6 @@ class Dashboard:
         self.running[task_id] = task
         task.add_done_callback(finished)
 
-    async def client_page(self, _: Request) -> FileResponse:
-        return FileResponse(WEB_ROOT / "client.html", headers={"Cache-Control": "no-cache"})
-
     async def client_api(self, request: Request) -> JSONResponse:
         origin = request.headers.get("origin")
         if origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
@@ -249,6 +252,10 @@ class Dashboard:
         task_id = request.path_params["global_task_id"]
         task = self.running.get(task_id)
         if task is None:
+            for work in self.workshop.sessions.values():
+                if work.active_task == task_id:
+                    self.workshop.cancel(work.id)
+                    return JSONResponse({"global_task_id": task_id, "status": "canceling"}, status_code=202)
             return JSONResponse({"error": "not_running", "message": "진행 중인 작업이 아닙니다."}, status_code=404)
         # 두 번 눌러도 한 번만 취소합니다. 다시 취소하면 정지 확인을 기다리는 일까지 끊깁니다.
         if task_id not in self.cancelling:
@@ -285,6 +292,7 @@ class Dashboard:
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     async def close(self) -> None:
+        await self.workshop.close()
         tasks = list(self.running.values())
         for task in tasks:
             task.cancel()
@@ -292,12 +300,16 @@ class Dashboard:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     def routes(self) -> list:
+        chat_routes = self.workshop.routes() if self.config.supervisor.mode == "autonomous" else [
+            Route("/client/api/sessions", self.client_api, methods=["POST"]),
+            Route("/client/api/sessions/{session_id:str}", self.client_api, methods=["GET", "POST"]),
+        ]
         return [
             Route("/", self.page),
             Route("/dashboard", self.page),
-            Route("/client", self.client_page),
-            Route("/client/api/sessions", self.client_api, methods=["POST"]),
-            Route("/client/api/sessions/{session_id:str}", self.client_api, methods=["GET", "POST"]),
+            Route("/client", self.page),
+            Route("/dashboard/work", self.page),
+            *chat_routes,
             Route("/dashboard/api/snapshot", self.snapshot),
             Route("/dashboard/api/kafka", self.kafka_status),
             Route("/dashboard/api/agents", self.agents),

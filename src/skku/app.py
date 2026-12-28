@@ -83,6 +83,15 @@ def build_agent_card(agent: AgentConfig) -> AgentCard:
                 input_modes=["application/json"],
                 output_modes=["application/json"],
             ),
+            AgentSkill(
+                id="slot_milling",
+                name="Slot milling G-code",
+                description="Lay out slots inside the robot's reach and write the G-code, or say which value would fit.",
+                tags=["path", "planning", "gcode", "plan-only"],
+                examples=["Mill 3 slots, 1 mm deep, with a 6 mm end mill."],
+                input_modes=["application/json"],
+                output_modes=["application/json"],
+            ),
         ],
     )
     # 설정에 적은 기능만 Agent Card에 올립니다.

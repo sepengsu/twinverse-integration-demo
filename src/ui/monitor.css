@@ -2,24 +2,16 @@
 #visit-check[hidden] {display:none}
 #site-mode {font-size:13px;font-weight:700;white-space:nowrap;color:#155748;background:#e2f4ec;padding:6px 10px;border-radius:5px}
 #site-mode[data-remote="true"] {background:#e6efff;color:#184d92}
-@media(max-width:1280px) {
-  .monitor.site .topbar-right {gap:9px;flex-wrap:wrap}
-  .monitor.site .topbar {min-height:46px;height:auto}
-  .monitor.site .breadcrumb {display:none}
-}
 #visit-message {color:#526775;font-size:15px}
 #visit-results {margin:16px 0 22px}
 #visit-results div {display:flex;justify-content:space-between;gap:10px;align-items:center;padding:14px 0;border-bottom:1px solid #dfe8ee;font-size:15px}
 #visit-results .pass span {color:#16604a}
 #visit-results .review span {color:#964b02}
 #visit-results strong {overflow-wrap:anywhere}
-/* The dashboard keeps the graph and its actual messages in one viewport. */
-.monitor .sidebar,.monitor .page-heading,.monitor .stats,.monitor .page-footer{display:none}
 .monitor main{margin:0}
 .monitor .content{padding:12px 16px;width:100%;max-width:none}
 .monitor .topbar{height:44px;padding:0 16px;flex-shrink:0}
 .monitor .upper-grid{display:contents}
-.monitor .network-panel{display:block}
 .monitor .launch-panel>.panel-header{display:none}
 .monitor .launch-panel form{display:grid;grid-template-columns:minmax(0,1fr) auto 130px;align-items:end;gap:12px;padding:10px 14px}
 .monitor .launch-panel form>.workflow-options{grid-column:1;grid-row:auto;grid-template-columns:1.2fr 1fr 1fr;gap:12px;margin:0}
@@ -39,54 +31,8 @@
 .monitor .launch-settings .form-row{margin:14px 0;display:grid;grid-template-columns:1fr 1fr}
 .monitor .launch-settings .form-note{display:block;font-size:11px}
 .monitor .launch-settings .advanced-input{margin:16px 0}
-.monitor .network-panel>.panel-header{padding:10px 14px 0;align-items:center}
-.network-tools{display:flex;align-items:center;gap:14px}
-.flow-legend{display:flex;align-items:center;gap:6px;color:#657d87;font-size:11px}
-.flow-legend i{height:3px;width:18px;border-radius:4px}
-.flow-legend .request-key{background:#d28a30}
-.flow-legend .response-key{background:#22816d;margin-left:8px}
 #follow-live{font-size:11px;padding:5px 9px}
 #follow-live[aria-pressed=true]{border-color:#96c5b5;background:#edf8f2;color:#216951}
-.communication-summary{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:8px 14px}
-.activity,.latest-response{padding:8px 12px;background:#f4f7f9;border:1px solid #e6ecef;border-radius:7px;min-width:0;display:grid;gap:3px}
-.activity>span,.latest-response>span{color:#6d818d;font-size:10px}
-.activity strong,.latest-response strong{font-size:18px;line-height:1.25;color:#294b5a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.activity small,.latest-response small{font-size:11px;color:#768a94;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.activity.busy{background:#fff6e8;border-color:#eac788}
-.activity.busy strong{color:#98611d}
-.latest-response.received{background:#eef8f2;border-color:#bad9ca}
-.latest-response.received strong{color:#1e7156}
-.activity.failed,.latest-response.failed{background:#fff0ee;border-color:#df9489}
-.activity.failed strong,.latest-response.failed strong{color:#b05b49}
-.monitor .diagram{padding:0 14px 8px;min-height:0;gap:0}
-.monitor .agent-card{padding:8px 12px 0;max-width:none;border-radius:7px}
-.monitor .agent-top{margin-bottom:4px}
-.monitor .avatar{width:24px;height:24px;font-size:13px;border-radius:6px}
-.monitor .agent-status{font-size:10px}
-.monitor .agent-card h3{font-size:15px}
-.monitor .agent-role{margin-top:3px;font-size:10px}
-.monitor .agent-endpoint,.monitor .agent-footer{display:none}
-.monitor .node-state{margin-top:5px;padding:6px 0;font-size:11px;font-weight:500}
-.monitor .agent-card.working{border-color:#dda757;box-shadow:0 0 0 2px #fff2da}
-.monitor .agent-card.working .node-state{color:#a36a25}
-.monitor .agent-card.focus-source{border-color:#419b82;background:#f0faf5;box-shadow:inset 0 0 0 1px #419b82}
-.monitor .agent-card.focus-target{border-color:#89b9a7}
-.monitor .network-panel[data-direction=request] .agent-card.focus-source{border-color:#d28a30;background:#fff8ee;box-shadow:inset 0 0 0 1px #d28a30}
-.monitor .connector{width:84px;flex-shrink:0}
-.monitor .connector>span,.monitor .connector small{font-size:10px}
-.monitor .connector>span{color:#ae7e3c}
-.monitor .connector small{color:#478671}
-.monitor .connector svg{stroke-width:1.6;margin:3px 0}
-.monitor .connector.completed .request-line{stroke:#c5cfd3}
-.monitor .connector.completed .response-line{stroke:#8cb9ab}
-.monitor .connector.active .request-line,.monitor .connector.focus-request .request-line{stroke:#d28a30;stroke-width:3;stroke-dasharray:6 4;animation:flow 1s linear infinite}
-.monitor .connector.focus-response .response-line{stroke:#22816d;stroke-width:3;stroke-dasharray:6 4;animation:flow 1s linear infinite}
-.monitor .connector.focus-response .request-line,.monitor .connector.focus-request .response-line{stroke:#dce4e7;stroke-width:1.4;animation:none}
-.monitor .connector.failed .response-line{stroke:#bb6756}
-.communication-focus{padding:6px 14px;border-top:1px solid #e4ece8;font-size:11px;color:#627c87;background:#fafcfc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.communication-focus.request{color:#99611c;background:#fff8ee}
-.communication-focus.response{color:#246c55;background:#f0f8f4}
-.communication-focus.failed{color:#b05b49;background:#fff0ee}
 .monitor .execution-panel{margin:0;padding:9px 14px}
 .monitor .execution-heading{gap:10px}
 .monitor .execution-heading h2{display:none}
@@ -144,14 +90,6 @@
 @media(min-width:960px){
   .monitor{height:100dvh;overflow:hidden}
   .monitor .launch-panel form{padding-top:6px;padding-bottom:6px}
-  .monitor .network-panel>.panel-header{padding-top:6px}
-  .monitor .communication-summary{margin-top:6px;margin-bottom:6px}
-  .monitor .activity,.monitor .latest-response{padding:6px 12px;gap:2px}
-  .monitor .activity strong,.monitor .latest-response strong{font-size:16px}
-  .monitor .avatar{width:20px;height:20px}
-  .monitor .agent-top{margin-bottom:3px}
-  .monitor .node-state{margin-top:3px;padding-top:4px;padding-bottom:4px}
-  .monitor .communication-focus{padding-top:4px;padding-bottom:4px}
   .monitor .execution-panel{padding-top:7px;padding-bottom:7px}
   .monitor .execution-stages{margin-top:5px;margin-bottom:5px}
   .monitor .execution-step{padding-top:4px;padding-bottom:4px}
@@ -165,7 +103,6 @@
   .monitor main{height:100%;display:flex;flex-direction:column;min-height:0}
   .monitor .content{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}
   .monitor .content>.launch-panel,.monitor .launch-panel{order:0;flex-shrink:0}
-  .monitor .network-panel{order:1;flex-shrink:0}
   .monitor .execution-panel{order:2;flex-shrink:0}
   .monitor .section-heading{order:3;flex-shrink:0}
   .monitor .lower-grid{order:4;flex:1;min-height:0}
@@ -174,22 +111,11 @@
 @media(max-width:959px){
   .monitor .content{display:flex;flex-direction:column;gap:12px}
   .monitor .launch-panel{order:0}
-  .monitor .network-panel{order:1}
   .monitor .execution-panel{order:2}
   .monitor .section-heading{order:3}
   .monitor .lower-grid{order:4;grid-template-columns:1fr}
   .monitor .launch-panel form{grid-template-columns:1fr 1fr}
   .monitor .launch-panel form>.workflow-options{grid-column:1/-1;grid-template-columns:1fr}
-  .monitor .topbar{height:auto;min-height:44px;flex-wrap:wrap;gap:8px;padding:8px 12px}
-  .monitor .topbar-right{gap:6px}
-  .monitor .breadcrumb{font-size:10px}
-  .monitor .runtime-pill,.monitor .live{font-size:10px}
-  .monitor .communication-summary{grid-template-columns:1fr}
-  .monitor .network-panel .panel-header{flex-wrap:wrap;gap:8px}
-  .monitor .network-tools{gap:8px}
-  .monitor .diagram{padding:10px 14px}
-  .monitor .agent-card{width:100%;flex:auto}
-  .monitor .connector{width:48px}
   .monitor .section-heading{flex-wrap:wrap}
   .monitor .section-heading>div:first-child{display:block}
   .monitor .section-actions{max-width:none;width:100%;justify-content:space-between}
@@ -200,24 +126,7 @@
   .monitor .event-summary{font-size:10px}
 }
 
-/* UNIST가 등록된 구성: Supervisor 아래에 세 기관을 나란히 둡니다. */
 [hidden]{display:none!important}
-.avatar.unist{background:#e8edf7;color:#4a659b}
-.connector .down{display:none}
-.monitor .diagram.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:12px}
-.monitor .diagram.three .agent-card{width:auto;min-width:0}
-.monitor .diagram.three #agent-supervisor{grid-area:1/1/auto/-1;display:flex;align-items:center;gap:10px;padding:5px 12px}
-.monitor .diagram.three #agent-supervisor .agent-top{margin:0;flex-direction:row-reverse;gap:10px}
-.monitor .diagram.three #agent-supervisor .agent-status{display:none}
-.monitor .diagram.three #agent-supervisor .agent-role{margin:0}
-.monitor .diagram.three #agent-supervisor .node-state{margin:0 0 0 auto;padding:0;border:0}
-.monitor .diagram.three .connector{grid-row:2;width:auto;height:26px;display:flex;justify-content:center;align-items:center}
-.monitor .diagram.three .connector svg:not(.down),.monitor .diagram.three .connector>span,.monitor .diagram.three .connector small{display:none}
-.monitor .diagram.three .connector .down{display:block;width:60px;height:26px;margin:0}
-.monitor .diagram.three #edge-cau,.monitor .diagram.three #agent-cau_process{grid-column:1}
-.monitor .diagram.three #edge-skku,.monitor .diagram.three #agent-skku_robot{grid-column:2}
-.monitor .diagram.three #edge-unist,.monitor .diagram.three #agent-unist_task{grid-column:3}
-.monitor .diagram.three #agent-cau_process,.monitor .diagram.three #agent-skku_robot,.monitor .diagram.three #agent-unist_task{grid-row:3}
 .execution-actions{display:flex;align-items:center;gap:10px}
 .monitor .execution-actions strong{color:#246b52;font-size:13px;white-space:nowrap}
 .secondary-button.danger{color:#a8483a;border-color:#e0b4ac;background:#fff6f4}
@@ -256,11 +165,8 @@
 .path-rows dd{margin:0;text-align:right;color:#294b5a}
 @media(max-width:959px){.path-view{grid-template-columns:1fr}.path-side{border-left:0;border-top:1px solid #e8eef0}.path-plot{min-height:220px}.monitor .launch-settings .form-row.four{grid-template-columns:1fr 1fr}}
 .monitor .launch-settings select{width:100%;height:34px;padding:0 10px;border:1px solid #dbe4e9;border-radius:5px;background:#fafcfd;color:#426477;font-size:13px}
-/* 노트북처럼 화면이 낮으면 아래 그림이 눌리지 않게, 줄이는 대신 세로로 넘깁니다. */
-@media(min-width:960px) and (max-height:820px){.monitor.site{height:auto;overflow:auto}.monitor.site main{height:auto}.monitor.site .lower-grid{flex:none;height:360px}}
 
 /* 방문 대시보드: 담당과 통신 방향을 별도로 읽습니다. */
-.site .network-panel > :is(.panel-header,.communication-summary,.communication-focus){display:none}
 #flow{--teal:#08685f;--navy:#10293a;--muted:#506a7c;color:var(--navy);font-variant-numeric:tabular-nums}
 .flow-head,.flow-now,#flow-exchange,.flow-route,.flow-caption{display:flex;align-items:center}
 .flow-head{padding:10px 17px;gap:16px;background:var(--navy);color:white;min-height:60px}
@@ -270,8 +176,6 @@
 #flow-owner{font-size:25px;color:#70efcf;line-height:1.34;letter-spacing:-.03em}
 #flow-action{padding-left:16px;border-left:1px solid #537082;font-size:18px;font-weight:650;overflow-wrap:anywhere}
 #flow[data-state=offline] #flow-owner,#flow[data-state=error] #flow-owner{color:#ffbd9b}
-#flow-controls #follow-live{background:#1c3c50;border:1px solid #627e91;color:#d8eaf4;padding:6px 10px;font-size:12px}
-#flow-controls #follow-live[aria-pressed=true]{color:#89f3da;border-color:#478779;background:#123c42}
 #flow-exchange{--signal:var(--teal);gap:20px;padding:12px 18px}
 #flow-exchange[data-kind=request]{--signal:#a05d00}
 #flow-exchange[data-kind=error]{--signal:#ae3425}
@@ -298,22 +202,8 @@
 #flow-history .request[aria-pressed=true]{background:#fff3dc}
 #flow-history .error[aria-pressed=true]{background:#ffebe5}
 #flow-history:has(>button:nth-child(2):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}
-.site .diagram.three{margin:9px 0 0}
-.site .diagram.three .agent-card{padding-top:5px}
-.site .diagram.three .agent-card:not(#agent-supervisor){display:grid;grid-template-columns:auto 1fr;gap:2px 10px;align-items:center}
-.site .diagram.three .agent-card:not(#agent-supervisor) .agent-top{grid-column:2;grid-row:1;margin:0;justify-content:flex-end}
-.site .diagram.three .agent-card:not(#agent-supervisor) .avatar{display:none}
-.site .diagram.three .agent-card:not(#agent-supervisor) h3{grid-column:1;grid-row:1}
-.site .diagram.three .agent-card:not(#agent-supervisor) .agent-role{margin:0}
-.site .diagram.three .agent-card:not(#agent-supervisor) .node-state{margin:0;text-align:right;border:0;overflow-wrap:anywhere;min-width:0}
 .site .execution-step strong{white-space:nowrap}
 .site .execution-step small{word-break:keep-all}
-@media(min-width:960px){
-  .monitor.site{overflow-y:auto}
-  .site .content>.lower-grid{min-height:290px}
-  .site .content>.lower-grid>.panel{min-height:290px}
-  .site .content{padding-bottom:16px}
-}
 @media(max-width:1290px){
   #flow-history{grid-template-columns:repeat(auto-fit,minmax(30%,1fr))}
   #flow-history button{padding:6px 10px}
@@ -321,9 +211,6 @@
   .flow-route{width:42%;gap:6px}
   .flow-route strong{font-size:17px}
   .flow-body{padding-left:14px}
-  .site .diagram.three .agent-card:not(#agent-supervisor){display:block}
-  .site .diagram.three .agent-card:not(#agent-supervisor) .agent-top{float:right}
-  .site .diagram.three .agent-card:not(#agent-supervisor) .node-state{text-align:left}
 }
 @media(max-width:959px){
   .flow-head,.flow-now,.flow-caption{gap:8px}
@@ -337,10 +224,5 @@
   .monitor.site #flow-owner{font-size:21px}
   .monitor.site #flow-action,.monitor.site #flow-payload,.monitor.site #flow-command{font-size:16px}
   .monitor.site #flow-history strong,.flow-caption{font-size:12px}
-  .site .topbar-right{flex-wrap:wrap}
   .site .execution-stages{grid-template-columns:1fr}
-  .site .diagram.three{display:flex;flex-direction:column;gap:6px;align-items:stretch}
-  .site .diagram.three #agent-supervisor{order:-1;flex-wrap:wrap}
-  .site .diagram.three .connector{display:none}
-  .site .diagram.three .agent-card:not(#agent-supervisor) .agent-top{float:none;justify-content:flex-start}
 }

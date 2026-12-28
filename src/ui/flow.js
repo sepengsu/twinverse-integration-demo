@@ -36,7 +36,10 @@ function describeTransfer(e, events) {
     if (data.phase === "running" && data.tcp_command?.segment) payload += " · 진입 포함 " + data.tcp_command.segment + "/" + data.tcp_command.segments + "구간";
   } else if (request) {
     const arg = input.input || input;
-    if (e.capability === "surface_path_planning") {
+    if (e.capability === "slot_milling") {
+      payload = "슬롯 " + digits(arg.slot_count) + "개 · 깊이 " + digits(arg.depth_mm, 2) + " mm · 공구 " + digits(arg.tool_diameter_mm, 2) + " mm";
+      brief = "슬롯 경로 계산 · " + digits(arg.slot_count) + "개";
+    } else if (e.capability === "surface_path_planning") {
       payload = "경로 계산 · 이송 " + digits(arg.feed_rate_mm_min) + " mm/min · 줄 간격 " + digits(arg.step_over_mm, 2) + " mm";
       brief = "경로 계산 · 줄 간격 " + digits(arg.step_over_mm, 2) + " mm";
     } else if (e.capability === "task_execution") {
@@ -51,6 +54,9 @@ function describeTransfer(e, events) {
     const row = report.table?.rows?.find(v => v.candidate === id);
     payload = "후보 " + id + " 추천" + (row ? " · 이송 " + digits(row.feed_rate_mm_min) + " mm/min · " + digits(row.spindle_speed_rpm) + " rpm" : "");
     brief = "후보 " + id + (row ? " · " + digits(row.feed_rate_mm_min) + " mm/min" : " 추천");
+  } else if (artifact?.name === "slot_plan" && output) {
+    payload = output.possible ? "슬롯 " + digits(output.measured?.slot_count) + "개 · 예상 " + digits(output.seconds, 1) + "초" : output.message;
+    brief = output.possible ? "G-code 생성 완료" : "조건 확인 필요";
   } else if (artifact?.name === "surface_path" && output) {
     payload = digits(output.pass_count) + "줄 · 경로점 " + digits(output.targets?.length) + "개 · " + digits(output.path_length_mm, 1) + " mm";
   } else if (artifact?.name === "task_result" && output) {
@@ -142,4 +148,94 @@ function renderFlow(current, events, focus) {
   }
   for (const button of $("flow-history").children)
     button.setAttribute("aria-pressed", String(Number(button.dataset.event) === event?.id));
+}
+
+// 실시간 선은 조회 중인 과거 작업이나 선택된 JSON과 무관하게 전송 이벤트만 따라갑니다.
+function liveTransfer(snapshot, after) {
+  const running = new Set(snapshot.workflows.filter(w => w.status === "working").map(w => w.global_task_id));
+  const seen = new Set();
+  for (let i = snapshot.events.length - 1; i >= 0; --i) {
+    const e = snapshot.events[i];
+    const failed = e.kind === "delegation_failed";
+    if (!failed && !isWireEvent(e)) continue;
+    const id = e.source === "supervisor" ? e.target : e.target === "supervisor" ? e.source : null;
+    if (!id || seen.has(e.global_task_id)) continue;
+    seen.add(e.global_task_id);
+    const pending = running.has(e.global_task_id);
+    if (e.id > after && (failed || isError(e))) return {id, direction:"error", transient:true};
+    if (failed || isError(e)) continue;
+    if (!isRequest(e) && e.id > after) return {id, direction:"response", transient:true};
+    if (pending && (isRequest(e) || e.kind === "task_progress")) return {id, direction:"request"};
+  }
+  return null;
+}
+
+function setupLinks() {
+  const routes = {cau_process:"edge-cau", skku_robot:"edge-skku", unist_task:"edge-unist"};
+  const svg = $("links");
+  let cursor = null, pulse, timer, latest;
+
+  function layout() {
+    const {left,width,height} = svg.getBoundingClientRect();
+    if (!width || !height) return;
+    const mid = width / 2;
+    for (const [id, edge] of Object.entries(routes)) {
+      const agent = $("agent-" + id), group = $(edge);
+      group.style.display = agent.hidden ? "none" : "";
+      if (agent.hidden) continue;
+      const box = agent.getBoundingClientRect();
+      const x = box.left + box.width / 2 - left, y = height * .37;
+      const sign = Math.sign(x - mid), r = Math.min(12, y, Math.abs(x-mid));
+      const start = mid + " 4", end = x + " " + (height - 4);
+      const elbow = " Q" + x + " " + y + " ";
+      const down = r < 1 ? "M"+start+" L"+end :
+        "M"+start+" V"+y+" H"+(x-sign*r)+elbow+x+" "+(y+r)+" L"+end;
+      const up = r < 1 ? "M"+end+" L"+start :
+        "M"+end+" V"+(y+r)+elbow+(x-sign*r)+" "+y+" H"+mid+" L"+start;
+      const d = group.dataset.direction === "response" ? up : down;
+      for (const path of group.children) {
+        if (path.getAttribute("d") !== d) path.setAttribute("d", d);
+      }
+    }
+  }
+
+  function draw(transfer) {
+    for (const [id,edge] of Object.entries(routes)) {
+      const group = $(edge), direction = id === transfer?.id ? transfer.direction : "";
+      if (group.dataset.direction !== direction) group.dataset.direction = direction;
+      // 같은 시작점을 사용하는 비활성 선이 활성 선을 덮지 않게 합니다.
+      if (direction && group !== svg.lastElementChild) svg.append(group);
+    }
+    const status = transfer ? agentName(transfer.id) + " " +
+      ({request:"요청 전송 · 응답 대기", response:"응답 수신", error:"통신 오류"})[transfer.direction] : "통신 대기";
+    if ($("transfer-status").textContent !== status) $("transfer-status").textContent = status;
+    layout();
+  }
+
+  const observer = new ResizeObserver(layout);
+  observer.observe(svg);
+  for (const id of Object.keys(routes)) observer.observe($("agent-" + id));
+  return function update(snapshot, offline) {
+    if (offline || cursor === null || snapshot.cursor < cursor) {
+      cursor = snapshot.cursor;
+      clearTimeout(timer);
+      pulse = null;
+    }
+    if (offline) { draw(null); return; }
+    latest = snapshot;
+    const signal = liveTransfer(snapshot, cursor);
+    cursor = snapshot.cursor;
+    if (signal?.transient) {
+      pulse = signal;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        pulse = null;
+        draw(liveTransfer(latest, cursor));
+      }, signal.direction === "error" ? 1500 : 750);
+    } else if (signal && signal.id !== pulse?.id) {
+      pulse = null;
+      clearTimeout(timer);
+    }
+    draw(pulse || signal);
+  };
 }

@@ -108,9 +108,6 @@ def main(argv: Sequence[str] | None = None, *, site_mode: SiteMode | None = None
         print("[stack] Press Ctrl+C to stop all child processes.", flush=True)
 
         start_page = f"{supervisor_url}/dashboard"
-        if site_mode == "aws":
-            start_page = f"{supervisor_url}/client"
-            print(f"[stack] Client:     {start_page}", flush=True)
         if args.open_browser:
             webbrowser.open(start_page)
 

@@ -49,7 +49,7 @@ from super_agent.supervisor.telemetry import TraceStore
 A2AClientFactory = Callable[[AgentEndpoint], Any]
 INCOMING_KINDS = {"http_response", "kafka_reply", "task_progress"}
 # Twinverse 장면을 쓰지 않는 기능입니다.
-SCENE_FREE_CAPABILITIES = {"surface_path_planning", "task_execution"}
+SCENE_FREE_CAPABILITIES = {"surface_path_planning", "slot_milling", "task_execution"}
 
 
 def _check_execution_ids(payload: dict[str, Any], data: dict[str, Any]) -> None:

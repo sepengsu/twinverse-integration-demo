@@ -90,3 +90,42 @@ test("정지 미확인을 완료로 바꾸지 않는다",()=>{
   const e={id:4,kind:"kafka_reply",data:{body:{task:{artifacts:[{name:"task_result",parts:[{data:{stop_confirmed:false}}]}]}}}};
   assert.match(describeTransfer(e,[report,e]).payload,/정지 미확인/);
 });
+test("작업실 한 지시의 복수 호출과 6단계 세션을 분리한다",()=>{
+  const row=id=>({global_task_id:id,request:{thread_id:"same"}});
+  const action={session:"same",number:1,text:"슬롯 세 개"};
+  const groups=env.chatGroups([row("b"),row("a"),row("c")],{c:{step:1}},{a:action,b:action});
+  assert.equal(groups.size,2);
+  assert.deepEqual(Array.from(groups.get("work:same"),x=>x.row.global_task_id),["a","b"]);
+  assert.equal(groups.get("client:same")[0].row.global_task_id,"c");
+});
+
+test("실시간 경로는 완료된 과거 작업과 폴링 요청을 제외하고 현재 기관을 가리킨다", () => {
+  const snap = {workflows:[{global_task_id:"A",status:"working"},{global_task_id:"B",status:"completed"}],events:[]};
+  const emit = (kind, source, target, global_task_id = "A", method = "POST") => {
+    snap.events.push({id:snap.events.length+1,kind,source,target,global_task_id,data:{method}});
+  };
+  emit("kafka_reply","cau_process","supervisor","B");
+  assert.equal(env.liveTransfer(snap,1),null);
+  emit("http_request","supervisor","skku_robot");
+  emit("http_request","supervisor","skku_robot","A","GET");
+  assert.equal(env.liveTransfer(snap,1).id,"skku_robot");
+  assert.equal(env.liveTransfer(snap,3).direction,"request");
+  emit("http_response","skku_robot","supervisor");
+  assert.equal(env.liveTransfer(snap,3).direction,"response");
+  snap.workflows[0].status="completed";
+  assert.equal(env.liveTransfer(snap,4),null);
+});
+
+test("Kafka 진행 보고와 통신 오류가 끝나면 강조선을 해제한다", () => {
+  const row = {global_task_id:"C", status:"working"};
+  const event = {global_task_id:"C", source:"supervisor", target:"unist_task", kind:"kafka_request",id:1};
+  const snap = {workflows:[row], events:[event]};
+  assert.equal(env.liveTransfer(snap,0).direction,"request");
+  snap.events.push({...event,id:2,kind:"task_progress",source:event.target,target:event.source});
+  assert.equal(env.liveTransfer(snap,1).direction,"response");
+  assert.equal(env.liveTransfer(snap,2).direction,"request");
+  row.status = "failed";
+  snap.events.push({...event,id:3,kind:"delegation_failed"});
+  assert.equal(env.liveTransfer(snap,2).direction,"error");
+  assert.equal(env.liveTransfer(snap,3),null);
+});

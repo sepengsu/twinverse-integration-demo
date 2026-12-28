@@ -16,7 +16,7 @@ from typing import Any, Literal, Mapping
 
 import yaml
 from dotenv import dotenv_values
-from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, PositiveFloat, model_validator
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, PositiveFloat, SecretStr, model_validator
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -109,6 +109,7 @@ class SupervisorConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = "super-agent"
+    mode: Literal["autonomous", "scenario"] = "autonomous"
     host: str = "127.0.0.1"
     port: int = Field(default=9000, ge=1, le=65535)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
@@ -144,6 +145,9 @@ class LlmConfig(BaseModel):
 
     supervisor_agent_model: str = "openrouter:gemini-3-flash-preview"
     supervisor_agent_kwargs: dict[str, Any] = Field(default_factory=lambda: {"reasoning_effort": "minimal"})
+    work_llm_enabled: bool = False
+    supervisor_agent_url: str = ""
+    keys: dict[str, SecretStr] = Field(default_factory=dict, exclude=True)
 
 
 class KafkaEventsConfig(BaseModel):
@@ -202,6 +206,8 @@ class UnistSiteConfig(BaseModel):
     robot_id: str = "unist_gantry_5axis"
     # 메인 PC는 원격 요청의 범위만 검사합니다. 작업자 승인은 UNIST에서 처리합니다.
     allow_machine_run: bool = False
+    aarb_url: str = ""
+    aarb_token: SecretStr = Field(default=SecretStr(""), exclude=True)
 
 
 class AppConfig(BaseModel):
@@ -248,6 +254,7 @@ class AppConfig(BaseModel):
 
 
 ENV_ALIASES: dict[str, tuple[str, ...]] = {
+    "SUPERVISOR_MODE": ("supervisor", "mode"),
     "SKKU_AGENT_URL": ("agents", "skku_robot", "a2a", "base_url"),
     "SKKU_AGENT_HOST": ("agents", "skku_robot", "a2a", "host"),
     "SKKU_AGENT_PORT": ("agents", "skku_robot", "a2a", "port"),
@@ -256,6 +263,11 @@ ENV_ALIASES: dict[str, tuple[str, ...]] = {
     "CAU_AGENT_URL": ("agents", "cau_process", "a2a", "base_url"),
     "CAU_AGENT_HOST": ("agents", "cau_process", "a2a", "host"),
     "CAU_AGENT_PORT": ("agents", "cau_process", "a2a", "port"),
+    "WORK_LLM_ENABLED": ("llm", "work_llm_enabled"),
+    "SUPERVISOR_AGENT_URL": ("llm", "supervisor_agent_url"),
+    **{f"{name.upper()}_API_KEY": ("llm", "keys", name) for name in ("openrouter", "openai", "google", "anthropic")},
+    "AARB_URL": ("unist", "aarb_url"),
+    "AARB_TOKEN": ("unist", "aarb_token"),
     "SUPERVISOR_AGENT_MODEL": ("llm", "supervisor_agent_model"),
     "SUPERVISOR_AGENT_KWARGS": ("llm", "supervisor_agent_kwargs"),
     "CAU_TRANSPORT": ("agents", "cau_process", "transport"),
@@ -324,7 +336,8 @@ def _apply_environment_overrides(data: dict[str, Any], environment: Mapping[str,
         if path[0] == "agents" and path[1] not in data.get("agents", {}):
             continue
         if key in environment:
-            _set_nested(data, path, _parse_env_value(environment[key]))
+            raw = environment[key]
+            _set_nested(data, path, raw if key.endswith(("_API_KEY", "_TOKEN")) else _parse_env_value(raw))
 
     for key, value in environment.items():
         if key in RESERVED_ENV_KEYS:

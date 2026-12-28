@@ -1,13 +1,14 @@
 "use strict";
 
 // Client는 한 대화에 여러 작업을 만듭니다. 대시보드에서 직접 시작한 작업은 각각 따로 표시합니다.
-function chatGroups(rows, turns) {
+function chatGroups(rows, turns, work = {}) {
   const groups = new Map();
   for (const row of rows) {
     const turn = Object.hasOwn(turns, row.global_task_id) ? turns[row.global_task_id] : null;
-    const key = turn ? "client:" + row.request.thread_id : "run:" + row.global_task_id;
+    const action = Object.hasOwn(work, row.global_task_id) ? work[row.global_task_id] : null;
+    const key = action ? "work:" + action.session : turn ? "client:" + row.request.thread_id : "run:" + row.global_task_id;
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({row, turn});
+    groups.get(key).push(action ? {row, turn, action} : {row, turn});
   }
   for (const group of groups.values()) group.reverse();
   return groups;
@@ -65,11 +66,11 @@ function chatTime(value) {
 
 function chatReply({agent, at, status, text, metrics}) {
   const reply = chatElement("div", "chat-reply");
-  const name = agentName(agent);
-  const initials = {cau_process:"C", skku_robot:"S", unist_task:"U", supervisor:"A"};
-  const avatar = chatElement("span", "chat-avatar", initials[agent] || "A");
+  const name = {cau_process:"중앙대학교", skku_robot:"성균관대학교"}[agent] || agentName(agent);
+  const avatar = chatElement("img", "chat-avatar");
+  avatar.src = ($("agent-" + agent) || $("agent-supervisor")).querySelector("img").src;
   avatar.dataset.role = agent;
-  avatar.setAttribute("aria-hidden", "true");
+  avatar.alt = "";
   const body = chatElement("div", "chat-content");
   const byline = chatElement("div", "chat-byline");
   byline.append(chatElement("strong", "", name));
@@ -108,7 +109,7 @@ function chatEntry(row, turn) {
 
 function setupChat() {
   const panel = $("chat-panel"), toggle = $("chat-toggle"), log = $("chat-log"), picker = $("chat-select");
-  const wide = matchMedia("(min-width: 1280px)");
+  const wide = matchMedia("(min-width: 960px)");
   let currentKey, selectedTask, optionsKey;
 
   function nearEnd() {
@@ -139,6 +140,9 @@ function setupChat() {
         log.scrollTop = active.offsetTop - 10;
         updateJump();
       } else jumpToEnd();
+      // 모바일에서 대화가 닫힌 동안에는 말풍선의 실제 높이를 측정할 수 없습니다.
+      const conversation = $("conversation");
+      conversation.scrollTop = conversation.scrollHeight;
     }
     toggle.setAttribute("aria-expanded", String(visible));
   }
@@ -148,10 +152,11 @@ function setupChat() {
   wide.onchange = () => showPanel(wide.matches);
   showPanel(wide.matches);
 
-  picker.onchange = () => chooseRun(picker.value, false);
+  picker.onchange = () => { document.dispatchEvent(new Event("workspace:trace")); chooseRun(picker.value, false); };
   log.onclick = event => {
     const step = event.target.closest(".chat-step");
     if (!step) return;
+    document.dispatchEvent(new Event("workspace:trace"));
     chooseRun(step.parentElement.dataset.task, false);
     if (!wide.matches) panel.close();
   };
@@ -173,12 +178,12 @@ function setupChat() {
       return;
     }
 
-    const groups = chatGroups(snapshot.workflows, snapshot.client_turns || {});
+    const groups = chatGroups(snapshot.workflows, snapshot.client_turns || {}, snapshot.work_turns || {});
     const options = [], atEnd = nearEnd();
     let selected;
     for (const [key, group] of groups) {
       const first = group[0].row, latest = group.at(-1).row;
-      const label = time(first.created_at) + "  ·  " + first.request.goal.replace(/\s+/g, " ").slice(0, 60);
+      const label = time(first.created_at) + "  ·  " + (group[0].action?.text || first.request.goal).replace(/\s+/g, " ").slice(0, 60);
       options.push([label, latest.global_task_id]);
       if (group.some(item => item.row === current)) selected = {key, group};
     }
@@ -190,15 +195,20 @@ function setupChat() {
     const {key, group} = selected;
     picker.value = group.at(-1).row.global_task_id;
     picker.title = group[0].row.request.goal;
-    $("chat-count").textContent = group[0].turn ? "요청 " + group.length + "건" : "작업 요약";
-    $("chat-hint").textContent = group[0].turn ? "단계를 선택하면 통신 기록을 볼 수 있습니다." : "기관별 응답을 요약한 내용입니다.";
+    $("chat-count").textContent = group[0].action ? "자율 작업실 · 기관 호출 " + group.length + "건" : group[0].turn ? "요청 " + group.length + "건" : "작업 요약";
+    $("chat-hint").textContent = group[0].action ? "기관을 선택하면 통신 기록을 볼 수 있습니다." : group[0].turn ? "단계를 선택하면 통신 기록을 볼 수 있습니다." : "기관별 응답을 요약한 내용입니다.";
 
     // 정기 갱신 중 읽던 위치와 키보드 초점을 보존합니다.
     const changed = currentKey !== key;
     if (changed || log.firstElementChild?.dataset.task !== group[0].row.global_task_id) log.replaceChildren();
     let active;
-    group.forEach(({row, turn}, i) => {
+    group.forEach(({row, turn, action}, i) => {
       const entry = log.children[i] || chatEntry(row, turn);
+      if (action) {
+        entry.firstElementChild.textContent = "지시 " + action.number + " · " + agentName(row.request.agent_id);
+        entry.querySelector(".chat-user p").textContent = action.text;
+        entry.querySelector(".chat-user").hidden = group[i - 1]?.action?.number === action.number;
+      }
       if (!entry.parentNode) log.append(entry);
       const answers = entry.lastElementChild, replies = chatReplies(row, turn);
       const version = JSON.stringify(replies);

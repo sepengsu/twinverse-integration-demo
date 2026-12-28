@@ -1,0 +1,161 @@
+"use strict";
+
+// 3D를 사용할 수 없는 환경에서도 조건·통신 기록·G-code를 조회할 수 있습니다.
+function createMachiningView(request, alertUser) {
+  const plate = {length_mm:150,width_mm:105,thickness_mm:10};
+  const clock = seconds => String(Math.floor(seconds / 60)).padStart(2,"0") + ":" + String(Math.floor(seconds % 60)).padStart(2,"0");
+  let active = false, state, plan, scene, loading, pending, pictured, selected = "preview";
+  function view(name) {
+    selected = name;
+    const show = active && name !== "events";
+    document.body.classList.toggle("work-visible", show);
+    $("work-area").hidden = !show;
+    $("trace-area").hidden = show;
+    if (show) {
+      document.querySelector(".launch-panel").hidden = true;
+      $("direct-open").ariaExpanded = "false";
+    }
+    document.querySelectorAll("[data-view]").forEach(b => b.ariaPressed = String(b.dataset.view === name));
+    document.querySelectorAll(".work-pane").forEach(p => p.hidden = p.id !== name);
+    if (show && name === "preview") {
+      if (!loading) loading = startScene();
+      else scene?.fit();
+    }
+  }
+  function mode(on) {
+    active = on;
+    $("workspace-nav").hidden = !on;
+    state = plan = pictured = null;
+    scene?.show(plate,null);
+    view(on ? "preview" : "events");
+  }
+  function reportTime(s) {
+    $("seek").value = s.duration ? s.time / s.duration * 1000 : 0;
+    $("clock").textContent = clock(s.time) + " / " + clock(s.duration) + " · " + s.rate + "×";
+    const button = $("play");
+    button.title = button.ariaLabel = s.time >= s.duration ? "다시 재생" : s.playing ? "일시 정지" : "재생";
+    button.dataset.playing = String(s.playing);
+  }
+  async function startScene() {
+    try {
+      const {MillingScene} = await import("./scene.js");
+      scene = new MillingScene($("mill-host"),reportTime);
+      display();
+    } catch {
+      $("no-gl").hidden = false;
+      $("no-gl").textContent = "3D 가속을 사용할 수 없습니다. 가공 조건과 G-code는 위 탭에서 확인하세요.";
+      $("camera-tools").hidden = true;
+    }
+  }
+  function display() {
+    const spec = plan?.input.specimen || plate;
+    $("mill-heading").textContent = plan?.possible ? "슬롯 " + plan.slots.length + "개 · 깊이 " + plan.input.depth_mm + " mm" : "시편 미리보기";
+    $("mill-size").textContent = [spec.length_mm,spec.width_mm,spec.thickness_mm].join(" × ") + " mm";
+    $("layers").hidden = $("player").hidden = !scene || !plan?.possible;
+    if (!scene) return;
+    scene.show(spec,plan);
+    document.querySelectorAll("[data-layer]").forEach(b => scene.toggle(b.dataset.layer,b.ariaPressed === "true"));
+    if (plan?.possible && state?.model && state.busy && pictured !== plan.plan_id) {
+      pictured = plan.plan_id;
+      try {
+        request("/dashboard/api/work/" + state.id + "/picture",{plan_id:plan.plan_id,images:scene.photos()})
+          .catch(() => alertUser("3D 그림을 전송하지 못해 수치로만 검토합니다."));
+      } catch { alertUser("3D 그림을 만들 수 없어 수치로만 검토합니다."); }
+    }
+  }
+  function showParams() {
+    $("param-info").textContent = plan ? plan.possible ? "계획 " + plan.plan_id + " · 왼쪽 위 모서리가 원점입니다." : plan.message : "경로가 생성되면 각 조건의 값과 출처를 확인할 수 있습니다.";
+    $("param-rows").replaceChildren(...state.table.map(row => {
+      const tr = document.createElement("tr");
+      for (const text of [row.label,row.value,row.from,row.note || "—"]) tr.append(chatElement("td","",text));
+      return tr;
+    }));
+    $("plan-notes").replaceChildren(...(plan?.notes || []).map(n => chatElement("li","",n)));
+  }
+  function lifted() { return $("file-kind").value === "lifted"; }
+  function showFile() {
+    const ready = !!plan?.possible && state.reviewed && !state.busy;
+    const sent = state.uploads.some(row => row.plan_id === plan?.plan_id && row.lifted === lifted());
+    $("slot-code").textContent = plan?.possible ? plan[lifted() ? "lifted_gcode" : "gcode"] : "";
+    $("code-save").disabled = $("code-copy").disabled = !ready;
+    $("upload").hidden = !state.aarb;
+    $("upload").disabled = !ready || state.practice || sent || !!pending || state.uploading;
+    $("upload").textContent = sent ? "등록 완료" : pending ? "등록 중" : "AARB 등록";
+    $("file-note").textContent = !plan ? "슬롯 계획을 생성하면 이곳에서 파일을 확인할 수 있습니다." :
+      !plan.possible ? plan.message : !ready ? "현재 지시의 검토를 통과한 결과만 저장·등록할 수 있습니다." :
+      state.practice ? "연습용 조건으로 생성한 계획입니다. AARB 등록이 비활성화됩니다." :
+      sent ? "AARB 파일 등록 완료 · 장비 실행은 별도입니다." :
+      state.aarb ? "AARB에 등록할 파일을 확인하세요." : "AARB 미설정 · 로컬에서 미리 보고 저장할 수 있습니다.";
+  }
+  function update(data, next) {
+    const changed = !state || plan?.plan_id !== next?.plan_id;
+    state = data;
+    plan = next;
+    if (changed) {
+      $("file-kind").value = "lifted";
+      showParams();
+      display();
+    }
+    $("review-state").textContent = state.busy ? "처리 중" : !plan ? "계획 대기" :
+      !plan.possible ? "조건 확인 필요" : state.reviewed ? state.practice ? "연습용 · 검토 완료" : "검토 완료" : "재검토 필요";
+    showFile();
+  }
+  document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => view(b.dataset.view));
+  document.addEventListener("workspace:trace",() => view("events"));
+  const expand = $("expand");
+  function toggleWorkspace(expanded) {
+    document.body.classList.toggle("expanded", expanded);
+    expand.ariaPressed = String(expanded);
+    expand.title = expand.ariaLabel = expanded ? "작업 영역 축소" : "작업 영역 확대";
+    if (expanded) $("workspace").scrollIntoView({block:"start"});
+  }
+  expand.onclick = () => toggleWorkspace(expand.ariaPressed !== "true");
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !document.querySelector(":modal, :popover-open")) toggleWorkspace(false);
+  });
+  $("play").onclick = () => {
+    if (scene.time >= scene.duration) scene.seek(0);
+    scene.playing = !scene.playing;
+    reportTime(scene);
+  };
+  $("seek").oninput = event => { scene.playing = false; scene.seek(event.target.value / 1000 * scene.duration); };
+  document.querySelectorAll("[data-look]").forEach(b => b.onclick = () => {
+    scene?.look(b.dataset.look);
+    document.querySelectorAll("[data-look]").forEach(x => x.ariaPressed = String(b === x));
+  });
+  document.querySelectorAll("[data-layer]").forEach(b => b.onclick = () => {
+    b.ariaPressed = String(b.ariaPressed !== "true");
+    scene?.toggle(b.dataset.layer,b.ariaPressed === "true");
+  });
+  $("file-kind").onchange = showFile;
+  $("code-copy").onclick = async () => {
+    try { await navigator.clipboard.writeText($("slot-code").textContent); toast("G-code를 복사했습니다."); }
+    catch { getSelection().selectAllChildren($("slot-code")); toast("Ctrl+C로 복사하세요."); }
+  };
+  $("code-save").onclick = () => {
+    const link = document.createElement("a");
+    link.download = plan.plan_id + (lifted() ? "-test.nc" : ".nc");
+    link.href = URL.createObjectURL(new Blob([$("slot-code").textContent], {type:"text/plain;charset=utf-8"}));
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href),1000);
+  };
+  $("upload").onclick = async () => {
+    const dialog = $("file-confirm");
+    const data = {plan_id:plan.plan_id,lifted:lifted(),confirm:true}, session = state;
+    $("file-summary").textContent = (data.lifted ? "시험용" : "가공용") + " · " + data.plan_id;
+    dialog.returnValue = "";
+    dialog.showModal();
+    dialog.onclose = async () => {
+      if (dialog.returnValue !== "yes" || session !== state || pending) return;
+      pending = true;
+      showFile();
+      try {
+        await request("/dashboard/api/work/"+session.id+"/upload",data);
+        session.uploads.push(data);
+        toast("AARB 등록을 확인했습니다.");
+      } catch (error) { alertUser(error.message); }
+      finally { pending = false; if (state) showFile(); }
+    };
+  };
+  return {view,mode,update};
+}

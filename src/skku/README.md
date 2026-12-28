@@ -17,6 +17,9 @@ Supervisor → A2A HTTP/JSON → SKKU 서버(:9001) → SkkuA2AExecutor
 | `robot_state_query` | Twinverse 개체와 콘솔 상태 조회 | `robot_state` |
 | `path_validation` | 요청 형식과 계획 전용 조건의 검증 상태 반환 | `path_validation` |
 | `surface_path_planning` | 평면을 왕복하는 가공 경로 계산(Twinverse를 쓰지 않음) | `surface_path` |
+| `slot_milling` | 로봇팔이 닿는 범위에 슬롯을 배치하고 G-code 생성. 안 되면 이유와 되는 값 반환 | `slot_plan` |
+
+시편을 가공할 수 있는지 미리 보는 계산은 [`reach.py`](reach.py)에 있습니다. `python -m skku.reach`로 바로 써 볼 수 있습니다. 슬롯 배치와 G-code는 [`slots.py`](slots.py)가 만들고, 만들기 전에 `reach.py`로 확인합니다. 다 만든 G-code는 [`measure.py`](measure.py)가 글자만 다시 읽어 깎일 모양을 재고, 요청과 다르면 내보내지 않습니다.
 
 `surface_path_planning`은 UNIST 통합 설정(`config/unist_visit.yaml`)에서만 켜지며 [`surface_path.py`](surface_path.py)에 있습니다. 연구실의 다른 알고리즘으로 만든 경로는 CSV로 저장해 `SKKU_PATH_FILE`로 넣습니다.
 

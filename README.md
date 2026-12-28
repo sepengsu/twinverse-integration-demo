@@ -1,13 +1,26 @@
 # Super Agent
 
-## 메인 PC에서 음성·텍스트 클라이언트 사용하기
+## 통합 대시보드 시작
 
 이 작업본에서는 Supervisor와 SKKU만 메인 PC에서 실행합니다. CAU와 UNIST는 각각 별도 PC에서 A2A 요청을 받습니다. 두 기관의 실행 폴더는 이 작업본에 포함되어 있지 않습니다.
 
 1. PowerShell에서 `.\demo.cmd setup`을 실행하고 생성된 `site.env`의 `KAFKA_BOOTSTRAP_SERVERS`에 공통 브로커의 `호스트:포트`를 입력합니다. 현재 메인 클라이언트 설정은 별도 인증 옵션을 지정하지 않습니다.
 2. CAU와 UNIST PC에서 각각 하나의 워커를 실행합니다. 요청 토픽은 `a2a.cau_process.request`, `a2a.unist_task.request`이며 응답은 둘 다 `a2a.supervisor.reply`로 보냅니다. SKKU는 메인 PC에서 HTTP로 연결됩니다.
 3. `.\demo.cmd aws check`로 브로커와 세 토픽을 확인합니다. `.\demo.cmd aws ping`의 `round_trip`은 두 워커의 응답 여부입니다. `unity_ready`는 UNIST가 보고한 트윈의 연결과 대기 상태입니다. CAU의 내부 구현은 검사하지 않습니다.
-4. `.\demo.cmd aws main`을 실행하면 [작업 대화](http://127.0.0.1:9000/client)가 열립니다. [통신 대시보드](http://127.0.0.1:9000/dashboard)에서 요청과 응답을 볼 수 있습니다.
+4. `.\demo.cmd aws main`을 실행하면 [통합 대시보드](http://127.0.0.1:9000/dashboard)가 열립니다. 대화 방식은 서버에서 정합니다.
+
+## 서버에서 대화 방식 지정
+
+AWS에서는 `site.env`, 로컬에서는 `.env`에 다음 중 한 줄을 넣고 Supervisor를 다시 시작합니다. 운영체제 환경 변수가 파일보다 우선합니다.
+
+| 설정 | 동작 |
+| --- | --- |
+| `SUPERVISOR_MODE=autonomous` | 기본값. 자연어로 슬롯 계획을 만들고 3D, 가공 조건, G-code를 검토합니다. |
+| `SUPERVISOR_MODE=scenario` | 입력할 때마다 CAU 3회 → SKKU 2회 → UNIST 1회 순으로 한 단계씩 진행합니다. 원격 워커가 필요합니다. |
+
+서버는 선택한 대화 API만 제공합니다. 브라우저에서 주소나 저장된 설정을 바꿔도 대화 방식은 바뀌지 않습니다. 이 설정은 기관별 HTTP와 Kafka 연결 방식을 변경하지 않습니다.
+
+## 6단계 시나리오
 
 **한 번 전송할 때 한 기관만 호출합니다.** 음성 입력은 한국어 인식 결과를 글로 채웁니다. 글을 수정하고 보내기 버튼이나 Enter를 누르세요. Shift+Enter로 줄을 바꿉니다. 브라우저에 따라 음성 인식 서비스로 음성이 전송될 수 있으며 지원되지 않는 환경에서는 텍스트로 진행할 수 있습니다.
 
@@ -26,27 +39,57 @@ CAU 요청은 공통 `thread_id`를 사용합니다. 세 번째 `process_plan`�
 
 브로커 없이 호출 순서와 실패 처리를 시험하려면 `.\.venv\Scripts\python.exe -m unittest tests.test_client`를 실행합니다.
 
-## 대시보드에서 대화 내역 보기
+## 자율 작업실
 
-[통신 대시보드](http://127.0.0.1:9000/dashboard)를 열면 오른쪽에 **대화 내역**이 표시됩니다. 창이 좁을 때는 상단의 **대화 내역** 버튼으로 열 수 있습니다. 입력은 [Client](http://127.0.0.1:9000/client)에서 보냅니다.
+`SUPERVISOR_MODE=autonomous`에서 작업 대화에 자연어로 슬롯 계획을 입력합니다.
 
-- 첫 질문과 시각으로 대화를 고르면 같은 대화의 질문, 기관별 답변, 주요 수치가 순서대로 표시됩니다. 취소하거나 다시 시도한 요청도 따로 표시됩니다.
-- 단계 제목을 누르면 해당 작업의 통신 기록을 확인할 수 있습니다. **실시간으로 돌아가기**를 누르면 최신 작업을 따라갑니다. 대시보드에서 직접 실행한 작업은 기관별 응답 요약으로 표시됩니다.
-- 대화 내역은 현재 Supervisor가 메모리에 보관하는 작업을 기준으로 합니다. 페이지를 새로고침해도 유지되며 서버를 재시작하면 초기화됩니다.
+- AWS 모드에서 “6 mm 엔드밀로 슬롯 3개, 깊이 1 mm”를 보내면 CAU에 공정조건을 묻고 SKKU에 슬롯 가공 계획을 요청합니다. 이어서 “두 개로 바꿔 줘”라고 하면 기존 조건을 재사용합니다. 지름이 없으면 입력을 요청합니다.
+- 로컬에서는 외부 워커 연결이 없어도 화면의 예시를 눌러 SKKU 계획을 확인할 수 있습니다. 공구 지름, 회전수, 이송속도를 포함하세요. 화면 예시는 소프트웨어 테스트에 쓰는 값입니다.
+- **3D 미리보기**는 생성된 G-code를 다시 읽어 판재와 공구 경로를 그립니다. 마우스로 회전·확대하고 치수와 도달 범위 표시를 전환할 수 있습니다. **가공 조건**은 각 수치의 출처와 상한 적용 내역을 보여 줍니다. **통신 기록**에서 실행별 A2A 데이터를 확인하세요.
+- **G-code**에서 시험용과 가공용 파일을 구분해 검토하고 저장합니다. 작업실은 판재 모서리를 기준으로 슬롯을 계산합니다. 6단계의 작업 원점과 경로점 검증은 별도로 유지됩니다. 작업실은 UNIST 시뮬레이션을 자동으로 호출하지 않습니다.
+- **AARB 등록**은 `AARB_URL`과 `AARB_TOKEN`이 설정됐을 때 표시됩니다. 현재 계획의 검토가 완료된 후 사용자가 파일을 선택해 등록을 확인해야 합니다. 연습용 조건은 등록할 수 없습니다. 파일 등록과 UNIST 장비 실행은 별개입니다.
+
+### 중앙대 PC 연결
+
+[중앙대 워커](tools/cau_connector.py)를 기존 중앙대 프로젝트에 두고 해당 PC의 `site.env`에서 `CAU_ENTRYPOINT=supervisor:ask`를 실제 함수에 맞춥니다. `KAFKA_BOOTSTRAP_SERVERS`는 메인 PC와 같은 값을 사용합니다. 기존 워커를 교체할 때 한 프로세스만 실행합니다.
+
+```powershell
+python -m pip install a2a-sdk==1.1.2 aiokafka==0.14.0 python-dotenv==1.2.3
+python cau_connector.py --check
+python cau_connector.py
+```
+
+함수는 `thread_id`, `message`를 키워드 인자로 받습니다. 최종 공정조건의 `spindle_speed_rpm`, `feed_rate_mm_min`과 작업실용 `tool_diameter_mm`, `step_down_mm`를 같은 표 행에 담으면 워커가 함께 전달합니다. 기존 6단계의 첫 두 요청은 텍스트 답변도 허용합니다.
+
+### 선택 사항
+
+작업실은 기본적으로 규칙 기반으로 동작합니다. 모델을 사용하려면 AWS 모드는 `site.env`, 로컬은 `.env`에 `WORK_LLM_ENABLED=true`, `SUPERVISOR_AGENT_MODEL=제공자:모델명`과 해당 제공자의 API 키를 설정합니다. 예를 들어 `openai`를 선택한 경우 `OPENAI_API_KEY`를 사용합니다. `SUPERVISOR_AGENT_URL`은 OpenAI 호환 기본 주소를 지정할 때만 필요합니다. 추가 옵션이 필요 없으면 `SUPERVISOR_AGENT_KWARGS={}`를 사용하세요.
+
+모델을 활성화하면 입력, 공정조건과 3D 검토 이미지가 선택한 모델 제공자에게 전달될 수 있습니다. 모델을 사용할 수 없으면 규칙으로 진행합니다. 키와 브로커 주소는 Git에 포함되지 않는 실제 설정 파일에만 저장하세요.
+
+## 대화와 통신 기록
+
+넓은 화면에서는 왼쪽 60%에 관계도와 작업 결과를, 오른쪽 40%에 **작업 대화**를 표시합니다. 화면 폭이 960px 미만이면 상단의 **대화** 버튼으로 채팅창을 엽니다. [아이콘](src/ui/icon/README.md)은 프로젝트에서 직접 제공합니다.
+
+- 관계도의 청록색 선이 요청과 응답 방향을 표시합니다. 응답이 끝나면 회색으로 돌아오며 오류는 잠시 빨간색으로 표시됩니다. 과거 통신을 선택해도 실시간 경로는 그대로 유지됩니다. 미등록 기관은 흐리게 표시됩니다.
+- 기관 이름을 누르면 Agent Card를 확인할 수 있습니다. **통신 기록**에서 요청·응답 요약과 상세 JSON을 확인합니다. 대화 내 단계나 통신 기록 버튼으로도 이동할 수 있습니다.
+- **새 대화** 옆의 시계 아이콘에서 통신별 내역을 확인합니다. 서버가 재시작되거나 오래된 기록이 정리되면 이력이 초기화됩니다.
+
+오른쪽 위 톱니바퀴에서 연결 상태와 Kafka 점검을 확인합니다. **직접 실행**에서 기능별 작업과 전체 워크플로를 실행할 수 있습니다. 직접 실행은 대화의 진행 단계를 변경하지 않습니다.
 
 ## 구성과 실행 모드
 
 | 명령 | 메인 PC에서 시작하는 프로세스 | 접속 화면 |
 | --- | --- | --- |
-| `.\demo.cmd aws main` | Supervisor, SKKU | [6단계 클라이언트](http://127.0.0.1:9000/client) |
+| `.\demo.cmd aws main` | Supervisor, SKKU | [통합 대시보드](http://127.0.0.1:9000/dashboard) |
 | `.\demo.cmd local` | Supervisor, SKKU | [로컬 대시보드](http://127.0.0.1:9000/dashboard) |
 
 두 명령 모두 `--no-browser`를 붙일 수 있습니다. 종료할 때는 PowerShell에서 Ctrl+C를 누릅니다. 인자 없는 `.\demo.cmd`는 로컬 모드입니다. 로컬에서 CAU와 UNIST는 실행하지 않으며 6단계 대화에는 두 원격 워커가 필요합니다.
 
 - [분산 구성](config/unist_visit.yaml)에서 원격 워커의 토픽과 장비 작업 범위를 지정합니다. 세 기관이 같은 Kafka 브로커에 연결되어 있어야 합니다. `aws check`와 `aws ping`은 토픽을 생성하거나 작업을 실행하지 않습니다. 종료 코드 1은 설정·브로커·토픽, 2는 원격 응답, 3은 UNIST 트윈 준비 상태를 확인하라는 뜻입니다.
-- [로컬 구성](config/agents.yaml)에서 SKKU의 기능과 Twinverse MCP 주소를 설정합니다. `surface_path_planning`은 MCP 없이 계산할 수 있습니다. `robot_path_planning`, `robot_state_query`, `path_validation`에는 Twinverse MCP가 필요합니다.
+- [로컬 구성](config/agents.yaml)에서 SKKU의 기능과 Twinverse MCP 주소를 설정합니다. `surface_path_planning`과 `slot_milling`은 MCP 없이 계산할 수 있습니다. `robot_path_planning`, `robot_state_query`, `path_validation`에는 Twinverse MCP가 필요합니다.
 - [Supervisor](src/super_agent/README.md)는 요청 ID와 응답을 대조하고 이전 단계의 결과를 다음 기관의 입력으로 변환합니다. A2A 메시지와 작업은 [Kafka 봉투](src/agent_shared/kafka_contracts.py)에 담깁니다. 경로 생성은 SKKU가, 트윈 실행과 승인은 UNIST가 담당합니다.
-- [Client](src/ui/client.html)와 [대시보드](src/ui/index.html)는 Supervisor가 함께 제공합니다. 클라이언트의 입력별 호출과 대시보드의 전체 워크플로 실행은 별개입니다.
+- [통합 화면](src/ui/index.html)은 `/dashboard`, `/client`, `/dashboard/work`에서 열 수 있습니다. 세 주소 모두 같은 서버 설정을 사용합니다.
 
 ## SKKU Robot A2A 서버 실행
 

@@ -15,6 +15,7 @@ from super_agent.supervisor.app import create_supervisor_app
 class TestClientSession(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         config = load_config("config/unist_visit.yaml", "site.env.example", site_mode="local")
+        config.supervisor.mode = "scenario"
         config.supervisor.record_dir = None
         app = create_supervisor_app(config)
         self.dashboard = app.state.dashboard
@@ -84,6 +85,13 @@ class TestClientSession(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.session["configured"])
         page = await self.client.get("/client")
         self.assertIn("client.js", page.text)
+        self.assertIn('id="composer"', page.text)
+        self.assertIn('id="work-area"', page.text)
+        self.assertIn('data-supervisor-mode="scenario"', page.text)
+        self.assertNotIn('id="modes"', page.text)
+        self.assertEqual((await self.client.post("/dashboard/api/work")).status_code, 404)
+        for route in ("/dashboard", "/dashboard/work"):
+            self.assertEqual((await self.client.get(route)).text, page.text)
         for i in range(6):
             await self.send(f"요청 {i+1}", **({"step_over_mm": 3.0} if i == 4 else {}))
             self.assertEqual(self.session["completed"], i+1, self.session["turns"][-1])

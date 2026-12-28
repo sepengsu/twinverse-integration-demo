@@ -1,29 +1,24 @@
 "use strict";
-const $ = id => document.getElementById(id);
+
+// 서버에서 선택한 대화 방식으로 현재 탭의 세션을 복원합니다.
+(() => {
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-const names = {cau_process: "CAU", skku_robot: "SKKU", unist_task: "UNIST"};
-const agencies = {cau_process: "중앙대", skku_robot: "성균관대", unist_task: "UNIST"};
-const hints = [
-  "가공할 소재와 원하는 조건을 입력하세요",
-  "조정하고 싶은 조건을 입력하세요",
-  "경로 계산에 사용할 최종 조건을 요청하세요",
-  "경로 계산을 요청하세요. 예) 줄 간격 5 mm로 계산해 줘",
-  "최종 경로를 요청하세요. 예) 간격을 3 mm로 바꿔 줘",
-  "최종 경로의 Unity 시뮬레이션 요청을 입력하세요",
+const agencies = {cau_process:"CAU", skku_robot:"SKKU", unist_task:"UNIST"};
+const prompts = [
+  "AL6061 가공 조건을 추천해 줘", "표면 거칠기 Ra 0.7 µm 이하로 조정해 줘",
+  "최종 공정 조건을 선정해 줘", "줄 간격 5 mm로 경로를 계산해 줘", "간격을 3 mm로 변경해 줘", "최종 경로를 트윈에서 실행해 줘",
 ];
-const base = "/client/api/sessions";
-const key = "twinverse.client.session";
-const draft = $("draft");
-const privacy = $("helper").textContent;
-let session, recognition, timer, submitting = false, cancelling = false, offline = false;
-
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  node.className = className;
-  if (text != null) node.textContent = text;
-  return node;
-}
-
+const draft = $("draft"), privacy = $("helper").textContent;
+const auto = () => document.body.dataset.supervisorMode === "autonomous";
+let session, timer, recognition, plan, submitting = false, cancelling = false, offline = false;
+const storageKey = () => auto() ? "twinverse.work.session" : "twinverse.client.session";
+const root = () => auto() ? "/dashboard/api/work" : "/client/api/sessions";
+const endpoint = () => root() + "/" + session.id;
+const get = key => { try { return sessionStorage.getItem(key); } catch { return null; } };
+const keep = (key, value) => { try { sessionStorage.setItem(key, value); } catch {} };
+const element = chatElement;
+const gallery = createMachiningView(api, alertUser);
+let lastMessages = "";
 async function api(path, body) {
   const options = {cache: "no-store", signal: AbortSignal.timeout(12000)};
   if (body) Object.assign(options, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
@@ -42,29 +37,6 @@ function alertUser(message = "") {
   $("alert").hidden = !message;
 }
 
-function controls() {
-  const current = session?.stages[session.completed];
-  const busy = !!session?.busy;
-  const locked = !current || busy || submitting || offline || !session.configured;
-  const listening = !!recognition;
-  draft.disabled = locked;
-  draft.readOnly = listening;
-  $("send").disabled = locked || listening || !draft.value.trim();
-  $("send").hidden = !current || busy;
-  $("send").querySelector("span").textContent = current?.agent === "unist_task" ? "시뮬레이션 요청" :
-    current ? names[current.agent] + "에 보내기" : "보내기";
-  $("cancel").hidden = !busy;
-  $("cancel").disabled = cancelling || offline;
-  $("cancel").textContent = cancelling ? "취소 확인 중" : "요청 취소";
-  $("mic").disabled = !Recognition || locked;
-  $("mic").setAttribute("aria-pressed", String(listening));
-  $("mic").querySelector("span").textContent = listening ? "인식 종료" : "음성 입력";
-  $("listen").textContent = listening ? "듣고 있습니다…" : "";
-  $("new").disabled = busy || submitting || listening;
-  $("another").disabled = submitting;
-  $("path-fields").disabled = locked || listening || $("path-fields").hidden;
-  document.querySelectorAll(".examples button, .retry").forEach(button => button.disabled = locked || listening);
-}
 
 function plot(points) {
   const ns = "http://www.w3.org/2000/svg";
@@ -83,127 +55,234 @@ function plot(points) {
   return graph;
 }
 
+
+function controls() {
+  const current = auto() ? null : session?.stages?.[session.completed];
+  const busy = !!session?.busy, listening = !!recognition;
+  const locked = !session || busy || submitting || offline || (!auto() && (!session.configured || !current));
+  draft.disabled = locked;
+  draft.readOnly = listening;
+  $("send").disabled = locked || listening || !draft.value.trim();
+  $("send").hidden = busy;
+  $("send").querySelector("span").textContent = auto() ? "전송" :
+    current?.agent === "unist_task" ? "시뮬레이션 요청" : current ? agencies[current.agent] + "에 보내기" : "보내기";
+  $("cancel").hidden = !busy;
+  $("cancel").disabled = cancelling || offline;
+  $("cancel").textContent = cancelling ? "취소 확인 중" : "요청 취소";
+  $("mic").disabled = !Recognition || locked;
+  $("mic").setAttribute("aria-pressed",String(listening));
+  $("mic").querySelector("span").textContent = listening ? "인식 종료" : "음성 입력";
+  $("listen").textContent = listening ? "듣는 중…" : "";
+  $("new").disabled = submitting || busy || listening;
+  $("another").disabled = submitting;
+  $("path-fields").disabled = locked || listening || $("path-fields").hidden;
+  document.querySelectorAll(".examples button, .retry").forEach(button => button.disabled = locked || listening);
+}
+
+function history(show) {
+  $("current-chat").hidden = show;
+  $("chat-history").hidden = !show;
+  $("new").hidden = show;
+  document.querySelectorAll("[data-chat]").forEach(b => b.hidden = (b.dataset.chat === "history") === show);
+  if (show) {
+    gallery.view("events");
+    $("chat-log").scrollTop = $("chat-log").scrollHeight;
+  } else $("conversation").scrollTop = $("conversation").scrollHeight;
+}
+document.querySelectorAll("[data-chat]").forEach(b => b.onclick = () => history(b.dataset.chat === "history"));
+$("direct-open").onclick = () => {
+  $("utilities").hidePopover();
+  const panel = document.querySelector(".launch-panel");
+  panel.hidden = !panel.hidden;
+  $("direct-open").ariaExpanded = String(!panel.hidden);
+  if (!panel.hidden) { gallery.view("events"); panel.scrollIntoView({block:"nearest"}); }
+};
+function showTrace(id) {
+  gallery.view("events");
+  if (!$("chat-panel").matches(":modal")) document.querySelector(".section-heading").scrollIntoView({block:"nearest"});
+  else $("chat-panel").close();
+  if (snapshot.workflows.some(row => row.global_task_id === id)) chooseRun(id, false);
+  else toast("이 요청의 기록을 아직 불러오지 못했습니다.");
+}
+function marker(text, id) {
+  const b = element("button","chat-step",text);
+  b.type = "button";
+  b.title = "통신 기록 보기";
+  b.onclick = () => showTrace(id);
+  return b;
+}
+function userText(text) {
+  const node = element("div", "chat-user");
+  node.append(element("p", "chat-bubble", text));
+  return node;
+}
 function showTurn(turn) {
-  const entry = element("article", "entry");
-  const row = element("div", "agent"), response = element("div", "response");
-  const title = element("div", "agent-info");
-  title.append(element("strong", "", agencies[turn.agent]), element("span", "", turn.step + "단계 · " + session.stages[turn.step-1].title));
-  const waiting = turn.agent === "unist_task" ? "작업자 승인 및 시뮬레이션 결과를 기다리고 있습니다." : "응답을 기다리고 있습니다.";
-  const answer = element("div", "reply " + turn.status, turn.answer || waiting);
-  if (turn.points?.length) answer.append(plot(turn.points));
-  if (turn.metrics?.length) {
-    const group = element("div", "metrics");
-    turn.metrics.forEach(text => group.append(element("span", "", text)));
-    answer.append(group);
-  }
-  response.append(title, answer);
-  if (turn.status === "failed" && turn === session.turns.at(-1)) {
-    const retry = element("button", "retry", "입력 다시 불러오기");
+  const group = element("article","chat-entry");
+  group.dataset.task = turn.task_id;
+  group.append(marker(turn.step + "단계 · " + session.stages[turn.step-1].title,turn.task_id),userText(turn.text));
+  const reply = chatReply({agent:turn.agent, status:turn.status, text:turn.answer || "응답을 기다리고 있습니다.",metrics:turn.metrics});
+  if (turn.points?.length) reply.querySelector(".chat-bubble").append(plot(turn.points));
+  if (turn.status === "failed") {
+    const retry = element("button","retry","입력 다시 사용");
     retry.onclick = () => fill(turn.text);
-    response.append(retry);
+    reply.querySelector(".chat-content").append(retry);
   }
-  row.append(element("span", "avatar " + turn.agent, names[turn.agent][0]), response);
-  entry.append(element("div", "you", turn.text), row);
-  return entry;
+  group.append(reply);
+  return group;
 }
-
+function workLine(line) {
+  if (line.who === "user") return userText(line.text);
+  if (line.who === "note") return element("p","work-note",line.text);
+  const node = element("div","work-line");
+  const who = line.agent || "supervisor";
+  const pending = {cau_process:"가공 조건을 확인하고 있어요.", skku_robot:"슬롯 경로를 계산하고 있어요."};
+  const completed = {cau_process:"가공 조건을 확인했어요.", skku_robot:"슬롯 경로와 G-code를 생성했어요."};
+  const caption = line.state === "working" ? pending[who] || "진행 중" : line.state === "failed" ? "요청 실패" :
+    line.state === "refused" ? "조건 확인 필요" : line.title === "검토" ? "검토 완료" : completed[who] || "완료";
+  const metrics = (line.values || []).map(([k,v]) => k+" "+v);
+  if (line.title === "검토" && line.state === "done" && line.text && !line.order) metrics.unshift("검토 완료");
+  if (line.by && line.by !== "계산") metrics.push(line.by);
+  const status = line.state === "working" ? "working" : ["failed","refused"].includes(line.state) ? "failed" : "completed";
+  const reply = chatReply({agent:who, status, text:line.text || caption, metrics});
+  if (line.task_id) {
+    const action = marker("통신 기록", line.task_id);
+    action.title = line.title + " · " + line.via + " 통신 기록 보기";
+    reply.querySelector(".chat-byline").append(action);
+  }
+  node.append(reply);
+  return node;
+}
+// 규칙 검토의 수치와 바로 이어지는 최종 답변은 같은 말풍선에서 보여 줍니다.
+// 모델이 남긴 별도 검토 의견이나 거절 사유는 원문 그대로 보존합니다.
+function workMessages(rows) {
+  const messages = [];
+  for (const line of rows) {
+    const check = messages.at(-1);
+    if (line.who === "supervisor" && check?.title === "검토" && check.state === "done" &&
+        !check.text && check.by === line.by && !check.task_id) {
+      messages[messages.length - 1] = {...check, text:line.text};
+    } else messages.push(line);
+  }
+  return messages.map(workLine);
+}
+function messages(rows) {
+  const signature = JSON.stringify(rows);
+  if (signature === lastMessages) return;
+  lastMessages = signature;
+  const box = $("conversation"), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 45;
+  $("messages").replaceChildren(...(auto() ? workMessages(rows) : rows.map(showTurn)));
+  $("welcome").hidden = rows.length > 0;
+  if (atEnd || rows.length < 3) box.scrollTop = box.scrollHeight;
+}
 function render(data) {
+  const before = session;
   session = data;
-  const {stages, completed, turns, busy} = data;
-  const current = stages[completed];
-  if (!busy) cancelling = false;
-  $("count").textContent = completed + " / " + stages.length;
-  $("progress").style.width = (completed / stages.length * 100) + "%";
-  $("stage").textContent = current ? (completed+1) + "단계 · " + names[current.agent] + (busy ? " 처리 중" : "") : "모든 단계 완료";
-  $("steps").replaceChildren(...stages.map(({agent, title}, i) => {
-    const item = element("li", i < completed ? "done" : i === completed ? "active" : "");
-    if (i === completed) item.setAttribute("aria-current", "step");
-    const number = element("span", "number", String(i+1));
-    if (i < completed) {
-      number.innerHTML = '<svg aria-label="완료"><use href="#check"/></svg>';
-    }
-    const label = element("div", "");
-    label.append(element("small", "", names[agent]), element("strong", "", title));
-    item.append(number, label);
-    return item;
-  }));
-  $("welcome").hidden = turns.length > 0;
-  $("messages").replaceChildren(...turns.map(showTurn));
-  $("composer").hidden = !current;
-  $("finished").hidden = !!current;
-  $("path-fields").hidden = current?.agent !== "skku_robot";
-  $("spacing").value = data.options.step_over_mm;
-  $("height").value = data.options.approach_height_mm;
-  draft.placeholder = busy ? "응답을 받은 뒤 다음 요청을 보낼 수 있습니다." : hints[completed] || "";
-  $("helper").textContent = !current ? "작업별 요청과 응답은 통신 대시보드에서 확인할 수 있습니다." :
-    !Recognition ? "이 브라우저는 음성 인식을 지원하지 않습니다. 텍스트로 입력해 주세요." :
-    current.agent === "unist_task" ? "작업자가 승인한 뒤 Unity에서만 실행합니다. 음성은 브라우저의 인식 서비스에서 처리될 수 있습니다." : privacy;
-  if (!data.configured) alertUser("세 기관이 등록된 설정이 필요합니다. 메인 PC에서 .\\demo.cmd aws main 으로 시작하세요.");
-  controls();
-  $("conversation").scrollTop = turns.length ? $("conversation").scrollHeight : 0;
-}
-
-function remember(id) {
-  try { sessionStorage.setItem(key, id); } catch { /* 저장 제한 시 현재 화면에서만 대화를 유지합니다. */ }
-}
-
-async function openSession(id = "") {
-  clearTimeout(timer);
-  submitting = true;
-  controls();
-  try {
-    const data = await api(id ? base + "/" + id : base, id ? undefined : {});
-    remember(data.id);
-    offline = false;
-    draft.value = "";
-    alertUser();
-    render(data);
-    if (data.busy) schedule();
-  } catch (error) {
-    if (error.status === 404 && id) return await openSession();
-    alertUser("대화를 열지 못했습니다. Supervisor 연결을 확인하고 새 대화를 눌러 주세요.");
-  } finally {
-    submitting = false;
-    controls();
+  if (!data.busy) cancelling = false;
+  const isWork = auto(), stage = data.stages?.[data.completed];
+  $("steps").hidden = isWork;
+  $("finished").hidden = isWork || !!stage;
+  $("composer").hidden = !$("finished").hidden;
+  $("path-fields").hidden = stage?.agent !== "skku_robot";
+  $("session-head").hidden = isWork;
+  if (!isWork) {
+    $("stage").textContent = stage ? stage.title + " · " + agencies[stage.agent] : "시나리오 완료";
+    $("count").textContent = data.completed + " / 6";
   }
+  if (isWork) {
+    if (!data.plan_id) plan = null;
+    else if (data.plan) plan = data.plan;
+    gallery.update(data,plan);
+  } else {
+    $("steps").replaceChildren(...data.stages.map(({agent, title},i) => {
+      const node = element("li",i < data.completed ? "done" : i === data.completed ? "active" : "");
+      node.title = (i+1) + ". " + title;
+      node.setAttribute("aria-label",node.title);
+      node.append(element("span","",i < data.completed ? "✓" : i+1),element("small","",agencies[agent]));
+      return node;
+    }));
+    if (!before || before.completed !== data.completed) {
+      $("spacing").value = data.options.step_over_mm;
+      $("height").value = data.options.approach_height_mm;
+    }
+    if (!data.configured) alertUser("6단계 대화에는 CAU와 UNIST가 필요합니다. 서버의 연결 설정을 확인하세요.");
+  }
+  $("welcome-title").textContent = isWork ? "어떤 슬롯을 만들까요?" : "어떤 공정이 필요한가요?";
+  $("welcome-intro").textContent = isWork ? (data.has_cau ? "공정 조건을 확인하고 SKKU에서 슬롯 경로를 계산합니다." : "로컬 SKKU에 사용할 공구 지름, 회전수, 이송속도를 함께 입력하세요.") : "한 번 전송할 때 한 단계씩 진행합니다.";
+  const suggestions = isWork ? data.has_cau ? ["6 mm 엔드밀로 슬롯 3개, 깊이 1 mm", "알루미늄 판재에 슬롯 4개 만들어 줘"] :
+    ["6 mm 엔드밀, 슬롯 3개, 깊이 1 mm, 6000 rpm, 이송 480 mm/min"] : [prompts[0],"표면 거칠기 Ra 0.7 µm 이하로 해 줘"];
+  $("examples").replaceChildren(...suggestions.map(text => {
+    const b = element("button","",text); b.type = "button"; b.onclick = () => fill(text); return b;
+  }));
+  draft.placeholder = isWork ? "메시지를 입력하세요" : prompts[data.completed] || "";
+  $("helper").textContent = (isWork && data.model ? "대화와 3D 그림이 " + data.model + " 모델에 전송됩니다. " : "") +
+    (!Recognition ? "이 브라우저에서는 텍스트로 입력하세요." : stage?.agent === "unist_task" ? "작업자 승인 후 Unity에서만 실행합니다." : privacy);
+  messages(data.lines || data.turns);
+  controls();
 }
 
-function schedule(delay = 700) {
+function schedule(delay=520) {
   clearTimeout(timer);
   timer = setTimeout(refresh, delay);
 }
-
 async function refresh() {
-  const id = session.id;
+  const sid = session?.id;
+  if (!sid) return;
   try {
-    const data = await api(base + "/" + id);
-    if (session.id !== id) return;
+    const data = await api(endpoint() + (auto() && plan ? "?have=" + encodeURIComponent(plan.plan_id) : ""));
+    if (session?.id !== sid) return;
     if (offline) alertUser();
-    const changed = data.revision !== session.revision || data.busy !== session.busy;
+    if (data.revision > session.revision) draft.value = "";
     offline = false;
-    if (changed) {
-      if (data.revision !== session.revision) draft.value = "";
-      render(data);
-    } else controls();
+    render(data);
     if (data.busy) schedule();
+    else scheduleSnapshot();
   } catch (error) {
-    if (session.id !== id) return;
+    if (session?.id !== sid) return;
     offline = true;
     if (error.status === 404) {
       session.busy = false;
-      alertUser(error.message);
+      alertUser(error.message + " 새 대화를 시작하세요.");
     } else {
-      alertUser("상태를 다시 확인하고 있습니다. 요청은 자동으로 재전송하지 않습니다.");
+      alertUser("상태를 다시 확인합니다. 요청은 자동 재전송하지 않습니다.");
       schedule(2500);
     }
     controls();
   }
 }
-
+async function openSession(reset=false) {
+  clearTimeout(timer);
+  submitting = true;
+  session = plan = null;
+  lastMessages = "";
+  offline = false;
+  history(false);
+  gallery.mode(auto());
+  if (reset) draft.value = "";
+  controls();
+  alertUser();
+  try {
+    const id = reset ? null : get(storageKey());
+    let data;
+    if (id) {
+      try { data = await api(root() + "/" + encodeURIComponent(id)); }
+      catch (error) { if (error.status !== 404) throw error; }
+    }
+    data ||= await api(root(), {});
+    keep(storageKey(),data.id);
+    render(data);
+    if (data.busy) schedule();
+    $("conversation").scrollTop = $("conversation").scrollHeight;
+  } catch (error) {
+    alertUser("대화를 열지 못했습니다. " + error.message + " 새 대화로 다시 시도하세요.");
+  } finally {
+    submitting = false;
+    controls();
+  }
+}
 $("composer").addEventListener("submit", async event => {
   event.preventDefault();
   if ($("send").disabled || session.busy) return;
-  const message = {text: draft.value.trim(), revision: session.revision};
+  const message = {text:draft.value.trim(), revision:session.revision};
   if (!$("path-fields").hidden) {
     message.step_over_mm = $("spacing").valueAsNumber;
     message.approach_height_mm = $("height").valueAsNumber;
@@ -212,38 +291,37 @@ $("composer").addEventListener("submit", async event => {
   controls();
   alertUser();
   try {
-    const data = await api(base + "/" + session.id, message);
+    setFollowLive(true);
+    const data = await api(endpoint() + (auto() ? "/say" : ""),message);
     draft.value = "";
-    render(data);
-    schedule();
-  } catch (error) {
-    if ([403, 422, 429].includes(error.status)) alertUser(error.message);
-    else {
-      offline = true;
-      alertUser("전송 상태를 확인하고 있습니다.");
+    if (auto()) {
+      gallery.view("preview");
+      session.busy = true;
       await refresh();
+    } else {
+      render(data);
+      schedule();
     }
-  } finally {
-    submitting = false;
-    controls();
-  }
+    $("conversation").scrollTop = $("conversation").scrollHeight;
+    scheduleSnapshot();
+  } catch (error) {
+    alertUser(error.message);
+    if (![403,422,429].includes(error.status)) await refresh();
+  } finally { submitting = false; controls(); }
 });
-
 $("cancel").onclick = async () => {
   if (!session?.busy || cancelling) return;
   cancelling = true;
   controls();
-  const id = session.turns.at(-1).task_id;
   try {
-    await api("/dashboard/api/workflows/" + id + "/cancel", {});
+    await api(auto() ? endpoint() + "/cancel" : "/dashboard/api/workflows/" + session.turns.at(-1).task_id + "/cancel", {});
+    schedule(120);
   } catch (error) {
-    if (session.turns.at(-1)?.task_id !== id || !session.busy) return;
     cancelling = false;
-    if (error.status !== 404) alertUser("취소 요청을 확인하지 못했습니다. 작업 상태를 확인해 주세요.");
+    if (error.status !== 404) alertUser(error.message);
     controls();
   }
 };
-
 function onInput() {
   // 경로 계산기는 수치 입력을 사용합니다. 해석한 값은 보내기 전에 사용자가 고칠 수 있습니다.
   if (!$("path-fields").hidden) {
@@ -266,7 +344,7 @@ draft.addEventListener("keydown", event => {
     if (!recognition && !$("send").disabled) $("composer").requestSubmit();
   }
 });
-document.querySelectorAll(".examples button").forEach(button => button.onclick = () => fill(button.textContent));
+
 
 $("mic").onclick = () => {
   if (recognition) {
@@ -312,24 +390,14 @@ $("mic").onclick = () => {
   try { engine.start(); } catch { end(); alertUser("마이크를 시작하지 못했습니다. 브라우저 권한을 확인하세요."); }
 };
 
+
 $("new").onclick = () => {
-  if (!session || (!session.turns.length && !draft.value) || session.completed === session.stages.length) openSession();
+  if (!session || !session.revision && !draft.value) openSession(true);
   else { $("restart").returnValue = ""; $("restart").showModal(); }
 };
-$("restart").onclose = () => { if ($("restart").returnValue === "reset") openSession(); };
-$("another").onclick = () => openSession();
-function rail(visible) {
-  $("rail").classList.toggle("open", visible);
-  $("show-rail").setAttribute("aria-expanded", String(visible));
-  $("shade").hidden = !visible;
-  document.querySelector("main").inert = visible;
-  $(visible ? "hide-rail" : "show-rail").focus();
-}
-$("show-rail").onclick = () => rail(true);
-$("hide-rail").onclick = $("shade").onclick = () => rail(false);
-document.addEventListener("keydown", event => { if (event.key === "Escape" && !$("shade").hidden) rail(false); });
-matchMedia("(max-width:880px)").onchange = () => { if (!$("shade").hidden) rail(false); };
+$("restart").onclose = () => { if ($("restart").returnValue === "reset") openSession(true); };
+$("another").onclick = () => openSession(true);
 window.addEventListener("pagehide", () => recognition?.abort());
-let saved;
-try { saved = sessionStorage.getItem(key); } catch { /* 세션 저장이 차단된 브라우저 */ }
-openSession(saved || "");
+window.addEventListener("pageshow", event => { if (event.persisted) refresh(); });
+openSession();
+})();

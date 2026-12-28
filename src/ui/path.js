@@ -84,14 +84,10 @@ function renderPathExecution(current) {
   $("cancel-run").hidden = current?.status !== "working";
 }
 
-/** 연결된 기관이 무엇으로 답하는지 카드에 적습니다. */
-function renderSiteCards() {
+/** 설정 메뉴의 Unity 연결 정보와 직접 실행 가능한 항목을 갱신합니다. */
+function renderUnityStatus() {
   const health = id => agents.find(agent => agent.id === id)?.health || {};
-  const cau = health("cau_process"), unity = health("unist_task").unity;
-  const source = cau.backend === "llm" ? "LLM Agent" : "";
-  document.querySelector("#agent-cau_process .agent-role").textContent = `공정조건${source ? ` · ${source}` : ""}`;
-  document.querySelector("#agent-skku_robot .agent-role").textContent = "가공 경로 계산";
-  document.querySelector("#agent-unist_task .agent-role").textContent = unity ? unity.instances > 1 ? "실행기 중복 연결" : unity.connected ? `${unity.executor === "fake_unity" ? "모의 실행기" : "Unity"} 연결됨` : "Unity에서 Play를 누르세요" : "Unity 트윈 · 작업자 승인";
+  const unity = health("unist_task").unity;
   $("unity-live").textContent = unity?.connected ? "UNIST Unity 연결됨" : "UNIST Unity 대기";
   $("unity-live").classList.toggle("connected", Boolean(unity?.connected));
   if (unity?.transport === "tcp" && unity.connected) {
@@ -100,17 +96,6 @@ function renderSiteCards() {
   $("machine-option").disabled = !site.allow_machine_run || !health("unist_task").machine_run_allowed;
   if ($("machine-option").disabled) $("execution-mode").value = "unity_simulation";
   $("machine-option").textContent = $("machine-option").disabled ? "실제 장비 비접촉 실행 (사용 불가)" : "실제 장비 비접촉 실행";
-}
-
-function pathNodeText(id, current) {
-  const run = pathState(current), {conditions, path} = run;
-  if (id === "cau_process" && conditions) return `추천 S${digits(conditions.recommended.spindle_speed_rpm)} · F${digits(conditions.recommended.feed_rate_mm_min)}`;
-  if (id === "skku_robot" && path) return `경로 ${digits(path.path_length_mm)} mm · 약 ${digits(path.estimated_seconds)}초`;
-  if (id === "cau_process" && run.status("process_planning") === "failed") return "공정조건 확인 필요";
-  if (["skku_robot","unist_task"].includes(id) && run.status(id === "skku_robot" ? "surface_path_planning" : "task_execution") === "blocked") return "실행 안 함";
-  if (id === "unist_task" && run.gcode) return "실행 요청 없음";
-  if (id === "unist_task" && run.status("task_execution") !== "pending") return pathLabel(current);
-  return null;
 }
 
 // ---- 입력 ----

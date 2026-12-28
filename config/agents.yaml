@@ -29,6 +29,7 @@ agents:
       - robot_state_query
       - path_validation
       - surface_path_planning
+      - slot_milling
     a2a:
       host: 127.0.0.1
       port: 9001

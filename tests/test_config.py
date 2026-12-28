@@ -43,6 +43,19 @@ agents:
 
 
 class ConfigTests(unittest.TestCase):
+    def test_supervisor_mode_is_selected_on_the_server(self):
+        from pydantic import ValidationError
+        env = self.root / "server.env"
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(load_config(self.yaml_file, env).supervisor.mode, "autonomous")
+            env.write_text("SUPERVISOR_MODE=scenario\n", encoding="utf-8")
+            self.assertEqual(load_config(self.yaml_file, env).supervisor.mode, "scenario")
+            os.environ["SUPERVISOR_MODE"] = "autonomous"
+            self.assertEqual(load_config(self.yaml_file, env).supervisor.mode, "autonomous")
+            os.environ["SUPERVISOR_MODE"] = "bad"
+            with self.assertRaises(ValidationError):
+                load_config(self.yaml_file, env)
+
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
         self.root = Path(self.temp_dir.name)

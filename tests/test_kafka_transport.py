@@ -21,10 +21,13 @@ from tests.test_path_execution import SMALL, visit
 
 
 @contextlib.asynccontextmanager
-async def mixed_site(broker=""):
+async def mixed_site(broker="", *, process=None, llm=None, unist=None, supervisor_mode="autonomous"):
     """실제 브로커가 없으면 KafkaLink의 바이트 전송만 메모리에서 대체합니다."""
     config = load_config("config/unist_visit.yaml", "site.env.example", site_mode="aws")
     config.kafka.bootstrap_servers = broker or "test.invalid:9092"
+    config.llm = type(config.llm).model_validate(llm or {})
+    config.unist = type(config.unist).model_validate(unist or {})
+    config.supervisor.mode = supervisor_mode
     config.supervisor.record_dir = None
     config.supervisor.port = free_port()
     skku = config.require_agent("skku_robot")
@@ -62,7 +65,7 @@ async def mixed_site(broker=""):
 
         for role in roles:
             agent = config.require_agent(role)
-            card, handler = contract_handler(agent)
+            card, handler = contract_handler(agent, process)
             stack.push_async_callback(handler.aclose)
             worker = await start_worker(role, agent, config.kafka, handler, card, lambda: {"status": "ok"})
             stack.push_async_callback(worker.close)
@@ -107,7 +110,7 @@ class KafkaTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({e["target"] for e in events if e["kind"] == "http_request"}, {"skku_robot"})
 
     async def test_client_six_calls(self):
-        async with mixed_site() as client:
+        async with mixed_site(supervisor_mode="scenario") as client:
             session = (await client.post("/client/api/sessions")).json()
             url = "/client/api/sessions/" + session["id"]
             for i in range(6):

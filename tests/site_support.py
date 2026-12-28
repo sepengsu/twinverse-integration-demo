@@ -66,6 +66,9 @@ async def until(condition: Any, timeout: float = 10.0) -> None:
 class ContractResponses(AgentExecutor):
     """테스트 프로세스에서만 A2A 요청 ID를 반영한 고정 응답을 돌려줍니다."""
 
+    def __init__(self, process=None):
+        self.process = process
+
     async def execute(self, context, event_queue):
         payload = part_to_data(context.message.parts[0])
         ids = {key: payload[key] for key in ("request_id", "global_task_id")}
@@ -83,6 +86,8 @@ class ContractResponses(AgentExecutor):
                 "resource_id": "Machine_01", "estimated_duration_seconds": 1,
                 "parameters": {"feed_rate_mm_min": 800, "spindle_speed_rpm": 6000},
             }])
+            if self.process:
+                data = self.process(payload)
         elif name == "task_execution":
             name = "task_result"
             job = TaskExecutionRequest.model_validate(payload)
@@ -100,7 +105,7 @@ class ContractResponses(AgentExecutor):
         await TaskUpdater(event_queue, context.task_id, context.context_id).cancel()
 
 
-def contract_handler(agent: AgentConfig):
+def contract_handler(agent: AgentConfig, process=None):
     card = AgentCard(
         name=agent.name, description="A2A protocol test", version="1", capabilities=AgentCapabilities(),
         supported_interfaces=[AgentInterface(url=agent.a2a.interface_url(),
@@ -108,7 +113,7 @@ def contract_handler(agent: AgentConfig):
         default_input_modes=["application/json"], default_output_modes=["application/json"],
         skills=[AgentSkill(id=key, name=key, description="test", tags=["test"]) for key in agent.capabilities],
     )
-    handler = DefaultRequestHandlerV2(agent_executor=ContractResponses(), task_store=InMemoryTaskStore(), agent_card=card)
+    handler = DefaultRequestHandlerV2(agent_executor=ContractResponses(process), task_store=InMemoryTaskStore(), agent_card=card)
     return card, handler
 
 

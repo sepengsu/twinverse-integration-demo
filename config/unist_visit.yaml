@@ -23,7 +23,7 @@ agents:
     name: skku-path-agent
     mode: remote
     description: 성균관대 가공 경로 Agent
-    capabilities: [surface_path_planning]
+    capabilities: [surface_path_planning, slot_milling]
     transport: http
     kafka_request_topic: a2a.skku_path.request
     a2a: {host: 127.0.0.1, port: 9001, base_url: "http://127.0.0.1:9001", timeout_seconds: 60}

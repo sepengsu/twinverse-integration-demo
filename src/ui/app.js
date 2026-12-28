@@ -5,8 +5,8 @@ const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"
 const statusLabel = {pending:"대기",working:"진행 중",completed:"완료",failed:"실패",blocked:"선행 작업 실패",input_required:"입력 필요",accepted:"접수됨",canceled:"취소됨",rejected:"거절됨"};
 const names = {supervisor:"Supervisor",cau_process:"중앙대",skku_robot:"성균관대",unist_task:"UNIST",user:"사용자",unity:"Unity"};
 const labels = {workflow_started:"워크플로 시작",delegation_started:"작업 요청 준비",http_request:"요청 전송",http_response:"응답 수신",task_received:"A2A 작업 결과",artifact_saved:"결과물 저장",payload_transformed:"로봇 작업으로 변환",delegation_failed:"에이전트 통신 실패",workflow_finished:"워크플로 종료",cancel_requested:"중지 요청",conditions_chosen:"공정조건을 직접 고름"};
-const capabilityNames = {robot_path_planning:"로봇 경로 계획",robot_state_query:"로봇 상태 조회",path_validation:"경로 검증",process_planning:"공정 계획",equipment_selection:"설비 선택",process_information:"공정 정보 조회",surface_path_planning:"가공 경로 계산",task_execution:"UNIST 실행"};
-const defaultGoals = {process_path_execution:"평면 시편 위를 일정한 간격으로 지나가는 비접촉 경로를 실행합니다.",robot_path_planning:"출발 개체에서 목적 개체까지 로봇 경로를 계획합니다.",process_then_robot:"부품의 공정 계획을 생성하고 필요한 로봇 운반 경로를 계획합니다.",robot_state_query:"로봇과 장면의 현재 상태를 조회합니다.",path_validation:"로봇 경로 요청의 검증 상태를 확인합니다.",process_planning:"부품의 공정 계획을 생성합니다.",equipment_selection:"부품의 공정에 사용할 설비를 선택합니다.",process_information:"지원하는 공정과 기능 정보를 조회합니다."};
+const capabilityNames = {robot_path_planning:"로봇 경로 계획",robot_state_query:"로봇 상태 조회",path_validation:"경로 검증",process_planning:"공정 계획",equipment_selection:"설비 선택",process_information:"공정 정보 조회",surface_path_planning:"가공 경로 계산",slot_milling:"슬롯 밀링 G-code",task_execution:"UNIST 실행"};
+const defaultGoals = {slot_milling:"슬롯 밀링 경로 생성",process_path_execution:"평면 시편 위를 일정한 간격으로 지나가는 비접촉 경로를 실행합니다.",robot_path_planning:"출발 개체에서 목적 개체까지 로봇 경로를 계획합니다.",process_then_robot:"부품의 공정 계획을 생성하고 필요한 로봇 운반 경로를 계획합니다.",robot_state_query:"로봇과 장면의 현재 상태를 조회합니다.",path_validation:"로봇 경로 요청의 검증 상태를 확인합니다.",process_planning:"부품의 공정 계획을 생성합니다.",equipment_selection:"부품의 공정에 사용할 설비를 선택합니다.",process_information:"지원하는 공정과 기능 정보를 조회합니다."};
 let followLive = true;
 let snapshot = {workflows:[],events:[],cursor:0}, agents = [], selectedRun = null, selectedEvent = null;
 let selectedAgent = null, selectedArtifact = "robot_plan", filter = "all", tab = "payload", refreshTimer, toastTimer, snapshotBusy = false, snapshotAgain = false, stream;
@@ -21,7 +21,7 @@ function completionLabel(row) {
 }
 function renderExecution(current) {
   $("unity-live").hidden = !site;
-  if (site) renderSiteCards();
+  if (site) renderUnityStatus();
   if (current ? isPathRun(current) : $("workflow-mode").value === PATH_MODE) { renderPathExecution(current); return; }
   $("cancel-run").hidden = current?.status !== "working";
   const plan = current?.state?.artifacts?.robot_plan;
@@ -98,44 +98,14 @@ function setFollowLive(value) {
   $("follow-live").setAttribute("aria-pressed", String(value));
   $("follow-live").textContent = `실시간 따라가기 ${value ? "ON" : "OFF"}`;
 }
+const updateLinks = setupLinks();
 function renderNetwork(current) {
-  const events = selectedEvents(), nodes = Object.values(current?.state?.tasks || {});
-  const active = nodes.find(node => node.status === "working");
-  const reply = events.findLast(event => isAgentMessage(event) && isResponse(event));
-  const focus = events.find(event => event.id === selectedEvent);
-  if (site) renderFlow(current, events, focus);
-  $("current-activity").classList.toggle("busy", current?.status === "working");
-  $("current-activity").classList.toggle("failed", current?.status === "failed");
-  $("activity-agent").textContent = active ? `${agentName(agentForNode(active,current))} 처리 중` : completionLabel(current);
-  $("activity-detail").textContent = active ? `${capabilityNames[active.capability] || active.capability} · Agent 응답 대기` : current ? `${current.global_task_id} · ${statusLabel[current.status] || current.status}` : "새 작업을 실행해 주세요.";
-  if (isPathRun(current)) { $("activity-agent").textContent = pathLabel(current); $("activity-detail").textContent = pathState(current).message || current.global_task_id; }
-  $("response-agent").textContent = reply ? route(reply) : "응답 대기";
-  $("response-detail").textContent = reply ? `${capabilityNames[reply.capability] || reply.capability || "A2A 메시지"} · ${isError(reply) ? "오류 응답" : statusLabel[reply.status] || "수신 확인"} · ${preciseTime(reply.timestamp)}` : "선택한 작업에서 수신한 Agent 응답이 없습니다.";
-  $("latest-response").classList.toggle("received", Boolean(reply));
-  $("latest-response").classList.toggle("failed", Boolean(reply && isError(reply)));
-  const direction = focus && (isRequest(focus) ? "request" : isResponse(focus) ? "response" : null);
-  document.querySelector(".network-panel").dataset.direction = direction || "";
-  $("communication-focus").className = `communication-focus ${direction || ""} ${focus && isError(focus) ? "failed" : ""}`;
-  $("communication-focus").textContent = focus ? `${followLive ? "실시간 통신" : "선택한 기록"} · ${direction ? title(focus) : `${route(focus)} · ${title(focus)}`} · ${preciseTime(focus.timestamp)}` : "통신 기록을 선택하면 보내는 쪽과 받는 쪽을 강조합니다.";
-  for (const id of ["supervisor","cau_process","skku_robot","unist_task"]) {
-    const card = $(`agent-${id}`), node = nodes.find(node => agentForNode(node,current) === id);
-    const status = id === "supervisor" ? current?.status : node?.status;
-    card.classList.remove("working","completed","failed","focus-source","focus-target");
-    if (["working","completed","failed"].includes(status)) card.classList.add(status);
-    if (status === "canceled") card.classList.add("failed");
-    if (direction && focus.source === id) card.classList.add("focus-source");
-    if (direction && focus.target === id) card.classList.add("focus-target");
-    const ownReply = events.findLast(event => event.source === id && isAgentMessage(event) && isResponse(event));
-    card.querySelector(".node-state").textContent = id === "supervisor" ? completionLabel(current) : isPathRun(current) && pathNodeText(id,current) ? pathNodeText(id,current) : status === "working" ? "요청 처리 · 응답 대기" : node?.capability === "process_planning" && current?.state?.artifacts?.process_plan && status === "completed" ? `공정 ${current.state.artifacts.process_plan.operations?.length || 0}개 · 설비 반환` : ownReply ? `${isError(ownReply) ? "오류 응답" : "응답 수신"} · ${time(ownReply.timestamp)}` : statusLabel[status] || (current ? "이번 작업에 참여 안 함" : "작업 대기");
-  }
-  for (const [edge,id] of [["edge-cau","cau_process"],["edge-skku","skku_robot"],["edge-unist","unist_task"]]) {
-    const involved = direction && ((focus.source === id && focus.target === "supervisor") || (focus.target === id && focus.source === "supervisor"));
-    const node = nodes.find(node => agentForNode(node,current) === id);
-    $(edge).classList.toggle("active", node?.status === "working" && !involved);
-    $(edge).classList.toggle("completed", node?.status === "completed");
-    $(edge).classList.toggle("focus-request", Boolean(involved && direction === "request"));
-    $(edge).classList.toggle("focus-response", Boolean(involved && direction === "response"));
-    $(edge).classList.toggle("failed", Boolean(involved && isError(focus)));
+  updateLinks(snapshot, $("live").classList.contains("offline"));
+  $("exchange-details").hidden = !current;
+  $("flow").hidden = !current;
+  if (current) {
+    const events = selectedEvents();
+    renderFlow(current, events, events.find(event => event.id === selectedEvent));
   }
 }
 function title(event) {
@@ -183,24 +153,14 @@ function render() {
     const events = selectedEvents();
     selectedEvent = (site && events.findLast(isWireEvent)?.id) || events.findLast(isAgentMessage)?.id || events.at(-1)?.id || null;
   }
-  $("stat-runs").textContent = rows.length;
-  const completed = rows.filter(row => row.status === "completed").length;
-  const finished = rows.filter(row => row.status !== "working").length;
-  const working = rows.filter(row => row.status === "working").length;
-  $("stat-completed").textContent = completed;
-  $("stat-ratio").textContent = finished ? `${Math.round(completed / finished * 100)}%` : "—";
-  $("stat-messages").textContent = snapshot.events.filter(event => event.kind === "kafka_request" || isRequest(event) && (event.data?.url || "").includes("message:")).length;
-  $("stat-run-note").textContent = working ? `${working}개 작업 진행 중` : rows.length ? "모든 작업 처리됨" : "새로운 작업을 기다리는 중";
-  $("history-count").textContent = rows.length;
-  $("history").innerHTML = rows.length ? rows.map(row => `<button type="button" class="history-item ${row.global_task_id === selectedRun ? "selected" : ""}" data-run="${escapeHtml(row.global_task_id)}"><span class="status-dot ${escapeHtml(row.status)}"></span><span class="run-text"><strong title="${escapeHtml(row.global_task_id)}">${escapeHtml(row.global_task_id)}</strong><small>${escapeHtml(statusLabel[row.status] || row.status)} · ${time(row.created_at)}</small></span></button>`).join("") : '<div class="history-empty">첫 작업을 실행하면<br>이곳에 기록이 쌓입니다.</div>';
   $("run-select").innerHTML = rows.length ? rows.map(row => `<option value="${escapeHtml(row.global_task_id)}">${escapeHtml(row.global_task_id)} · ${escapeHtml(statusLabel[row.status] || row.status)}</option>`).join("") : '<option value="">작업 없음</option>';
   $("run-select").value = selectedRun || "";
   $("selected-run-label").textContent = current ? `${current.global_task_id} · ${completionLabel(current)}` : "작업을 선택해 주세요";
   $("export").disabled = !current;
   $("launch").disabled = current?.status === "working";
   $("launch").firstElementChild.textContent = current?.status === "working" ? "작업 진행 중…" : "작업 실행";
+  document.body.classList.toggle("has-run", !!current);
   renderNetwork(current); renderExecution(current); renderTimeline(); renderDetail(); renderChat(current);
-  $("updated-at").textContent = `마지막 갱신 ${new Date().toLocaleTimeString("ko-KR", {hour12:false})}`;
 }
 
 function renderTimeline() {
@@ -262,7 +222,7 @@ async function refreshSnapshot() {
     const latest = snapshot.workflows[0];
     if (followLive && latest && previous !== latest.global_task_id && selectedRun !== latest.global_task_id) {
       selectedRun = latest.global_task_id;
-      tab = homeTab(latest);
+      selectTab(homeTab(latest));
     }
     if (busy && workflow()?.status !== "working") refreshAgents();
     if (!snapshot.events.some(item => item.id === selectedEvent)) selectedEvent = selectedEvents().at(-1)?.id || null;
@@ -280,26 +240,26 @@ async function refreshAgents() {
     const listing = await api("agents");
     agents = listing.agents;
     if (listing.site && !site) openSite(listing.site);
-    if (listing.site) updateSiteMode();
+    updateSiteMode();
     const hasCau = agents.some(agent => agent.id === "cau_process");
-    $("agent-cau_process").hidden = $("edge-cau").hidden = !hasCau;
     const combined = document.querySelector('#workflow-mode [value="process_then_robot"]');
     if (!site) combined.hidden = combined.disabled = !hasCau;
-    for (const agent of agents) {
-      const card = $(`agent-${agent.id}`); if (!card) continue;
-      const badge = card.querySelector(".agent-status"); badge.className = `agent-status ${agent.status}`;
-      badge.textContent = {online:"연결됨",offline:"연결 안 됨",disabled:"비활성"}[agent.status] || "확인 중";
-      if (site && agent.status === "online" && agent.id !== "supervisor") badge.textContent += ` · ${agent.transport === "kafka" ? "Kafka" : "HTTP"} ${agent.latency_ms} ms`;
-
-      card.querySelector(".agent-endpoint").textContent = agent.url;
-      card.querySelector(".agent-endpoint").title = agent.url;
-      card.querySelector(".agent-latency").textContent = agent.latency_ms != null ? `${agent.latency_ms} ms` : "—";
-      card.title = agent.error || "Agent Card 보기";
+    for (const node of document.querySelectorAll(".institutions .station")) {
+      node.disabled = !agents.some(agent => agent.id === node.dataset.agent && agent.enabled);
+      if (node.disabled) node.title = "이 서버에 활성화된 에이전트가 없습니다.";
     }
-    const online = agents.filter(agent => agent.status === "online").length;
-    $("stat-agents").textContent = online;
-    $("stat-agents").nextElementSibling.textContent = `/ ${agents.length}`;
-    $("stat-agent-note").textContent = online === agents.length ? "모든 에이전트에 연결됨" : `${agents.length - online}개 에이전트 연결 확인 필요`;
+    $("agent-health").replaceChildren(...agents.map(agent => {
+      const item = document.createElement("li"), detail = document.createElement("span");
+      const status = {online:"연결됨",offline:"연결 안 됨",disabled:"비활성"}[agent.status] || "확인 중";
+      const channel = agent.id === "supervisor" ? "" : (agent.transport === "kafka" ? "Kafka · " : "HTTP · ");
+      detail.textContent = channel + status + (agent.latency_ms != null ? " · " + agent.latency_ms + " ms" : "");
+      item.append(agentName(agent.id), detail);
+      item.dataset.status = agent.status;
+      item.title = agent.error || agent.url || "";
+      const node = $("agent-" + agent.id);
+      if (node) node.title = agentName(agent.id) + " · " + detail.textContent + " · Agent Card 보기";
+      return item;
+    }));
     updateLaunchOptions(true); render();
   } catch (exc) { error(`에이전트 상태를 확인하지 못했습니다. ${exc.message}`); }
   finally { $("refresh").disabled = false; }
@@ -319,16 +279,9 @@ function updateSiteMode() {
   $("visit-check").hidden = !remote;
 }
 function openSite(value) {
-  // UNIST가 등록된 구성: 세 기관을 나란히 놓고, 쓸 수 있는 실행 방식만 남깁니다.
   site = value;
   document.body.classList.add("site");
-  $("flow").hidden = false;
-  $("flow-controls").append($("follow-live"));
-  document.querySelector(".topbar-right").prepend($("visit-check"));
-  document.querySelector(".topbar-right").prepend($("site-mode"));
-  document.querySelector(".diagram").classList.add("three");
   $("open-settings").textContent = "입력 설정";
-  $("edge-unist").hidden = $("agent-unist_task").hidden = false;
   const offered = agents.filter(agent => agent.enabled).flatMap(agent => agent.capabilities), modes = $("workflow-mode");
   for (const [mode, needs] of [[PATH_MODE,["process_planning","surface_path_planning","task_execution"]],["process_then_robot",["process_planning","robot_path_planning"]]]) {
     const option = modes.querySelector(`[value="${mode}"]`);
@@ -341,7 +294,7 @@ function openSite(value) {
 function connectEvents() {
   // 새 이벤트를 받으면 전체 기록을 다시 읽어 작업 상태와 세부 JSON을 맞춥니다.
   stream = new EventSource(`/dashboard/api/events?after=${snapshot.cursor}`);
-  stream.onopen = () => { $("live").className = "live"; $("live").innerHTML = "<i></i>LIVE · 실시간 연결"; refreshSnapshot(); };
+  stream.onopen = () => { $("live").className = "live"; $("live").innerHTML = "<i></i>LIVE"; refreshSnapshot(); };
   stream.onmessage = scheduleSnapshot;
   stream.onerror = () => { $("live").className = "live offline"; $("live").innerHTML = "<i></i>재연결 중"; renderNetwork(workflow()); };
 }
@@ -396,7 +349,7 @@ function updateLaunchOptions(loadAgents = false) {
   const capability = $("capability").value;
   const process = direct && ["process_planning","process_information","equipment_selection"].includes(capability);
   $("cau-options").hidden = !(process || surface);
-  $("robot-input").hidden = surface || process;
+  $("robot-input").hidden = surface || process || (direct && capability === "slot_milling");
   for (const id of ["direct-agent-field","direct-capability-field","direct-input"]) $(id).hidden = !direct;
   const robot = !surface && (!direct || capability === "robot_path_planning");
   $("source").disabled = !robot; $("source").required = direct && robot;
@@ -405,22 +358,23 @@ function updateLaunchOptions(loadAgents = false) {
   $("part").required = !direct || ["robot_path_planning","process_planning","equipment_selection"].includes(capability);
   const goal = defaultGoals[direct ? capability : $("workflow-mode").value] || `선택한 ${capability} 기능을 실행합니다.`;
   if (Object.values(defaultGoals).includes($("goal").value)) $("goal").value = goal;
-  $("launch-note").textContent = surface ? "UNIST에서 작업을 승인한 뒤 경로를 실행합니다." : direct ? "선택한 Agent의 기능을 실행합니다." : "중앙대 공정 계획을 받은 뒤 성균관대 로봇 경로를 요청합니다.";
+  $("launch-note").textContent = direct && capability === "slot_milling" ?
+    "슬롯 입력 JSON이 필요합니다. 자연어 지시는 상단 자율 작업실을 사용하세요." : surface ? "UNIST에서 작업을 승인한 뒤 경로를 실행합니다." : direct ? "선택한 Agent의 기능을 실행합니다." : "중앙대 공정 계획을 받은 뒤 성균관대 로봇 경로를 요청합니다.";
   if (!workflow()) renderExecution(null);
 }
 $("workflow-mode").addEventListener("change", () => updateLaunchOptions());
 $("target-agent").addEventListener("change", () => { $("capability-input").value = "{}"; updateLaunchOptions(); });
 $("capability").addEventListener("change", () => { $("capability-input").value = "{}"; updateLaunchOptions(); });
 updateLaunchOptions();
-$("history").addEventListener("click", event => { const button = event.target.closest("[data-run]"); if (button) chooseRun(button.dataset.run); });
 $("run-select").addEventListener("change", event => chooseRun(event.target.value));
 for (const list of [$("timeline"), $("flow-history")]) list.addEventListener("click", event => {
   const button = event.target.closest("[data-event]");
   if (!button) return;
+  document.dispatchEvent(new Event("workspace:trace"));
   setFollowLive(false); selectedEvent = Number(button.dataset.event); selectedAgent = null;
   selectTab("payload"); render();
 });
-document.querySelectorAll("[data-agent]").forEach(button => button.addEventListener("click", () => { setFollowLive(false); selectedAgent = button.dataset.agent; selectedEvent = null; selectTab("payload"); render(); }));
+document.querySelectorAll("[data-agent]").forEach(button => button.addEventListener("click", () => { document.dispatchEvent(new Event("workspace:trace")); setFollowLive(false); selectedAgent = button.dataset.agent; selectedEvent = null; selectTab("payload"); render(); }));
 document.querySelectorAll("[data-filter]").forEach(button => button.addEventListener("click", () => { filter = button.dataset.filter; document.querySelectorAll("[data-filter]").forEach(item => item.classList.toggle("active", item === button)); renderTimeline(); }));
 function selectTab(value) { tab = value; document.querySelectorAll("[data-tab]").forEach(button => { const active = button.dataset.tab === value; button.classList.toggle("active", active); button.setAttribute("aria-selected", String(active)); }); renderDetail(); }
 document.querySelectorAll("[data-tab]").forEach(button => button.addEventListener("click", () => { setFollowLive(false); selectTab(button.dataset.tab); }));
@@ -447,6 +401,7 @@ $("open-settings").addEventListener("click", () => $("launch-settings").showModa
 $("close-settings").addEventListener("click", () => $("launch-settings").close());
 $("visit-close").onclick = () => $("visit-status").close();
 $("visit-check").onclick = async () => {
+  $("utilities").hidePopover();
   const button = $("visit-check"), message = $("visit-message"), results = $("visit-results"), save = $("visit-download");
   button.disabled = save.disabled = true;
   message.textContent = "토픽과 두 기관의 응답을 확인하고 있습니다.";

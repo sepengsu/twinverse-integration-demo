@@ -201,17 +201,15 @@ def machining_conditions(plan: ProcessPlanArtifact, limits: UnistLimits) -> Mach
 
 
 def surface_path_request(request: WorkflowRequest, conditions: MachiningConditions, limits: UnistLimits) -> dict[str, Any]:
-    """T2. 영역을 정하지 않았으면 UNIST가 받는 범위 전체를 씁니다."""
+    """T2. 시뮬레이션은 UNIST 작업 원점, G-code는 판재의 왼쪽 위 모서리를 기준으로 합니다."""
     options = PathExecutionInput.model_validate(request.input)
-    region = options.region or SurfaceRegion(
-        x_min_mm=limits.x_min_mm, x_max_mm=limits.x_max_mm, y_min_mm=limits.y_min_mm, y_max_mm=limits.y_max_mm,
-    )
     gcode = options.execution_mode == "gcode"
-    # G-code 방식에서는 UNIST 프로그램이 범위를 확인하지 않으므로 여기서 확인합니다.
-    if gcode and not (limits.x_min_mm <= region.x_min_mm and region.x_max_mm <= limits.x_max_mm
-                      and limits.y_min_mm <= region.y_min_mm and region.y_max_mm <= limits.y_max_mm):
-        raise TransformationInputError(f"가공 범위가 UNIST 작업 범위 X {limits.x_min_mm:g}~{limits.x_max_mm:g}, "
-                                       f"Y {limits.y_min_mm:g}~{limits.y_max_mm:g} mm를 벗어났습니다.")
+    region = options.region
+    if region is None:
+        # G-code의 판재 경계와 로봇팔 도달 범위는 SKKU가 경로 생성 전에 검사합니다.
+        region = SurfaceRegion(x_min_mm=0, x_max_mm=60, y_min_mm=0, y_max_mm=30) if gcode else SurfaceRegion(
+            x_min_mm=limits.x_min_mm, x_max_mm=limits.x_max_mm, y_min_mm=limits.y_min_mm, y_max_mm=limits.y_max_mm,
+        )
     return SurfacePathRequest(
         request_id=f"REQ-SP-{request.global_task_id}", global_task_id=request.global_task_id,
         input=SurfacePathInput(
