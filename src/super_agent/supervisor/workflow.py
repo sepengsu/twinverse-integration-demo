@@ -143,7 +143,9 @@ class PathExecutionInput(BaseModel):
     region: SurfaceRegion | None = None
     step_over_mm: Positive = 5.0
     approach_height_mm: Positive = 10.0
-    execution_mode: ExecutionMode = "unity_simulation"
+    # gcode: UNIST Agent에게 넘길 G-code만 만듭니다. lift_mm는 시편에서 띄우는 높이이고 0이면 시편에 닿습니다.
+    execution_mode: ExecutionMode | Literal["gcode"] = "unity_simulation"
+    lift_mm: float = Field(default=10.0, ge=0, allow_inf_nan=False)
 
 
 class WorkflowRequest(BaseModel):
@@ -212,7 +214,9 @@ class DeterministicPilotPlanner:
         if request.workflow_mode == "process_path_execution":
             graph.add_task(TaskNode(task_node_id="T1", capability="process_planning"))
             graph.add_task(TaskNode(task_node_id="T2", capability="surface_path_planning", depends_on=["T1"]))
-            graph.add_task(TaskNode(task_node_id="T3", capability="task_execution", depends_on=["T2"]))
+            # G-code는 사람이 UNIST Agent에 넘기므로 성균관대 단계에서 끝납니다.
+            if request.input.get("execution_mode") != "gcode":
+                graph.add_task(TaskNode(task_node_id="T3", capability="task_execution", depends_on=["T2"]))
             return graph
         graph.add_task(
             TaskNode(

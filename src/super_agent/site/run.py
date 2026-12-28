@@ -6,6 +6,7 @@
     uv run python -m super_agent.site.run main --aws        메인 PC, 성균관대와 대시보드
     uv run python -m super_agent.site.run main --practice   중앙대 없이 연습용 숫자로
     uv run python -m super_agent.site.run main --demo       중앙대 데모로 합성 가공 조건 비교
+    uv run python -m super_agent.site.run main --gcode      UNIST에 넘길 G-code까지. Agent끼리 Kafka로 통신
 
 메인 PC는 설정의 transport가 http인 기관을 함께 켜고 바로 부릅니다.
 kafka인 기관은 다른 PC에 있는 것으로 보고 Kafka 서버를 거쳐 부릅니다.
@@ -63,16 +64,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     backend = parser.add_mutually_exclusive_group()
     backend.add_argument("--practice", action="store_true", help="중앙대를 부르지 않고 연습용 숫자를 씁니다(중앙대 답 아님).")
     backend.add_argument("--demo", action="store_true", help="중앙대 모의 에이전트로 합성 가공 조건을 비교합니다.")
+    backend.add_argument("--gcode", action="store_true", help="연습용 숫자로 G-code를 만듭니다. 올리기와 실행은 사람이 합니다.")
     backend.add_argument("--aws", action="store_true", help="이번 실행에만 중앙대와 UNIST에 Kafka를 사용합니다.")
+    parser.add_argument("--cau-away", action="store_true", help="--gcode와 함께 씁니다. 중앙대는 다른 PC에서 켭니다.")
     parser.add_argument("--configured", action="store_true", help="고급 설정. --aws와 함께 기존 혼합 구성과 백엔드를 사용합니다.")
     parser.add_argument("--config", default="config/unist_visit.yaml")
     parser.add_argument("--env-file", default="site.env")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args(argv)
 
-    if not args.aws and (args.role != "main" or args.configured):
+    if args.cau_away and not args.gcode or args.gcode and args.role == "unist":
+        parser.error("--gcode는 main과 cau에서, --cau-away는 --gcode와 함께 씁니다.")
+    if not args.aws and (args.role != "main" and not args.gcode or args.configured):
         parser.error("다른 PC와 통신하려면 --aws를 명시하세요. 로컬은 main만 실행합니다.")
-    mode: SiteMode = "configured" if args.configured else "aws" if args.aws else "practice" if args.practice else "local"
+    mode: SiteMode = ("configured" if args.configured else "aws" if args.aws else "gcode" if args.gcode
+                      else "practice" if args.practice else "local")
     env = _child_environment(args.config, args.env_file)
     env["NO_PROXY"] = ",".join(filter(None, [os.environ.get("NO_PROXY"), "127.0.0.1", "localhost"]))
     env["TWINVERSE_SITE_MODE"] = mode
@@ -82,15 +88,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"설정 확인 필요 ({type(exc).__name__}). 시연 HTTP 주소는 127.0.0.1을 사용하세요.")
         return 1
     print({"local": "로컬 HTTP · AWS 연결 꺼짐", "practice": "로컬 HTTP · 고정값 연습",
+           "gcode": "Kafka · 연습용 숫자로 G-code 만들기" if config.kafka.bootstrap_servers else "site.env에 Kafka 주소가 없어 이 PC 안에서 HTTP로 통신합니다.",
            "aws": "통합 Kafka · 중앙대 및 UNIST", "configured": "사용자 지정 구성"}[mode], flush=True)
 
     if args.role == "main":
         away = [name for name, agent in config.agents.items() if agent.transport == "kafka"]
-        here = [name for name in config.agents if name not in away] + ["supervisor"]
+        # G-code 모드는 이 PC에서 켠 프로그램끼리도 Kafka로 주고받습니다.
+        here = [name for name in config.agents if name not in away or args.gcode and not (args.cau_away and name == "cau_process")] + ["supervisor"]
     else:
         away = here = [{"cau": "cau_process", "unist": "unist_task"}[args.role]]
         if config.agents[away[0]].transport != "kafka":
-            parser.error("분산 역할의 transport가 kafka인지 확인하세요.")
+            parser.error("분산 역할에는 Kafka가 필요합니다. site.env의 KAFKA_BOOTSTRAP_SERVERS를 확인하세요.")
     if away:
         try:
             if not asyncio.run(topics_ready(config.kafka, [*(config.agents[name].request_topic(name) for name in away), config.kafka.reply_topic])):
@@ -112,7 +120,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"이 PC의 다른 창에서 작업자 콘솔을 실행하세요. uv run python -m unist.operator --port {config.unist.unity_tcp_port}")
         if args.role == "main":
             dashboard = f"http://{config.supervisor.host}:{config.supervisor.port}/dashboard"
-            print(f"\n대시보드: {dashboard}\nUnity에서 Play를 누른 뒤 대시보드에서 '작업 실행'을 누릅니다.")
+            print(f"\n대시보드: {dashboard}")
+            if args.cau_away:
+                print("중앙대 PC에서는 .\\demo.cmd gcode cau 를 켭니다.")
+            print("'작업 실행'을 누른 뒤 'AARB에 올리기'나 'G-code 복사'로 UNIST에 넘깁니다." if mode == "gcode"
+                  else "Unity에서 Play를 누른 뒤 대시보드에서 '작업 실행'을 누릅니다.")
             if not args.no_browser:
                 webbrowser.open(dashboard)
         print("이 창은 끝날 때까지 켜 둡니다. 끝내려면 Ctrl+C를 누릅니다.", flush=True)

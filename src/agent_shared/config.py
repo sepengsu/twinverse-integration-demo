@@ -16,7 +16,7 @@ from typing import Any, Literal, Mapping
 
 import yaml
 from dotenv import dotenv_values
-from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, PositiveFloat, model_validator
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, PositiveFloat, SecretStr, model_validator
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -222,13 +222,17 @@ class UnistSiteConfig(BaseModel):
     limits: UnistLimits = Field(default_factory=UnistLimits)
     scene_id: str = "GantryRobotArm"
     robot_id: str = "unist_gantry_5axis"
-    unity_transport: Literal["tcp", "http"] = "tcp"
+    # gcode: Unity에 직접 연결하지 않고, 사람이 G-code를 UNIST Agent에 넘깁니다.
+    unity_transport: Literal["tcp", "http", "gcode"] = "tcp"
     unity_tcp_port: int = Field(default=9103, ge=1024, le=65535)
     approval_timeout_seconds: PositiveFloat = 300.0
     allow_machine_run: bool = False
     spindle_on_machine: bool = False
     # 이 시간 동안 Unity가 답하지 않으면 작업을 실패로 끝냅니다.
     unity_lost_seconds: PositiveFloat = 15.0
+    # G-code를 올릴 UNIST의 AARB 서버. 주소와 토큰은 site.env에만 적습니다.
+    aarb_url: str = ""
+    aarb_token: SecretStr = SecretStr("")
 
 
 class AppConfig(BaseModel):
@@ -294,6 +298,8 @@ ENV_ALIASES: dict[str, tuple[str, ...]] = {
     "UNIST_UNITY_TCP_PORT": ("unist", "unity_tcp_port"),
     "UNIST_ALLOW_MACHINE_RUN": ("unist", "allow_machine_run"),
     "UNIST_SPINDLE_ON_MACHINE": ("unist", "spindle_on_machine"),
+    "AARB_URL": ("unist", "aarb_url"),
+    "AARB_TOKEN": ("unist", "aarb_token"),
     "KAFKA_BOOTSTRAP_SERVERS": ("kafka", "bootstrap_servers"),
 }
 
@@ -367,23 +373,29 @@ def _apply_environment_overrides(data: dict[str, Any], environment: Mapping[str,
                 break
 
 
-SiteMode = Literal["local", "practice", "aws", "configured"]
+SiteMode = Literal["local", "practice", "gcode", "aws", "configured"]
 
 
 def _apply_site_mode(data: dict[str, Any], mode: str) -> None:
     """Apply the launcher choice last, including in each child process."""
     if mode == "configured":  # Explicit opt-in for custom, mixed-site deployments.
         return
-    if mode not in ("local", "practice", "aws"):
+    if mode not in ("local", "practice", "gcode", "aws"):
         raise ValueError("잘못된 시연 모드입니다.")
-    agents = data["agents"]
+    agents, gcode = data["agents"], mode == "gcode"
+    if gcode:
+        # UNIST 쪽은 UNIST Agent가 맡으므로 우리 UNIST 프로그램은 켜지 않습니다.
+        agents.pop("unist_task", None)
+    # G-code 모드는 site.env에 Kafka 주소가 있으면 Agent끼리 모두 Kafka로 주고받습니다.
+    server = str(data.get("kafka", {}).get("bootstrap_servers", "")).strip()
     for role, agent in agents.items():
-        remote = mode == "aws" and role in {"cau_process", "unist_task"}
+        remote = bool(server) if gcode else mode == "aws" and role in {"cau_process", "unist_task"}
         agent["transport"] = "kafka" if remote else "http"
-    agents["cau_process"]["backend"] = {"type": "dummy" if mode == "practice" else "demo"}
-    data.setdefault("unist", {}).update(unity_transport="tcp", allow_machine_run=False, spindle_on_machine=False)
+    # 중앙대 데모의 합성 조건은 트윈에만 쓰므로, 실제 장비로 갈 수 있는 G-code에는 연습용 숫자를 씁니다.
+    agents["cau_process"]["backend"] = {"type": "dummy" if gcode or mode == "practice" else "demo"}
+    data.setdefault("unist", {}).update(unity_transport="gcode" if gcode else "tcp", allow_machine_run=False, spindle_on_machine=False)
     data["kafka_events"] = {"enabled": False}
-    if mode != "aws":
+    if mode not in ("aws", "gcode"):
         data.setdefault("kafka", {})["bootstrap_servers"] = ""
 
 
@@ -418,7 +430,7 @@ def load_config(
     if cau.get("backend", {}).get("type") == "demo":
         cau["capabilities"] = ["process_planning", "equipment_selection", "process_information"]
     config = AppConfig.model_validate(data)
-    if mode in ("local", "practice", "aws"):
+    if mode in ("local", "practice", "gcode", "aws"):
         hosts = {"127.0.0.1", "localhost"}
         if config.supervisor.host not in hosts or any(
             a.a2a.host not in hosts or (a.a2a.base_url and (

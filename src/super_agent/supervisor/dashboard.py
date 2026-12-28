@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from starlette.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 
+from super_agent.supervisor import aarb
 from super_agent.supervisor.workflow import WorkflowRequest
 from agent_shared.config import AppConfig
 from super_agent.site.check import check as check_visit
@@ -134,7 +136,9 @@ class Dashboard:
             "mode": "orchestrator", "enabled": True, "status": "online", "latency_ms": 0,
             "card": None, "error": None,
         })
-        site = self.config.unist.model_dump(mode="json", include={"limits", "robot_id", "scene_id"}) if "unist_task" in self.config.agents else None
+        unist = self.config.unist
+        site = {**unist.model_dump(mode="json", include={"limits", "robot_id", "scene_id", "unity_transport"}), "aarb": aarb.ready(unist)} if (
+            "unist_task" in self.config.agents or unist.unity_transport == "gcode") else None
         return JSONResponse({"agents": rows, "site": site}, headers={"Cache-Control": "no-store"})
 
     async def preflight(self, request: Request) -> JSONResponse:
@@ -203,6 +207,33 @@ class Dashboard:
             task.cancel()
         return JSONResponse({"global_task_id": task_id, "status": "canceling"}, status_code=202)
 
+    async def upload(self, request: Request) -> JSONResponse:
+        """사람이 대시보드에서 누를 때만, 끝난 작업의 G-code를 UNIST의 AARB 서버에 올립니다."""
+        origin = request.headers.get("origin")
+        if origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
+            return JSONResponse({"error": "cross_origin_request"}, status_code=403)
+        task_id, unist = request.path_params["global_task_id"], self.config.unist
+        state = await self.executor.state_store.get(task_id)
+        text = state.artifacts.get("surface_path", {}).get("gcode") if state else None
+        if not text or not aarb.ready(unist):
+            return JSONResponse({"error": "nothing_to_upload", "message": "올릴 G-code나 AARB 주소, 토큰이 없습니다."}, status_code=409)
+        name = re.sub(r"[^0-9A-Za-z._-]", "_", task_id)[:100] + ".nc"
+        # 내용이 같은 파일은 서버 목록에 새로 나오지 않아, 작업 번호를 주석 한 줄로 넣습니다.
+        text = text.replace("M62\n", f"M62\n({name})\n", 1)
+        step = {"capability": "gcode_upload", "data": {"method": "POST", "url": f"{unist.aarb_url}/api/twin/gcode"}}
+        self.traces.emit(task_id, "http_request", source="supervisor", target="unist_task", **step)
+        try:
+            result = await aarb.upload(unist, name, text)
+        except aarb.UploadError as exc:
+            self.traces.emit(task_id, "http_response", source="unist_task", target="supervisor", status="failed",
+                             capability="gcode_upload", data={**step["data"], "error": str(exc)})
+            return JSONResponse({"error": "upload_failed", "message": str(exc)}, status_code=502)
+        self.traces.set_state(await self.executor.state_store.save_artifact(task_id, "aarb_upload", result))
+        self.traces.emit(task_id, "http_response", source="unist_task", target="supervisor", status="completed",
+                         capability="gcode_upload", data={**step["data"], "body": result})
+        self.traces._record(task_id)
+        return JSONResponse(result)
+
     async def events(self, request: Request) -> StreamingResponse:
         try:
             cursor = max(0, int(request.headers.get("last-event-id") or request.query_params.get("after", "0")))
@@ -250,6 +281,7 @@ class Dashboard:
             Route("/dashboard/api/preflight", self.preflight, methods=["POST"]),
             Route("/dashboard/api/workflows", self.launch, methods=["POST"]),
             Route("/dashboard/api/workflows/{global_task_id:str}/cancel", self.cancel, methods=["POST"]),
+            Route("/dashboard/api/workflows/{global_task_id:str}/upload", self.upload, methods=["POST"]),
             Route("/dashboard/api/events", self.events),
             Route("/dashboard/api/unity/job", self.unity_job),
             Route("/dashboard/api/unity/report", self.unity_report, methods=["POST"]),

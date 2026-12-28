@@ -5,6 +5,8 @@ const phaseText = {queued:"UNIST에 전달됨",checking:"도달 검사 중",wait
 const phaseOrder = ["queued","checking","waiting_approval","approved","running","completed"];
 let site = null; // UNIST가 등록된 구성에서만 채워집니다(작업 범위, 장비 이름).
 
+// UNIST Agent에 G-code를 넘기는 구성. 스핀들과 붙여넣기는 사람이 합니다.
+const usesGcode = () => site?.unity_transport === "gcode";
 const isPathRun = current => current?.request?.workflow_mode === PATH_MODE;
 const digits = (value, count = 0) => value == null ? "—" : Number(value).toLocaleString("ko-KR", {maximumFractionDigits:count});
 
@@ -19,6 +21,8 @@ function pathState(current) {
     conditions:artifacts.machining_conditions, practice:artifacts.process_plan?.deterministic === true,
     demo:artifacts.process_plan?.cau_report?.metadata?.demo === true, path:artifacts.surface_path, result, last,
     machine:current?.request?.input?.execution_mode === "machine_dry_run",
+    gcode:current ? current.request?.input?.execution_mode === "gcode" : usesGcode(), touches:current?.request?.input?.lift_mm === 0,
+    uploaded:artifacts.aarb_upload,
     status:name => nodes.find(node => node.capability === name)?.status || "pending",
     passed:phase => reached >= phaseOrder.indexOf(phase),
     ratio:result ? result.progress : last?.progress || 0,
@@ -35,6 +39,7 @@ function pathLabel(current) {
     return run.last?.phase === "running" ? (run.machine ? "장비 지령 중" : "트윈 실행 중") : phaseText[run.last?.phase] || "UNIST에 요청 중";
   }
   if (current.status === "completed") {
+    if (run.gcode) return run.uploaded ? "AARB에 등록됨 · 실행은 UNIST에서" : `G-code 준비됨 · ${site?.aarb ? "AARB에 올리세요" : "UNIST Agent에 붙여넣으세요"}`;
     if (run.demo) return result?.executor === "fake_unity" ? "통합 시연 완료 · 모의 실행기" : "통합 시연 완료 · Unity 트윈";
     const pretend = [run.practice && "중앙대 답", result?.executor === "fake_unity" && "Unity"].filter(Boolean);
     if (result?.machine_motion === "commanded") return "장비 지령 완료 · 현장 확인 필요";
@@ -50,6 +55,21 @@ function pathStages(run) {
   const working = execution === "working", ended = !["working","pending"].includes(execution);
   const planned = (status, text) => ({completed:["done",text],working:["active","진행 중"],pending:["pending","대기"],blocked:["skipped","실행 안 함"]}[status] || ["failed","멈춤"]);
   const step = (done, active, text, wait) => done ? ["done",text] : working && active ? ["active",wait] : ended && active && execution !== "blocked" ? ["failed","멈춤"] : [ended ? "skipped" : "pending", ended ? "실행 안 함" : "대기"];
+  if (run.gcode) {
+    const byHand = text => [path ? "active" : "pending", path ? text : "대기"];
+    return [
+      ["공정조건", ...planned(run.status("process_planning"), conditions ? `S${digits(conditions.spindle_speed_rpm)} · F${digits(conditions.feed_rate_mm_min)}` : "받음")],
+      ["G-code", ...planned(run.status("surface_path_planning"), path ? `${path.pass_count}줄 · ${digits(path.path_length_mm)} mm` : "받음")],
+      ...(site?.aarb ? [
+        ["AARB에 올리기", ...(run.uploaded ? ["done", "등록됨"] : byHand("아래 버튼"))],
+        ["스핀들 켜고 실행", ...byHand(run.touches ? "UNIST에서 사람이" : "닿지 않아 꺼도 됨")],
+      ] : [
+        ["스핀들 켜기", ...byHand(run.touches ? "사람이 직접" : "닿지 않아 꺼도 됨")],
+        ["UNIST Agent", ...byHand("G-code 붙여넣기")],
+      ]),
+      ["스핀들 끄기", ...byHand("끝나면 사람이 직접")],
+    ];
+  }
   const at = phase => result?.timestamps?.[phase] ? time(result.timestamps[phase]) : "완료";
   return [
     ["공정조건", ...planned(run.status("process_planning"), conditions ? `${run.practice && !run.demo ? "연습용 " : ""}S${digits(conditions.spindle_speed_rpm)} · F${digits(conditions.feed_rate_mm_min)}` : "받음")],
@@ -65,12 +85,16 @@ function renderPathExecution(current) {
   $("film-id").textContent = current?.global_task_id || "작업 대기";
   $("execution-status").textContent = current ? pathLabel(current) : "작업 대기";
   $("execution-status").classList.toggle("failed", current?.status === "failed");
-  $("execution-route").textContent = "중앙대 공정조건 → 성균관대 가공 경로 → UNIST 작업자 승인 → 실행";
+  $("execution-route").textContent = run.gcode ? `중앙대 공정조건 → 성균관대 G-code → ${site?.aarb ? "AARB 서버에 올리기 → UNIST에서 스핀들 켜고 실행" : "사람이 스핀들 켜기 → UNIST Agent 실행"} → 스핀들 끄기`
+    : "중앙대 공정조건 → 성균관대 가공 경로 → UNIST 작업자 승인 → 실행";
   $("execution-stages").innerHTML = pathStages(run).map(([name,state,text], i) => `<div class="execution-step ${state}"><span>${state === "done" ? "✓" : i + 1}</span><strong>${name}</strong><small>${escapeHtml(text)}</small></div>`).join("");
   $("preview-progress").style.width = `${Math.round(run.ratio * 100)}%`;
   const facts = [];
   if (run.result) facts.push(["최종 오차", finalError(run.result)], ["정지 판정", stopSummary(run.result)]);
   if (conditions) facts.push(["조건 출처", conditions.source], ...conditions.adjustments.map(text => ["조정", text]));
+  if (run.gcode && run.path) facts.push(["높이", run.touches ? "시편에 닿습니다. 스핀들이 돌고 있는지 먼저 보세요." : `시편 위 ${digits(current.request.input.lift_mm, 3)} mm에서만 움직입니다.`],
+    ["시작 전", "공구를 시편보다 높은 곳에 두세요. 첫 줄은 지금 위치에서 시작점까지 곧바로 갑니다."]);
+  if (run.uploaded) facts.push(["AARB 등록", `${run.uploaded.program_id} · ${run.uploaded.name}`]);
   if (run.message) facts.push([current.status === "failed" ? "이유" : "상태", run.message]);
   $("execution-facts").innerHTML = facts.length ? facts.map(([name,text]) => `<span><b>${name}</b> ${escapeHtml(text)}</span>`).join("") : current ? "중앙대에 공정조건을 요청했습니다." : "작업을 실행하면 단계마다 결과가 표시됩니다.";
   $("cau-result").hidden = true;
@@ -114,6 +138,11 @@ function renderSiteCards() {
   if (unity?.transport === "tcp" && unity.connected) {
     $("unity-live").textContent = unity.executor === "fake_unity" ? "TCP 모의 실행기 연결됨" : "UNIST Unity · TCP 연결됨";
   }
+  if (usesGcode()) {
+    const card = $("agent-unist_task");
+    card.querySelector(".agent-role").textContent = site?.aarb ? "AARB 서버로 G-code를 받음" : "사람이 G-code를 붙여넣음"; card.querySelector(".agent-status").textContent = "UNIST 쪽";
+    $("unity-live").hidden = true; $("film-mode").textContent = "G-code 전달";
+  }
   $("machine-option").disabled = cau.backend === "demo" || !health("unist_task").machine_run_allowed;
   if ($("machine-option").disabled) $("execution-mode").value = "unity_simulation";
   $("film-mode").textContent = unity?.executor === "fake_unity" ? "모의 실행" : unity?.connected ? "Unity 트윈" : "연결 확인 중";
@@ -126,6 +155,7 @@ function pathNodeText(id, current) {
   if (id === "skku_robot" && path) return `경로 ${digits(path.path_length_mm)} mm · 약 ${digits(path.estimated_seconds)}초`;
   if (id === "cau_process" && run.status("process_planning") === "failed") return "공정조건 확인 필요";
   if (["skku_robot","unist_task"].includes(id) && run.status(id === "skku_robot" ? "surface_path_planning" : "task_execution") === "blocked") return "실행 안 함";
+  if (id === "unist_task" && run.gcode) return run.uploaded ? "등록됨 · 실행 대기" : path ? site?.aarb ? "올리기 전" : "G-code를 붙여넣으세요" : "대기";
   if (id === "unist_task" && run.status("task_execution") !== "pending") return pathLabel(current);
   return null;
 }
@@ -145,15 +175,33 @@ function fillPathForm() {
     $(id).value = value; $(id).min = limits[`${axis}_min_mm`]; $(id).max = limits[`${axis}_max_mm`];
   }
   $("approach").max = limits.z_max_mm;
+  if (!usesGcode()) return;
+  $("mode-field").hidden = $("approach-field").hidden = true; $("lift-field").hidden = false; $("step-over").value = 2.5;
+  document.querySelector(`#workflow-mode [value="${PATH_MODE}"]`).textContent = `공정조건 → G-code → ${site?.aarb ? "UNIST AARB" : "UNIST Agent"}`;
+  $("goal").value = "평면 시편을 일정한 간격으로 훑는 G-code를 만듭니다.";
+  $("path-note").textContent = "좌표는 UNIST G-code의 원점(X0 Y0 Z0) 기준입니다. 세로 줄은 가로 줄의 두 배 간격으로 지나갑니다.";
 }
 function pathInput() {
   const number = id => Number($(id).value);
   return {
     material:$("material").value.trim() || null,
     region:{x_min_mm:number("x-min"),x_max_mm:number("x-max"),y_min_mm:number("y-min"),y_max_mm:number("y-max")},
-    step_over_mm:number("step-over"), approach_height_mm:number("approach"), execution_mode:$("execution-mode").value,
+    step_over_mm:number("step-over"), approach_height_mm:number("approach"),
+    ...(usesGcode() ? {execution_mode:"gcode", lift_mm:number("lift")} : {execution_mode:$("execution-mode").value}),
   };
 }
+
+document.getElementById("upload-gcode").addEventListener("click", async () => {
+  if (pathState(workflow()).touches && !confirm("시편에 닿는 G-code입니다. UNIST의 AARB 서버에 올릴까요?")) return;
+  $("upload-gcode").disabled = true; error("");
+  try { const {program_id} = await api(`workflows/${encodeURIComponent(selectedRun)}/upload`, {method:"POST"}); toast(`AARB 서버에 등록했습니다. ${program_id}`); }
+  catch (exc) { error(exc.message); }
+  await refreshSnapshot();
+});
+document.getElementById("copy-gcode").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("gcode").textContent); toast("G-code를 복사했습니다. UNIST Agent에 붙여넣으세요."); }
+  catch (_) { getSelection().selectAllChildren($("gcode")); toast("Ctrl+C를 눌러 복사하세요."); }
+});
 
 // ---- 경로 그림 ----
 function pathTrace(current) {
@@ -190,6 +238,10 @@ const niceStep = (span, room) => [1,2,5,10,20,50,100,200,500].find(step => span 
 function renderPathView(current) {
   const plan = (pathState(current).path?.targets || []).map(target => target.position), trace = pathTrace(current);
   $("path-rows").innerHTML = pathRows(current).map(([name,text]) => `<div><dt>${name}</dt><dd>${escapeHtml(text)}</dd></div>`).join("");
+  const {uploaded, path} = pathState(current), gcode = path?.gcode || "", upload = $("upload-gcode");
+  $("gcode-box").hidden = !gcode;
+  upload.hidden = !site?.aarb; upload.disabled = Boolean(uploaded); upload.textContent = uploaded ? "등록됨 ✓" : "AARB에 올리기";
+  if ($("gcode").textContent !== gcode) $("gcode").textContent = gcode;
   const box = $("path-plot"), width = box.clientWidth, height = box.clientHeight;
   $("path-tip").hidden = true;
   $("path-legend").hidden = !plan.length;

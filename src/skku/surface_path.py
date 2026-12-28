@@ -13,6 +13,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, model_validator
 
 from skku.backend import PathGenerationError
+from skku.gcode import cross_hatch, split
 from skku.models import RobotContract
 
 
@@ -43,6 +44,9 @@ class SurfacePathInput(RobotContract):
     approach_height_mm: Positive = 10.0
     feed_rate_mm_min: Positive
     spindle_speed_rpm: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0.0
+    # UNIST Agent에게 넘길 G-code로 만듭니다. lift_mm는 시편에서 띄우는 높이이고 0이면 시편에 닿습니다.
+    gcode: bool = False
+    lift_mm: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 10.0
 
 
 class SurfacePathRequest(RobotContract):
@@ -79,6 +83,7 @@ class SurfacePathArtifact(RobotContract):
     path_length_mm: Number
     estimated_seconds: Number
     targets: list[PathPoint] = Field(min_length=2)
+    gcode: str = ""
 
 
 class SurfacePathPlanner:
@@ -86,18 +91,24 @@ class SurfacePathPlanner:
         self.path_file = path_file
 
     async def plan(self, request: SurfacePathRequest) -> SurfacePathArtifact:
-        values = request.input
-        points = self._from_file(self.path_file) if self.path_file is not None else _raster(values)
+        values, region, gcode = request.input, request.input.region, ""
+        if values.gcode:
+            if self.path_file is not None:
+                raise PathGenerationError("G-code는 화면에 넣은 범위로 만듭니다. site.env의 SKKU_PATH_FILE 줄을 지우고 다시 켜세요.")
+            gcode, points = cross_hatch((region.x_min_mm, region.x_max_mm), (region.y_min_mm, region.y_max_mm),
+                                        values.step_over_mm, values.feed_rate_mm_min, values.lift_mm)
+        else:
+            points = self._from_file(self.path_file) if self.path_file is not None else _raster(values)
         positions = [point["position"] for point in points]
         length = sum(math.dist(a, b) for a, b in zip(positions, positions[1:]))
         return SurfacePathArtifact(
             request_id=request.request_id, global_task_id=request.global_task_id,
             plan_id=f"SP-{request.global_task_id}", path_id=f"PATH-{request.global_task_id}",
-            planner=f"file:{self.path_file.name}" if self.path_file is not None else "raster",
+            planner="gcode" if gcode else f"file:{self.path_file.name}" if self.path_file is not None else "raster",
             feed_rate_mm_min=values.feed_rate_mm_min, spindle_speed_rpm=values.spindle_speed_rpm,
             pass_count=sum(point["role"] == "pass_end" for point in points),
             path_length_mm=round(length, 3), estimated_seconds=round(length / values.feed_rate_mm_min * 60, 2),
-            targets=[PathPoint(target_id=f"P{index:03d}", **point) for index, point in enumerate(points, start=1)],
+            targets=[PathPoint(target_id=f"P{index:03d}", **point) for index, point in enumerate(points, start=1)], gcode=gcode,
         )
 
     @staticmethod
@@ -118,14 +129,12 @@ class SurfacePathPlanner:
 def _raster(values: SurfacePathInput) -> list[dict[str, Any]]:
     """첫 점 위로 접근 → X 방향 왕복 → 위로 빠짐 → 원점 위로 복귀."""
     region, height = values.region, values.approach_height_mm
-    # 간격이 딱 나누어떨어지지 않으면 요청한 간격보다 좁게 맞춥니다.
-    gaps = max(1, math.ceil((region.y_max_mm - region.y_min_mm) / values.step_over_mm - 1e-9))
-    lines = [region.y_min_mm + (region.y_max_mm - region.y_min_mm) * index / gaps for index in range(gaps + 1)]
-    points = [{"role": "approach", "position": [region.x_min_mm, lines[0], height]}]
-    for index, y in enumerate(lines):
+    rows = split(region.y_min_mm, region.y_max_mm, values.step_over_mm)
+    points = [{"role": "approach", "position": [region.x_min_mm, rows[0], height]}]
+    for index, y in enumerate(rows):
         start, end = (region.x_min_mm, region.x_max_mm) if index % 2 == 0 else (region.x_max_mm, region.x_min_mm)
-        points.append({"role": "pass_start", "position": [start, round(y, 4), 0.0]})
-        points.append({"role": "pass_end", "position": [end, round(y, 4), 0.0]})
+        points.append({"role": "pass_start", "position": [start, y, 0.0]})
+        points.append({"role": "pass_end", "position": [end, y, 0.0]})
     x, y, _ = points[-1]["position"]
     points.append({"role": "retract", "position": [x, y, height]})
     points.append({"role": "return", "position": [0.0, 0.0, height]})

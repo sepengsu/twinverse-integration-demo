@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 평소 연습 | `.\demo.cmd` | 로컬 HTTP. 세 기관 모두 127.0.0.1, Kafka와 이벤트 복제 꺼짐 |
 | 한 화면에서 실제 Unity 시연 | `.\demo.cmd show`와 새 창에서 `.\demo.cmd show-operator` | [통합 시연](http://127.0.0.1:9010/dashboard/show) 전용 로컬 HTTP, Unity 제어 TCP 9113 |
+| UNIST Agent에 G-code로 넘기기 | `.\demo.cmd gcode` | Agent끼리 Kafka로 통신. 중앙대 자리는 연습용 숫자. 만든 G-code를 버튼으로 UNIST의 AARB 서버에 올리고, 스핀들은 사람이 켜고 끔 ([순서](START_3PC.md#unist-agent에-g-code로-넘기기)) |
 | 현장 점검 | 세 PC에서 `.\demo.cmd aws check` | site.env의 KAFKA_BOOTSTRAP_SERVERS에 같은 주소를 넣고 기존 토픽 3개 조회 |
 | 기관 실행 | 중앙대 `.\demo.cmd aws cau`, UNIST `.\demo.cmd aws unist` | 각 PC에서 역할 하나씩 실행 |
 | Unity 승인 | Unity 사본 Play 후 같은 PC 새 창에서 `.\demo.cmd operator` | 두 모드 모두 TCP/JSON 127.0.0.1:9103, 트윈 전용 |

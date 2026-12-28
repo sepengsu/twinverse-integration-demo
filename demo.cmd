@@ -6,6 +6,7 @@ set "PYTHONUNBUFFERED=1"
 set "PYTHONPATH=%CD%\src"
 set "UV_PROJECT_ENVIRONMENT="
 set "TWINVERSE_SITE_MODE="
+set "GCODE="
 set "NO_PROXY=127.0.0.1,localhost"
 set "RUN=.venv\Scripts\python.exe -m"
 if /i "%~1"=="setup" goto setup
@@ -15,6 +16,7 @@ if not exist "site.env" goto needsetup
 if "%~1"=="" goto local
 if /i "%~1"=="local" goto local
 if /i "%~1"=="main" goto local
+if /i "%~1"=="gcode" goto gcode
 if /i "%~1"=="show" goto show
 if /i "%~1"=="show-operator" goto showoperator
 if /i "%~1"=="qa" goto qa
@@ -24,6 +26,7 @@ if /i "%~1"=="aws" goto aws
 :help
 echo Integrated local view: .\demo.cmd show ^| show-operator
 echo Rehearsal: .\demo.cmd setup ^| local [--no-browser] ^| qa ^| operator ^| status
+echo G-code for UNIST, agents over Kafka: .\demo.cmd gcode [main ^| cau] [--no-browser]
 echo On site:   .\demo.cmd aws check ^| cau ^| unist ^| ping ^| main [--no-browser]
 echo Running .\demo.cmd alone always starts local HTTP.
 exit /b 1
@@ -55,6 +58,15 @@ exit /b %errorlevel%
 :showoperator
 set "UNIST_SESSION_DIR="
 %RUN% unist.operator --port 9113
+exit /b %errorlevel%
+:gcode
+if not "%~2"=="" if /i not "%~2"=="main" if /i not "%~2"=="cau" if /i not "%~2"=="--no-browser" goto help
+set "GCODE=main --gcode"
+if /i "%~2"=="main" set "GCODE=main --gcode --cau-away"
+if /i "%~2"=="cau" set "GCODE=cau --gcode"
+if /i "%~2"=="--no-browser" set "GCODE=main --gcode --no-browser"
+if /i "%~3"=="--no-browser" set "GCODE=%GCODE% --no-browser"
+%RUN% super_agent.site.run %GCODE%
 exit /b %errorlevel%
 :local
 if not "%~3"=="" goto help

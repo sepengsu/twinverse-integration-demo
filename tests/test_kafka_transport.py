@@ -17,6 +17,7 @@ from agent_shared.kafka_contracts import KafkaRequestEnvelope
 from super_agent.site.run import topics_ready
 from super_agent.supervisor.a2a_client import A2AClientError
 from super_agent.supervisor.kafka_a2a_client import KafkaA2AClient, KafkaRequestReply
+from tests.test_gcode import gcode_site, make
 from tests.site_support import endpoint, free_port, never, payload, unist_agent, unist_site, until
 from tests.test_path_execution import SMALL, visit, whole_site
 
@@ -33,6 +34,21 @@ class KafkaTransportTests(unittest.IsolatedAsyncioTestCase):
         names = [self.kafka.reply_topic, *(f"{self.prefix}.{name}.request" for name in ("cau_process", "skku_robot", "unist_task"))]
         with patch("builtins.input", return_value="y"):
             self.assertTrue(await topics_ready(self.kafka, names))
+
+    async def test_gcode_agents_talk_only_over_kafka(self) -> None:
+        async with gcode_site(topics=self.prefix, kafka={"bootstrap_servers": BOOTSTRAP, "first_reply_timeout_seconds": 15}) as client:
+            for _ in range(100):  # 두 기관이 Kafka에 붙을 때까지 기다립니다.
+                rows = (await client.get("/dashboard/api/agents")).json()["agents"]
+                if all(row["status"] == "online" for row in rows):
+                    break
+                await asyncio.sleep(.2)
+            body = await make(client, {"lift_mm": 0})
+            events = (await client.get("/dashboard/api/snapshot")).json()["events"]
+        self.assertEqual(body["status"], "completed", body["errors"])
+        self.assertTrue(body["artifacts"]["surface_path"]["gcode"].startswith("%"))
+        sent = [(event["kind"], event["source"], event["target"]) for event in events if event["kind"].startswith(("kafka_", "http_"))]
+        self.assertEqual(sent, [("kafka_request", "supervisor", "cau_process"), ("kafka_reply", "cau_process", "supervisor"),
+                                ("kafka_request", "supervisor", "skku_robot"), ("kafka_reply", "skku_robot", "supervisor")])
 
     def unist(self, **options: Any) -> Any:
         return unist_site(kafka=self.kafka, transport="kafka", kafka_request_topic=self.topic, **options)

@@ -5,7 +5,7 @@ const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"
 const statusLabel = {pending:"대기",working:"진행 중",completed:"완료",failed:"실패",blocked:"선행 작업 실패",input_required:"입력 필요",accepted:"접수됨",canceled:"취소됨",rejected:"거절됨"};
 const names = {supervisor:"Supervisor",cau_process:"중앙대",skku_robot:"성균관대",unist_task:"UNIST",user:"사용자",unity:"Unity"};
 const labels = {workflow_started:"워크플로 시작",delegation_started:"작업 요청 준비",http_request:"요청 전송",http_response:"응답 수신",task_received:"A2A 작업 결과",artifact_saved:"결과물 저장",payload_transformed:"로봇 작업으로 변환",delegation_failed:"에이전트 통신 실패",workflow_finished:"워크플로 종료",cancel_requested:"중지 요청",conditions_chosen:"공정조건을 직접 고름"};
-const capabilityNames = {robot_path_planning:"로봇 경로 계획",robot_state_query:"로봇 상태 조회",path_validation:"경로 검증",process_planning:"공정 계획",equipment_selection:"설비 선택",process_information:"공정 정보 조회",surface_path_planning:"가공 경로 계산",task_execution:"UNIST 실행"};
+const capabilityNames = {robot_path_planning:"로봇 경로 계획",robot_state_query:"로봇 상태 조회",path_validation:"경로 검증",process_planning:"공정 계획",equipment_selection:"설비 선택",process_information:"공정 정보 조회",surface_path_planning:"가공 경로 계산",task_execution:"UNIST 실행",gcode_upload:"AARB에 G-code 올리기"};
 const defaultGoals = {process_path_execution:"평면 시편 위를 일정한 간격으로 지나가는 비접촉 경로를 실행합니다.",robot_path_planning:"출발 개체에서 목적 개체까지 로봇 경로를 계획합니다.",process_then_robot:"부품의 공정 계획을 생성하고 필요한 로봇 운반 경로를 계획합니다.",robot_state_query:"로봇과 장면의 현재 상태를 조회합니다.",path_validation:"로봇 경로 요청의 검증 상태를 확인합니다.",process_planning:"부품의 공정 계획을 생성합니다.",equipment_selection:"부품의 공정에 사용할 설비를 선택합니다.",process_information:"지원하는 공정과 기능 정보를 조회합니다."};
 let previewWanted = true;
 let followLive = true;
@@ -154,8 +154,8 @@ function renderNetwork(current) {
 }
 function title(event) {
   if (event.kind === "http_request" || event.kind === "http_response") {
-    const card = (event.data?.url || "").includes("agent-card.json");
-    return `${route(event)} · ${card ? "Agent Card" : "A2A 메시지"} ${event.kind === "http_request" ? "요청" : "응답"}`;
+    const what = event.capability === "gcode_upload" ? "AARB 등록" : (event.data?.url || "").includes("agent-card.json") ? "Agent Card" : "A2A 메시지";
+    return `${route(event)} · ${what} ${event.kind === "http_request" ? "요청" : "응답"}`;
   }
   if (event.kind === "kafka_request" || event.kind === "kafka_reply") return `${route(event)} · Kafka ${event.kind === "kafka_request" ? "요청" : "응답"}`;
   if (event.kind === "task_progress") return `${route(event)} · ${phaseText[event.data?.phase] || "접수됨"}${event.data?.phase === "running" ? ` ${Math.round(event.data.progress*100)}%` : ""}`;
@@ -315,13 +315,14 @@ async function refreshAgents() {
 function updateSiteMode() {
   const remote = ["cau_process", "unist_task"].every(id =>
     agents.some(row => row.id === id && row.transport === "kafka"));
-  const local = agents.filter(row => row.id !== "supervisor").every(row =>
+  const others = agents.filter(row => row.id !== "supervisor"), kafka = remote || others.length > 0 && others.every(row => row.transport === "kafka");
+  const local = others.every(row =>
     row.transport === "http" && /^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(row.url));
   const mode = $("site-mode");
   mode.hidden = false;
-  mode.textContent = remote ? "통합 Kafka" : local ? "로컬 HTTP" : "사용자 설정";
-  mode.dataset.remote = String(remote);
-  mode.title = remote ? "중앙대와 UNIST는 Kafka로 연결합니다. 종료할 때 모든 역할을 Ctrl+C로 닫으세요."
+  mode.textContent = kafka ? "통합 Kafka" : local ? "로컬 HTTP" : "사용자 설정";
+  mode.dataset.remote = String(kafka);
+  mode.title = kafka ? `중앙대와 ${remote ? "UNIST" : "성균관대"}는 Kafka로 연결합니다. 종료할 때 모든 역할을 Ctrl+C로 닫으세요.`
                       : local ? "모든 기관이 이 PC의 HTTP 주소를 사용합니다." : "기관별 통신 방식을 확인하세요.";
   $("visit-check").hidden = !remote;
 }
@@ -347,7 +348,7 @@ function openSite(value) {
   $("open-settings").textContent = "입력 설정";
   $("edge-unist").hidden = $("agent-unist_task").hidden = false;
   const offered = agents.filter(agent => agent.enabled).flatMap(agent => agent.capabilities), modes = $("workflow-mode");
-  for (const [mode, needs] of [[PATH_MODE,["process_planning","surface_path_planning","task_execution"]],["process_then_robot",["process_planning","robot_path_planning"]]]) {
+  for (const [mode, needs] of [[PATH_MODE,["process_planning","surface_path_planning",...(usesGcode() ? [] : ["task_execution"])]],["process_then_robot",["process_planning","robot_path_planning"]]]) {
     const option = modes.querySelector(`[value="${mode}"]`);
     option.hidden = option.disabled = !needs.every(name => offered.includes(name));
   }
@@ -429,7 +430,7 @@ function updateLaunchOptions(loadAgents = false) {
   const goal = defaultGoals[direct ? capability : $("workflow-mode").value] || `선택한 ${capability} 기능을 실행합니다.`;
   if (Object.values(defaultGoals).includes($("goal").value)) $("goal").value = goal;
   $("launch-note").textContent = directDemo ? "중앙대 규칙 기반 데모 · 합성 데이터로 답하며 로봇을 실행하지 않습니다." :
-    surface ? "UNIST에서 작업을 승인한 뒤 경로를 실행합니다." : direct ? "선택한 Agent의 기능을 실행합니다." : "중앙대 공정 계획을 받은 뒤 성균관대 로봇 경로를 요청합니다.";
+    surface && usesGcode() ? "G-code를 만들기만 합니다. 올리기와 실행은 사람이 정합니다." : surface ? "UNIST에서 작업을 승인한 뒤 경로를 실행합니다." : direct ? "선택한 Agent의 기능을 실행합니다." : "중앙대 공정 계획을 받은 뒤 성균관대 로봇 경로를 요청합니다.";
   if (!workflow()) renderExecution(null);
 }
 $("workflow-mode").addEventListener("change", () => updateLaunchOptions());
