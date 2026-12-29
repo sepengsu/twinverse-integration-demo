@@ -62,6 +62,7 @@ class SlotRequest(RobotContract):
     request_id: str = Field(min_length=1)
     global_task_id: str = Field(min_length=1)
     capability: Literal["slot_milling"] = "slot_milling"
+    message: str = ""  # Supervisor가 건넨 말. 계산에는 input만 씁니다.
     input: SlotInput
     execution_mode: Literal["plan_only"] = "plan_only"
 
@@ -98,41 +99,46 @@ def plan_slots(request: SlotRequest) -> SlotPlan:
         return SlotPlan(**base, possible=False, message=message, suggestion=suggestion, input=job)
 
     if width < tool:
-        return refuse(f"폭 최소 {tool:g} mm (엔드밀 지름)", slot_width_mm=tool)
+        return refuse(f"엔드밀이 {tool:g} mm라서 그보다 좁은 홈은 팔 수 없습니다. 폭을 {tool:g} mm로 하면 됩니다", slot_width_mm=tool)
     if job.depth_mm > deepest:
-        return refuse(f"깊이 최대 {deepest:g} mm (시편 두께 {specimen.thickness_mm:g} mm)", depth_mm=deepest)
+        return refuse(f"시편 두께가 {specimen.thickness_mm:g} mm라서 그 깊이로는 바닥이 남지 않습니다. {deepest:g} mm까지는 됩니다", depth_mm=deepest)
     if area is None or area[1] < WALL + width / 2:
-        return refuse("시편이 갠트리와 로봇팔이 갈 수 있는 범위 밖")
+        return refuse("시편이 갠트리와 로봇팔이 갈 수 있는 범위 밖에 있습니다")
     placed = _place(job, area)
     if placed is None:
         # 한 칸만 바꿔서 되는 값 중, 요청한 값에서 가장 덜 바뀌는 것을 제안합니다.
         works = [(max(value / getattr(job, key), getattr(job, key) / value), key, value) for key, value in _closest_changes(job, area)]
         if not works:
-            return refuse("슬롯 수, 길이, 간격을 함께 만족하는 배치 없음")
+            return refuse("슬롯 수, 길이, 간격을 함께 만족하는 자리를 찾지 못했습니다")
         _, key, value = min(works)
-        why = {"length_mm": f"길이 {value:g} mm 가능", "slot_count": f"슬롯 최대 {value:g}개", "pitch_mm": f"간격 {value:g} mm 가능",
-               "center_x_mm": f"중심 X {value:g} mm 가능", "center_y_mm": f"중심 Y {value:g} mm 가능"}[key]
-        return refuse(f"{why} (판 크기, 고정용 구멍, 갠트리 이동 범위 기준)", **{key: value})
+        change = {"length_mm": f"길이는 {value:g} mm까지", "slot_count": f"슬롯은 {value:g}개까지", "pitch_mm": f"간격을 {value:g} mm로 하면",
+                  "center_x_mm": f"중심 X를 {value:g} mm로 하면", "center_y_mm": f"중심 Y를 {value:g} mm로 하면"}[key]
+        return refuse(f"판 크기와 고정용 구멍, 갠트리 이동 범위 때문에 그대로는 놓을 자리가 없습니다. {change} 됩니다", **{key: value})
 
     layout, lines = placed
     through = layout.length_mm == specimen.width_mm and layout.direction == "y"
     points, marks = _path(lines, layout, through)
     title = f"슬롯 {layout.slot_count} 개, 엔드밀 {tool:g} mm, 깊이 {layout.depth_mm:g} mm"
-    notes = [f"UNIST에 꽂힌 공구가 {tool:g} mm인지 확인"]
+    notes = [f"UNIST에 꽂힌 공구가 {tool:g} mm인지 확인해 주세요"]
     if through:
-        notes.append(f"공구가 판 좌우 {OUT:g} mm 밖까지 깊이 {layout.depth_mm:g} mm로 지나가니, 바이스 턱이 그보다 낮은지 확인")
+        notes.append(f"공구가 판 좌우 {OUT:g} mm 밖까지 깊이 {layout.depth_mm:g} mm로 지나가니, 바이스 턱이 그보다 낮은지 확인해 주세요")
     # UNIST Agent는 파일만 받으므로 확인할 것도 파일에 적습니다. 내용이 똑같으면 새 파일로 치지 않아 만든 시각을 함께 적습니다.
     now = datetime.now()
     about, name = [f"{title}, {now:%Y-%m-%d %H:%M:%S}", *notes], f"slot{layout.slot_count}_depth{layout.depth_mm:g}mm_tool{tool:g}mm_{now:%m%d-%H%M%S}"
     gcode = _text(about, points, marks, 0.0, layout.spindle_speed_rpm)
     measured, wrong = _look_again(gcode, layout)
     if wrong:
-        return refuse(f"G-code 실측 불일치: {', '.join(wrong)}")
+        return refuse(f"만든 G-code를 다시 재 보니 요청과 달라서 내보내지 않았습니다. {', '.join(wrong)}")
     ends = [y for _, y, *_ in points]
     decided = [name for name in SlotInput.model_fields if getattr(job, name) is None and name not in ("specimen", "slot_width_mm", "center_x_mm", "center_y_mm")]
     half = tool / 2 if through else 0.0
+    gap = f" {layout.pitch_mm:g} mm 간격으로" if layout.slot_count > 1 else ""
+    reach = "판을 좌우로 끝까지 가로지릅니다" if through else f"{'좌우' if layout.direction == 'y' else '앞뒤'} 방향으로 {layout.length_mm:g} mm 길이입니다"
+    passes = math.ceil(layout.depth_mm / layout.step_down_mm - 1e-9)
+    message = (f"요청하신 슬롯 {layout.slot_count}개를 만들었습니다. 고정용 구멍을 피해{gap} 놓았고 {reach}. "
+               + (f"깊이는 {layout.depth_mm / passes:.2g} mm씩 {passes}번에 나눠 깎습니다" if passes > 1 else "깊이는 한 번에 깎습니다"))
     return SlotPlan(
-        **base, possible=True, message=title, input=layout, decided=decided, notes=notes, measured=measured,
+        **base, possible=True, message=message, input=layout, decided=decided, notes=notes, measured=measured,
         slots=[[x0, half, x1, specimen.width_mm - half] if through else [x0, y0, x1, y1] for x0, y0, x1, y1 in lines],
         seconds=round(sum(math.dist(a[:3], b[:3]) / b[3] * 60 for a, b in zip(points, points[1:])), 1),
         joint_margin_deg=round(min(side_margin(specimen, min(ends)), side_margin(specimen, max(ends))), 1),

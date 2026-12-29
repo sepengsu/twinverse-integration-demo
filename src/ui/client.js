@@ -111,8 +111,9 @@ function marker(text, id) {
   b.onclick = () => showTrace(id);
   return b;
 }
-function userText(text) {
+function userText(text, to) {
   const node = element("div", "chat-user");
+  if (to) node.append(element("span", "chat-to", chatName(to)));
   node.append(element("p", "chat-bubble", text));
   return node;
 }
@@ -131,19 +132,25 @@ function showTurn(turn) {
   return group;
 }
 function workLine(line) {
-  if (line.who === "user") return userText(line.text);
+  if (line.who === "user") return userText(line.text, line.to);
   if (line.who === "note") return element("p","work-note",line.text);
-  const node = element("div","work-line");
+  if (line.title === "검토" && line.order) {
+    // LLM이 남긴 검토 기록은 누구에게 하는 말이 아니므로 말풍선으로 보이지 않습니다.
+    const good = line.state === "done", check = element("p", "work-line between work-check" + (good ? "" : " again"),
+      good ? "✓ " + (line.picture ? "3D 그림과 수치로" : "수치로") + " 결과를 확인했습니다" : "↻ 결과가 지시와 달라 다시 맡깁니다");
+    check.title = line.text;
+    return check;
+  }
   const who = line.agent || "supervisor";
-  const pending = {cau_process:"가공 조건을 확인하고 있어요.", skku_robot:"슬롯 경로를 계산하고 있어요."};
+  const to = who === "supervisor" ? line.to : line.needs_input ? null : "supervisor";
+  const node = element("div", to ? "work-line between" : "work-line");
   const completed = {cau_process:"가공 조건을 확인했어요.", skku_robot:"슬롯 경로와 G-code를 생성했어요."};
-  const caption = line.state === "working" ? pending[who] || "진행 중" : line.state === "failed" ? "요청 실패" :
+  const caption = line.state === "working" ? "" : line.state === "failed" ? "요청 실패" :
     line.state === "refused" ? "조건 확인 필요" : line.title === "검토" ? "검토 완료" : completed[who] || "완료";
   const metrics = (line.values || []).map(([k,v]) => k+" "+v);
   if (line.title === "검토" && line.state === "done" && line.text && !line.order) metrics.unshift("검토 완료");
-  if (line.by && line.by !== "계산" && line.by !== "중앙대") metrics.push(line.by);
   const status = line.state === "working" ? "working" : ["failed","refused"].includes(line.state) ? "failed" : "completed";
-  const reply = chatReply({agent:who, status, text:line.text || caption, metrics});
+  const reply = chatReply({agent:who, status, text:line.text || caption, metrics, to, by:who === "supervisor" && line.by});
   if (line.task_id) {
     const action = marker("통신 기록", line.task_id);
     action.title = line.title + " · " + line.via + " 통신 기록 보기";
@@ -168,9 +175,12 @@ function workMessages(rows) {
 function messages(rows) {
   const signature = JSON.stringify(rows);
   if (signature === lastMessages) return;
+  const before = lastMessages ? JSON.parse(lastMessages) : [];
   lastMessages = signature;
   const box = $("conversation"), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 45;
   $("messages").replaceChildren(...(auto() ? workMessages(rows) : rows.map(showTurn)));
+  // 새로 온 말과, 기다리던 답으로 바뀐 말풍선만 떠오르게 합니다.
+  if (auto()) [...$("messages").children].forEach((node, i) => node.classList.toggle("fresh", !before[i] || before[i].state === "working" && rows[i]?.state !== "working"));
   $("welcome").hidden = rows.length > 0;
   if (atEnd || rows.length < 3) box.scrollTop = box.scrollHeight;
 }
@@ -217,7 +227,9 @@ function render(data) {
   draft.placeholder = rows.at(-1)?.needs_input ? "중앙대 질문에 답해 주세요" : isWork ? "메시지를 입력하세요" : prompts[data.completed] || "";
   $("helper").textContent = (isWork && data.model ? "대화와 3D 그림이 " + data.model + " 모델에 전송됩니다. " : "") +
     (!Recognition ? "이 브라우저에서는 텍스트로 입력하세요." : stage?.agent === "unist_task" ? "작업자 승인 후 Unity에서만 실행합니다." : privacy);
-  messages(rows);
+  // Supervisor가 생각하는 동안에는 Supervisor의 말풍선에서 기다립니다.
+  const thinking = isWork && data.busy && rows.at(-1)?.state !== "working";
+  messages(thinking ? [...rows, {who:"supervisor", state:"working"}] : rows);
   controls();
 }
 

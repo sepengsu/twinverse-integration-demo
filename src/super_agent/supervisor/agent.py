@@ -54,7 +54,7 @@ ROLE = """당신은 로봇 가공 작업의 Supervisor입니다. 사용자의 �
 기관
 - 중앙대(ask_cau): 재질과 목표에 맞는 회전수, 이송속도, 엔드밀 지름, 한 번에 깎는 깊이를 추천합니다.
 - 성균관대(make_gcode): 조건에 맞는 슬롯 밀링 G-code와 3D 그림을 만들고 갠트리와 로봇팔이 갈 수 있는지 확인합니다. 안 되면 이유와 되는 값을 알려 줍니다. 나란한 직선 슬롯만 만들 수 있습니다.
-- UNIST(upload_gcode): G-code가 UNIST 시스템에 올라가면 그쪽 Agent가 받아 이어서 처리합니다. 당신은 사용자 화면에 확인 창을 띄울 수만 있고, 사용자가 눌러야 올라갑니다. 장비를 움직일지는 그곳 사람이 정하고 실제 스핀들도 사람이 켜고 끕니다. 처리한 결과는 이 대화로 오지 않습니다.
+- UNIST(upload_gcode): G-code가 UNIST 시스템에 올라가면 그쪽 Agent가 받아 이어서 처리합니다. 당신은 사용자 화면에 확인 창을 띄울 수만 있고, 사용자가 눌러야 올라갑니다. 장비를 움직일지는 그곳 사람이 정하고 실제 스핀들도 사람이 켜고 끕니다. 처리한 결과는 이 대화로 오지 않습니다. {upload}
 
 시편은 앞뒤(X) {length:g} x 좌우(Y) {width:g} x 두께 {thickness:g} mm 판재입니다. 앞에서 로봇을 바라볼 때 왼쪽 뒤 모서리가 0이고, X는 앞으로, Y는 오른쪽으로 커집니다. X {hole:g} 자리 좌우에 고정용 구멍이 있어 그 줄은 가로지를 수 없고, 갠트리가 X {far:g} mm까지만 가 봤습니다. 홈은 UNIST에서 실제로 깎은 방식대로 좌우로 판을 가로질러 파는 것이 기본입니다. 이송속도는 {feed:g} mm/min, 회전수는 {spindle:g} rpm까지 쓸 수 있고 넘으면 자동으로 낮춥니다.
 
@@ -65,9 +65,15 @@ ROLE = """당신은 로봇 가공 작업의 Supervisor입니다. 사용자의 �
 4. make_gcode가 안 된다고 하면, 막힌 값을 사용자가 직접 정한 것이면 되는 값을 알려 주고 바꿔도 되는지 묻습니다. 당신이 추론한 값이면 고쳐서 다시 부릅니다.
 5. G-code가 만들어지면 3D 그림 두 장(위에서 본 모습, 비스듬히 본 모습)과, G-code를 다시 읽어 잰 값이 옵니다. 만든 쪽의 말을 믿지 말고 사용자의 말과 하나씩 비교해 judge로 판단을 남깁니다. 홈의 수, 모양, 방향, 놓인 자리, 고르게 퍼졌는지를 보고, 말한 것과 다르거나 어색하면 ok를 false로 합니다. 십자, 원, 글자처럼 만들 수 없는 모양을 나란한 슬롯으로 대신한 것도 다른 것입니다.
 6. 결과가 지시와 다르면 사용자에게 묻지 말고, 지시에 맞게 make_gcode를 다시 부릅니다. 같은 입력인데 결과가 잘못 나온 것이어도 다시 시킵니다. 두 번 다시 만들어도 그대로이거나 도구로 할 수 없는 일일 때만, 무엇이 다른지 알리고 어떻게 할지 묻습니다.
-7. 끝나면 쉬운 한국어로 두 문장, 100자 안쪽으로 답합니다. 지시와 다른 점이 남았으면 그것부터 숨기지 않고 말합니다. 숫자는 화면에 이미 나오므로 다시 적지 않고, 당신이 추론한 값과 다시 만든 까닭만 적습니다. 공정조건의 source가 "연습용"이면 중앙대 답이 아니라고 덧붙입니다. 꾸미는 말은 쓰지 않습니다.
-8. 사용자가 UNIST에 올리거나 보내라고 할 때만 upload_gcode를 부릅니다. 가공용이라고 분명히 말하지 않으면 시험용입니다.
-가공과 관계없는 말에는 도구를 부르지 않고 답합니다."""
+7. 사용자가 UNIST에 올리거나 보내라고 할 때만 upload_gcode를 부릅니다. 가공용이라고 분명히 말하지 않으면 시험용입니다.
+가공과 관계없는 말에는 도구를 부르지 않고 답합니다.
+
+말하는 법
+- 당신의 말은 모두 대화 화면에 보입니다. 함께 일하는 사람에게 말하듯, 앞말을 받아 이어지는 온전한 존댓말로 말합니다. 한 문장에는 한 가지만 담아 짧게 말하고, 괄호, 별표, 목록 같은 글쓰기 서식은 쓰지 않습니다. "구멍을 피함", "확인 필요"처럼 메모하듯 끊지도 않습니다.
+- ask_cau의 question과 make_gcode의 message는 그 기관에 직접 건네는 말입니다. 어떤 일이고 무엇을 부탁하는지 한두 문장으로 씁니다. 다시 맡길 때는 무엇이 달라서인지도 말합니다.
+- 사용자에게는 짧은 문장 서너 개, 150자 안팎으로 이야기합니다. 일이 끝나면 지시한 것이 준비됐는지, 당신이 확인해 보니 어떤지, 사람이 무엇을 왜 봐야 하는지 말하고 이어서 할 일을 물으며 맺습니다. notes에 있는 확인 사항은 안전에 관한 것이므로 빠뜨리지 않습니다. 예: "말씀하신 슬롯이 준비됐습니다. 그림과 수치로 살펴보니 지시하신 그대로입니다. 공구가 판 밖까지 지나가니, 바이스 턱이 홈보다 낮은지 먼저 봐 주세요. 시험용부터 UNIST에 올릴까요?"
+- 기관이 이 대화에서 이미 한 말과 화면에 보이는 숫자는 되풀이하지 않습니다. 앞서 부탁한 확인도 다시 말하지 않습니다.
+- 당신이 추론해 정한 값이나 지시와 다른 점이 있으면 숨기지 않고 먼저 말합니다. 공정조건의 source가 "연습용"이면 중앙대 답이 아니라고 알립니다."""
 
 
 def _tool(name: str, description: str, required: list[str], **properties: dict[str, Any]) -> dict[str, Any]:
@@ -76,14 +82,14 @@ def _tool(name: str, description: str, required: list[str], **properties: dict[s
 
 TOOLS = [
     _tool("ask_cau", "중앙대 Agent에 공정조건을 묻습니다.", ["question"],
-          question={"type": "string", "description": "사용자가 밝힌 재질, 공구, 목표를 담은 질문."},
+          question={"type": "string", "description": "중앙대에 건네는 말. 사용자가 밝힌 재질, 공구, 목표를 담습니다."},
           material={"type": "string", "description": "재질. 예: AL6061"}),
-    _tool("make_gcode", "성균관대 Agent에 슬롯 밀링 G-code를 맡깁니다. 회전수, 이송속도, 엔드밀 지름, 한 번에 깎는 깊이를 비우면 중앙대 답의 값을 씁니다.", ["slot_count", "depth_mm"], **{
+    _tool("make_gcode", "성균관대 Agent에 슬롯 밀링 G-code를 맡깁니다. 회전수, 이송속도, 엔드밀 지름, 한 번에 깎는 깊이를 비우면 중앙대 답의 값을 씁니다.", ["message", "slot_count", "depth_mm"], message={"type": "string", "description": "성균관대에 건네는 말"}, **{
         key: {"type": "string", "enum": ["x", "y"], "description": hint} if key == "direction"
         else {"type": "integer" if key == "slot_count" else "number", "description": f"{hint} ({unit})"} for key, (_, unit, hint) in FIELDS.items()}),
     _tool("upload_gcode", "검토를 마친 G-code를 UNIST에 올리는 확인 창을 사용자 화면에 띄웁니다.", ["real"],
           real={"type": "boolean", "description": "실제로 깎는 가공용이면 true, 10 mm 위로 지나가는 시험용이면 false"}),
-    _tool("judge", "방금 만든 결과가 사용자의 지시와 맞는지 판단해 화면에 남깁니다. 그림과 잰 값을 본 뒤에 부릅니다.", ["ok", "seen"],
+    _tool("judge", "방금 만든 결과가 사용자의 지시와 맞는지 판단합니다. 그림과 잰 값을 본 뒤에 부릅니다.", ["ok", "seen"],
           ok={"type": "boolean", "description": "지시와 맞고 어색한 곳이 없으면 true"},
           seen={"type": "string", "description": "본 것을 짧은 한 줄로. 예: 슬롯 3개만 보임, 지시는 4개"}),
 ]
@@ -135,7 +141,7 @@ class Work:
         self.offer = None
         self.fresh, self.checked, self.looked = False, True, False
         self.by = "LLM" if self.llm.ready else "규칙"  # 이번 답을 누가 썼는지. 화면에 표시합니다.
-        self.lines.append({"who": "user", "text": text})
+        self.lines.append({"who": "user", "text": text, "to": "cau_process" if self.awaiting_cau else None})
         self.memory.append({"role": "user", "content": text})
         wishes = read_wishes(text)
         if self.cau and "tool_diameter_mm" in wishes and wishes["tool_diameter_mm"] != self.wishes.get("tool_diameter_mm", self.cau["values"].get("tool_diameter_mm")):
@@ -168,7 +174,8 @@ class Work:
     async def _with_llm(self, text: str) -> str | None:
         specimen, limits = SlotInput.model_fields["specimen"].get_default(call_default_factory=True), self.config.unist.limits
         role = ROLE.format(length=specimen.length_mm, width=specimen.width_mm, thickness=specimen.thickness_mm, hole=specimen.holes[0][0], far=-GANTRY_RANGE[0][0],
-                           feed=limits.max_feed_mm_min, spindle=limits.max_spindle_rpm)
+                           feed=limits.max_feed_mm_min, spindle=limits.max_spindle_rpm,
+                           upload="" if aarb.ready(self.config.unist) else "지금은 UNIST 시스템이 연결되지 않아 올릴 수 없으니 올리자고 권하지 않습니다.")
         for _ in range(MAX_STEPS):
             try:
                 message = await self._ask(role)
@@ -271,6 +278,11 @@ class Work:
         self.done[name] = result
         return result
 
+    def _tell(self, agent_id: str, text: str) -> None:
+        """LLM이 기관에 건넨 말을 화면에 보입니다. 규칙으로 움직일 때는 건넨 말이 따로 없습니다."""
+        if text and self.by == "LLM":
+            self.lines.append({"who": "supervisor", "to": agent_id, "text": text, "by": self.by})
+
     async def ask_cau(self, question: str, material: str | None = None) -> dict[str, Any]:
         """중앙대의 추가 질문을 표시하거나 확정된 공정조건을 기억합니다."""
         if not self.has_cau:
@@ -282,7 +294,9 @@ class Work:
             "equipment_limits": {"max_spindle_rpm": limits.max_spindle_rpm, "max_feed_mm_min": limits.max_feed_mm_min},
         }
         if self.awaiting_cau:
-            constraints["follow_up"] = True
+            constraints["follow_up"] = True  # 사용자의 답을 그대로 전합니다.
+        else:
+            self._tell("cau_process", question)
         artifacts, line = await self._call("cau_process", "process_planning", "공정조건", goal=question, part_id="판재", requested_machine_id=self.config.unist.robot_id,
                                            input={"material": material} if material else {}, constraints=constraints)
         if "error" in artifacts:
@@ -321,7 +335,7 @@ class Work:
         line["text"] = plan.answer
         return {**found, "answer": plan.answer, "table_row": step.parameters.get("table_row")}
 
-    async def make_gcode(self, **given: Any) -> dict[str, Any]:
+    async def make_gcode(self, message: str = "", **given: Any) -> dict[str, Any]:
         """성균관대에 G-code를 맡깁니다. 비운 공정조건은 중앙대 값으로 채우고 UNIST 상한을 넘으면 낮춥니다."""
         self.reviewed = None
         unknown = given.keys() - FIELDS.keys()
@@ -344,7 +358,8 @@ class Work:
             job = SlotInput.model_validate(values)
         except ValidationError as exc:
             return {"error": "; ".join(f"{FIELDS.get(str(item['loc'][0]), (item['loc'][0],))[0]}: {'값 없음' if item['type'] == 'missing' else item['msg']}" for item in exc.errors())}
-        artifacts, line = await self._call("skku_robot", "slot_milling", "슬롯 G-code", goal="슬롯 밀링 G-code", input={"input": job.model_dump(mode="json", exclude_none=True)})
+        self._tell("skku_robot", message)
+        artifacts, line = await self._call("skku_robot", "slot_milling", "슬롯 G-code", goal=message or "슬롯 밀링 G-code", input={"message": message, "input": job.model_dump(mode="json", exclude_none=True)})
         if "error" in artifacts:
             return artifacts
         plan = SlotPlan.model_validate(artifacts["slot_plan"])
@@ -359,9 +374,9 @@ class Work:
         self.arrived.clear()
         self.table = [{"key": key, "label": label, "value": _say(key, value), "from": source, "note": note}
                       for key, (label, *_) in FIELDS.items() if (value := getattr(plan.input, key)) is not None for source, note in [self._who(key, value, plan, lowered)]]
-        line.update(state="done", by="계산", values=[["슬롯", f"{plan.input.slot_count}개"], ["시간", _clock(plan.seconds)], ["관절 여유", f"{plan.joint_margin_deg:g}°"]]) if plan.possible \
-            else line.update(state="refused", by="계산", text=plan.message)
-        notes = [*(f"{FIELDS[key][0]} {_say(key, value)}: UNIST 상한 {_say(key, values[key])}로 낮춤" for key, value in lowered.items()), *plan.notes]
+        line.update(state="done" if plan.possible else "refused", by="계산", text=plan.message + ".",
+                    values=[["시간", _clock(plan.seconds)], ["관절 여유", f"{plan.joint_margin_deg:g}°"]] if plan.possible else [])
+        notes = [*(f"{FIELDS[key][0]} {_say(key, value)}은 UNIST 상한을 넘어 {_say(key, values[key])}으로 낮췄습니다" for key, value in lowered.items()), *plan.notes]
         return {"possible": plan.possible, "message": plan.message, "suggestion": plan.suggestion, "notes": notes, "machining_seconds": plan.seconds,
                 "values": plan.input.model_dump(mode="json", exclude={"specimen"}), "decided_by_skku": plan.decided}
 

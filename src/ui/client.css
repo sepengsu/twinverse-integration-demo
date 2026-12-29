@@ -50,7 +50,7 @@
 #links g:is([data-direction=request],[data-direction=response]) path+path{display:block;stroke:#c2fff3;stroke-width:3;stroke-dasharray:5 25;animation:transfer .65s linear infinite}
 #links g[data-direction=error] path:first-child{stroke:#cf4439;stroke-width:4;marker-end:none}
 @keyframes transfer{to{stroke-dashoffset:-30}}
-@media(prefers-reduced-motion:reduce){#links g[data-direction] path+path{animation:none!important;display:none!important}.chat-wait{animation:none}}
+@media(prefers-reduced-motion:reduce){#links g[data-direction] path+path{animation:none!important;display:none!important}.chat-wait i,.work-line.fresh{animation:none}}
 .institutions{display:flex;justify-content:space-around;width:91%;margin-top:4px}
 .institutions .station{flex-direction:column;gap:5px;min-width:27%;font-size:clamp(15px,1.17vw,20px)}
 .institutions img{width:clamp(50px,7.6vh,82px);height:clamp(50px,7.6vh,82px);object-fit:contain}
@@ -93,6 +93,16 @@
 #messages .chat-byline .chat-step:hover{background:#e8f6f4;color:#126358}
 #messages .chat-byline .chat-step:before,#messages .chat-byline .chat-step:after{display:none}
 #messages .work-note,.retry{font-size:12px;color:#8c5a1a}
+/* 기관끼리 주고받는 말은 옆줄로 묶고 테두리만 둘러, 사용자에게 하는 말과 구분합니다. */
+#messages .between{position:relative;padding-left:16px}
+#messages .between:before{content:"";position:absolute;left:2px;top:0;bottom:0;width:2px;border-radius:2px;background:#d3e0e5}
+#messages .between+.between:before{top:-20px}
+#messages .between .chat-avatar{width:30px;height:30px}
+#messages .between .chat-bubble{background:#fff;border-color:#d9e4e9;font-size:clamp(14px,1vw,16px)}
+#messages .work-check{font-size:13px;color:#1d7565}
+#messages .work-check.again{color:#a05a1c}
+#messages .fresh{animation:appear .25s ease-out}
+@keyframes appear{from{opacity:0;transform:translateY(6px)}}
 #messages .plot{width:100%;height:112px;margin-top:8px;display:block;fill:none;stroke:#12917b;stroke-width:1.6px}
 #messages .plot polyline{vector-effect:non-scaling-stroke}
 #welcome{display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;min-height:100%;gap:9px}

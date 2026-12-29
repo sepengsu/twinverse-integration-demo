@@ -298,7 +298,7 @@ class LlmTests(unittest.IsolatedAsyncioTestCase):
         }}])
         combined = use("make_gcode", slot_count=3, depth_mm=1)
         combined["tool_calls"].extend(use("ask_cau", question="공정조건")["tool_calls"])
-        answers = [combined, use("make_gcode", slot_count=3, depth_mm=1), use("judge", ok=True, seen="슬롯 세 개"), {"content": "완료"}]
+        answers = [combined, use("make_gcode", message="슬롯 3개를 부탁드립니다.", slot_count=3, depth_mm=1), use("judge", ok=True, seen="슬롯 세 개"), {"content": "완료"}]
         async with desk(answers, cau_ask=lambda **kwargs: next(replies)) as (work, asked):
             state = await work.say("6 mm 엔드밀, 4500 rpm, 이송 420 mm/min으로 슬롯 3개")
             self.assertEqual((called(state), len(asked)), (["cau_process"], 1))
@@ -309,6 +309,12 @@ class LlmTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([m["tool_call_id"] for m in tools], ["call-ask_cau", "call-make_gcode"])
             self.assertIn("skipped", json.loads(tools[-1]["content"]))
             self.assertTrue(state["reviewed"])
+        # 누가 누구에게 한 말인지 남습니다. 사용자의 답은 물어본 중앙대로 바로 갑니다.
+        self.assertEqual([(line["who"], line.get("agent") or line.get("to")) for line in state["lines"]], [
+            ("user", None), ("supervisor", "cau_process"), ("agent", "cau_process"), ("user", "cau_process"), ("agent", "cau_process"),
+            ("supervisor", "skku_robot"), ("agent", "skku_robot"), ("agent", "supervisor"), ("supervisor", None)])
+        self.assertEqual((state["lines"][1]["text"], state["lines"][5]["text"]), ("공정조건", "슬롯 3개를 부탁드립니다."))
+        self.assertTrue(state["lines"][6]["text"].startswith("요청하신 슬롯 3개를 만들었습니다."))
 
     async def test_llm_chooses_agents_and_corrects_itself(self) -> None:
         answers = [use("ask_cau", question="AL6061 방열용 홈", material="AL6061"), use("make_gcode", slot_count=20, depth_mm=2, direction="y", step_down_mm=1.5),
@@ -420,7 +426,7 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((done.status_code, after["offer"], listed[0]["file"]["name"]), (200, None, state["plan"]["names"]["lifted"]))
                     # UNIST Agent는 답하지 않으므로 UNIST의 말이나 LLM의 말로 보이면 안 됩니다.
                     self.assertEqual((after["lines"][-1]["who"], after["lines"][-1]["by"]), ("supervisor", "규칙"))
-                    self.assertIn("시험용 G-code를 UNIST 시스템에 올렸습니다", after["lines"][-1]["text"])
+                    self.assertIn("시험용 G-code를 UNIST 시스템에 올렸고", after["lines"][-1]["text"])
                     if given is not None:
                         await work.say("올라갔어?")
                         self.assertIn("시험용 G-code를 UNIST에 올렸고", json.dumps(asked[-1]["messages"], ensure_ascii=False))

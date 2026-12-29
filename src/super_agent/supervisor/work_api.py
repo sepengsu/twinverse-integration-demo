@@ -141,7 +141,8 @@ class Workshop:
             result = await aarb.upload(self.config.unist, name, plan["lifted_gcode" if lifted else "gcode"], "milling")
             work.uploads.append({"plan_id": work.reviewed, "lifted": lifted, "name": name})
             # UNIST Agent가 답한 것이 아니므로 UNIST의 말로 보이지 않게 합니다.
-            work.lines.append({"who": "supervisor", "text": f"{kind} G-code를 UNIST 시스템에 올렸습니다. 올라간 내용이 보낸 것과 같습니다.", "by": "규칙"})
+            after = "공구가 판에 닿지 않고 잘 지나가면 말씀해 주세요. 가공용도 올려 드리겠습니다." if lifted else "실제 스핀들은 현장에서 켜고 꺼 주시고, 이상이 보이면 바로 멈춰 주세요."
+            work.lines.append({"who": "supervisor", "by": "규칙", "text": f"{kind} G-code를 UNIST 시스템에 올렸고, 보낸 그대로 도착한 것도 확인했습니다. 이제 UNIST Agent가 이어서 처리합니다. {after}"})
             work.memory.append({"role": "user", "content": f"[화면에서 온 자료] 사용자가 {kind} G-code를 UNIST에 올렸고, 올라간 내용이 보낸 것과 같습니다."})
             return reply(result)
         except aarb.UploadError as exc:
