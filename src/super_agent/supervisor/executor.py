@@ -387,7 +387,7 @@ class SupervisorWorkflowExecutor:
         state = await self._keep_task_result(state, result)
         message = "작업을 취소했습니다."
         if node.capability in ("task_execution", "gcode_machining"):
-            kept = state.artifacts.get("task_result")
+            kept = state.artifacts.get("task_result") or (result.artifact_data("answer") if result else None)
             message = _error_message(kept) if kept else "취소를 요청했지만 UNIST의 정지 확인을 받지 못했습니다. 현장에서 실제 상태를 확인하세요."
         graph.mark_failed(node.task_node_id, message, a2a_task_id=result.task_id if result is not None else None)
         state.status = WorkflowStatus.CANCELED

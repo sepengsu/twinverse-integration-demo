@@ -111,7 +111,7 @@ class KafkaA2AClient:
             try:
                 return task_result(await self._wait(queue, observer, patient="file" in payload))
             except (asyncio.CancelledError, A2AClientError):
-                await self._cancel(request, queue)
+                await self._cancel(request, queue, observer)
                 raise
 
     async def _wait(self, queue: Replies, observer: Observer | None, patient: bool = False) -> Task:
@@ -145,15 +145,19 @@ class KafkaA2AClient:
             seen = now
         raise A2AClientError(f"{label}에서 {self.endpoint.timeout_seconds:.0f}초 안에 끝나지 않아 취소를 요청했습니다.")
 
-    async def _cancel(self, request: KafkaRequestEnvelope, queue: Replies) -> None:
-        """기다리기를 그만둘 때 그 기관에도 취소를 알리고, 멈췄다는 답을 8초까지 기다립니다."""
+    async def _cancel(self, request: KafkaRequestEnvelope, queue: Replies, observer: Observer | None) -> None:
+        """기다리기를 그만둘 때 그 기관에도 취소를 알립니다. 8초 안에 멈추는 중이라는 소식이 오면, 멈췄다는 답까지 1분을 기다립니다."""
         try:
-            async with asyncio.timeout(8):
+            async with asyncio.timeout(8) as limit:
                 await self.hub.send(self.endpoint, request.model_copy(update={"operation": "cancel", "task": {}}))
                 while self.cancel_result is None:
                     task = ParseDict((await queue.get()).task, Task())
                     if task.status.state in FINAL_STATES:
                         self.cancel_result = task_result(task)
+                        break
+                    limit.reschedule(asyncio.get_running_loop().time() + 60)
+                    if observer is not None:
+                        observer("task_progress", {**task_progress(task), "topic": self.hub.config.reply_topic})
         except (TimeoutError, A2AClientError):
             logger.warning("%s의 취소 확인을 받지 못했습니다.", self.endpoint.label)
 

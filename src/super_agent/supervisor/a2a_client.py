@@ -206,8 +206,9 @@ def task_result(task: Task) -> A2ATaskResult:
             if data is not None:
                 artifacts.append(A2AArtifact(name=artifact.name, artifact_id=artifact.artifact_id or None, data=data))
                 break
-    if not artifacts and (said := task_progress(task)["message"]):
-        artifacts.append(A2AArtifact(name="answer", data={"message": said}))  # UNIST처럼 글로만 답한 경우
+    # UNIST는 글로 답하고 장비 상태(machine_state)를 붙이기도 합니다. 화면에는 글이 나오도록 앞에 둡니다.
+    if (said := task_progress(task)["message"]) and all(item.name == "machine_state" for item in artifacts):
+        artifacts.insert(0, A2AArtifact(name="answer", data={"message": said}))
     return A2ATaskResult(task_id=task.id, state=_task_state_name(task.status.state), artifacts=artifacts)
 
 

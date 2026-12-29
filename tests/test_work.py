@@ -513,16 +513,39 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
             after = await room.settle()
             self.assertEqual(after["lines"][-2]["text"], "가공을 마쳤고 스핀들도 껐습니다.")
 
-    async def test_cancelling_tells_unist_and_asks_to_look_at_the_machine(self) -> None:
-        async def endless(file: Path) -> str:
-            await asyncio.sleep(60)
+    @staticmethod
+    def unist(*answers: tuple[str, str]) -> dict[str, Any]:
+        """UNIST가 보내 온 안내서대로 답하는 자리. 모든 답에 장비 상태를 붙이고, 취소는 멈추는 중이라고 먼저 알립니다."""
+        async def receive(raw: bytes, send: Any) -> None:
+            body = json.loads(raw)
+            stopping = [("WORKING", "진행 중인 동작을 멈추는 중입니다."), ("CANCELED", "가공을 멈추고 스핀들을 껐습니다.")]
+            for number, (state, text) in enumerate(stopping if body.get("operation") == "cancel" else [("WORKING", "받았습니다."), *answers]):
+                task = {"id": "UNIST-" + body["request_id"],
+                        "status": {"state": "TASK_STATE_" + state, "message": {"messageId": f"{state}-{number}", "role": "ROLE_AGENT", "parts": [{"text": text}]}},
+                        "artifacts": [{"artifactId": "machine_state", "name": "machine_state", "parts": [{"data": {"available": True, "message": "Actual axis values.", "machining_ended": None}}]}]}
+                await send(body["reply_topic"], json.dumps({key: body[key] for key in ("correlation_id", "global_task_id", "request_id")} | {"source_agent": "unist_task", "task": task}).encode())
+        return {"receive": receive}
 
-        async with self.site(rules=True, work=endless) as (room, _, _):
+    async def test_unist_words_stay_when_the_machine_state_is_attached(self) -> None:
+        for state, text, shown in (("COMPLETED", "가공을 마쳤고 스핀들도 껐습니다.", "done"), ("FAILED", "12번째 줄에서 현장 정지됐습니다.", "failed"),
+                                   ("INPUT_REQUIRED", "플랫폼에는 6 mm로 되어 있습니다. 2 mm가 맞나요?", "done")):
+            made = [use(name, **values) for name, values in self.MADE]
+            async with desk([*made, {"content": "만들었습니다."}, use("send_to_unist", message="시험용입니다."), {"content": "알겠습니다."}], cau=CAU, example=self.unist((state, text))) as (room, asked):
+                await room.say("슬롯 2개, 깊이 1 mm")
+                await room.say("시험용을 UNIST에 보내 주세요.")
+                line = (await room.click(True))["lines"][-2]
+                self.assertEqual((line["state"], line["text"]), (shown, text))
+                told = json.loads(asked[-1]["messages"][-1]["content"])
+                self.assertEqual((told["answer"], told["finished"]), (text, state == "COMPLETED"))
+
+    async def test_cancelling_shows_what_unist_says_about_stopping(self) -> None:
+        async with desk(None, cau=CAU, example=self.unist()) as (room, _):
+            await room.say("슬롯 2개, 깊이 1 mm")
             await room.say("시험용을 UNIST에 보내 주세요.")
             await room.click(True, wait=0.6)
             await room.client.post(room.path + "/cancel", json={})
             after = await room.settle()
-            self.assertEqual(after["lines"][-2]["text"], "취소를 알렸습니다. 장비가 멈췄는지 현장에서 확인해 주세요.")
+            self.assertEqual((after["lines"][-2]["state"], after["lines"][-2]["text"]), ("failed", "가공을 멈추고 스핀들을 껐습니다."))
             events = (await room.client.get("/dashboard/api/snapshot")).json()["workflows"]
             self.assertEqual(events[0]["status"], "canceled")
 

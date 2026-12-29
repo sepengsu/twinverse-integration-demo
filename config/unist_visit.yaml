@@ -35,7 +35,7 @@ agents:
     capabilities: [gcode_machining, task_execution]  # 말과 G-code 파일로 맡기는 가공, 6단계 시나리오의 Unity 트윈
     transport: http
     kafka_request_topic: a2a.unist_task.request
-    a2a: {host: 127.0.0.1, port: 9003, base_url: "http://127.0.0.1:9003", timeout_seconds: 1800, poll_interval_seconds: 0.5}
+    a2a: {host: 127.0.0.1, port: 9003, base_url: "http://127.0.0.1:9003", timeout_seconds: 3900, poll_interval_seconds: 0.5}  # UNIST는 길면 60분까지 가공하며 답합니다.
     backend: {type: a2a}
 
 kafka:

@@ -63,9 +63,11 @@
 | 언제 | `state` |
 | --- | --- |
 | 받은 즉시. 20초 안에 한 번은 꼭 보내 주세요. 하는 중에 새 글로 또 보내셔도 됩니다 | `TASK_STATE_WORKING` |
-| 다 끝났을 때. 30분까지 기다립니다 | `TASK_STATE_COMPLETED` |
+| 다 끝났을 때. 60분까지 기다립니다 | `TASK_STATE_COMPLETED` |
 | 하지 않기로 했거나 하다가 실패했을 때 | `TASK_STATE_REJECTED`, `TASK_STATE_FAILED` |
 | 먼저 물어볼 것이 있을 때. 사용자의 답은 새 요청으로 보냅니다 | `TASK_STATE_INPUT_REQUIRED` |
+
+장비 상태처럼 글과 함께 보낼 것은 `task.artifacts`에 `machine_state`라는 이름으로 붙이셔도 됩니다. 대화창에는 `text`가 나옵니다.
 
 같은 토픽으로 두 가지 짧은 연락도 옵니다. 둘 다 `task`에 메시지가 없습니다.
 

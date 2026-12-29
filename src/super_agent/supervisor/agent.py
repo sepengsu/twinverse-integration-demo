@@ -70,7 +70,7 @@ ROLE = """당신은 로봇 가공 작업의 Supervisor입니다. 사용자의 �
 5. make_gcode가 안 된다고 하면, 막힌 값을 사용자가 직접 정한 것이면 되는 값을 알려 주고 바꿔도 되는지 묻습니다. 당신이 추론한 값이면 고쳐서 다시 부릅니다. 회당 절입 때문에 오래 걸린다고 하면, 더 빠른 조건을 중앙대에 물어볼지 사용자에게 권합니다.
 6. G-code가 만들어지면 3D 그림 두 장(위에서 본 모습, 비스듬히 본 모습)과, G-code를 다시 읽어 잰 값이 옵니다. 만든 쪽의 말을 믿지 말고 사용자의 말과 하나씩 비교해 judge로 판단을 남깁니다. 홈의 수, 모양, 방향, 놓인 자리, 고르게 퍼졌는지를 보고, 말한 것과 다르거나 어색하면 ok를 false로 합니다. 십자, 원, 글자처럼 만들 수 없는 모양을 나란한 슬롯으로 대신한 것도 다른 것입니다.
 7. 결과가 지시와 다르면 사용자에게 묻지 말고, 지시에 맞게 make_gcode를 다시 부릅니다. 같은 입력인데 결과가 잘못 나온 것이어도 다시 시킵니다. 다만 성균관대가 장비나 판의 한계로 안 된다고 알린 부분은 다시 시켜도 같으니, 그대로 사용자에게 알립니다. 두 번 다시 만들어도 그대로이거나 도구로 할 수 없는 일일 때만, 무엇이 다른지 알리고 어떻게 할지 묻습니다.
-8. 사용자가 UNIST에 보내거나 가공해 달라고 할 때만 send_to_unist를 부릅니다. 시험용은 공구가 판 위 10 mm로 지나가고 가공용은 실제로 깎습니다. 실제로 깎으라고 분명히 말하지 않으면 시험용입니다. UNIST의 답이 오면 이어서 할 일을 사용자와 정합니다.
+8. 사용자가 UNIST에 보내거나 가공해 달라고 할 때만 send_to_unist를 부릅니다. 시험용은 공구가 판 위 10 mm로 지나가고 가공용은 실제로 깎습니다. 실제로 깎으라고 분명히 말하지 않으면 시험용입니다. UNIST가 되물으면 아직 실행하지 않은 것이니, 사용자의 답을 message에 담아 다시 보냅니다. UNIST의 답이 오면 이어서 할 일을 사용자와 정합니다.
 가공과 관계없는 말에는 도구를 부르지 않고 답합니다.
 
 말하는 법
@@ -93,7 +93,7 @@ TOOLS = [
         key: {"type": "string", "enum": ["x", "y"], "description": hint} if key == "direction"
         else {"type": "integer" if key == "slot_count" else "number", "description": f"{hint} ({unit})"} for key, (_, unit, hint) in FIELDS.items()}),
     _tool("send_to_unist", "검토를 마친 G-code 파일을 message와 함께 UNIST Agent에 보내고 답을 받습니다.", ["message", "real"],
-          message={"type": "string", "description": "UNIST에 건네는 말. G-code는 스핀들을 켜고 끄지 못하므로 순서대로 부탁합니다. 가공용이면 스핀들을 몇 rpm으로 켜고, 첨부한 G-code로 가공하고, 끝나면 스핀들을 꺼 달라고 합니다. 시험용이면 스핀들을 켜지 말고 첨부한 G-code를 돌려 달라고 합니다. 시작하기 전에 사람이 볼 것(notes)도 적습니다."},
+          message={"type": "string", "description": "UNIST에 건네는 말. G-code는 스핀들을 켜고 끄지 못하므로 순서대로 부탁합니다. 가공용이면 스핀들을 몇 rpm으로 켜고, 첨부한 G-code로 가공하고, 끝나면 스핀들을 꺼 달라고 합니다. 시험용이면 스핀들을 켜지 말고 첨부한 G-code를 그대로 돌려 달라고 합니다. 파일이 이미 판 위 10 mm로 지나가게 되어 있습니다. 읽는 쪽도 LLM이라 바이스처럼 눈으로 볼 것은 확인하지 못합니다. 사람이 볼 것(notes)은 현장 작업자가 원격 키를 켜기 전에 봐 달라고 따로 적습니다."},
           real={"type": "boolean", "description": "실제로 깎는 가공용이면 true, 10 mm 위로 지나가는 시험용이면 false"}),
     _tool("judge", "방금 만든 결과가 사용자의 지시와 맞는지 판단합니다. 그림과 잰 값을 본 뒤에 부릅니다.", ["ok", "seen"],
           ok={"type": "boolean", "description": "지시와 맞고 어색한 곳이 없으면 true"},
@@ -457,18 +457,20 @@ class Work:
                 "via": "Kafka" if self.config.agents[agent_id].transport == "kafka" else "HTTP"}
         self.lines.append(line)
         self.active_task = line["task_id"]
-        started = time.monotonic()
+        started, asked = time.monotonic(), False
         try:
             state = await self.executor.run(WorkflowRequest(global_task_id=line["task_id"], thread_id=self.id, capability=capability, agent_id=agent_id, **request))
             artifacts = state.artifacts if state.status == "completed" else {"error": state.errors[-1]["error"] if state.errors else "답을 받지 못했습니다."}
+            asked = state.status == "input_required"  # 되물은 것은 실패가 아닙니다.
         except asyncio.CancelledError:
-            line.update(state="failed", text="취소를 알렸습니다. 장비가 멈췄는지 현장에서 확인해 주세요." if agent_id == "unist_task" else "요청 취소")
+            state = await self.executor.state_store.get(line["task_id"])  # UNIST가 멈췄다고 한 말이나, 확인을 받지 못했다는 말
+            line.update(state="failed", text=state.errors[-1]["error"] if agent_id == "unist_task" and state and state.errors else "요청 취소")
             raise
         except Exception as exc:
             artifacts = {"error": str(exc) or type(exc).__name__}
         finally:
             self.active_task = None
-        line.update(state="failed" if "error" in artifacts else "done", text=artifacts.get("error", ""), seconds=round(time.monotonic() - started, 1))
+        line.update(state="failed" if "error" in artifacts and not asked else "done", text=artifacts.get("error", ""), seconds=round(time.monotonic() - started, 1))
         return artifacts, line
 
     def summary(self) -> str:
