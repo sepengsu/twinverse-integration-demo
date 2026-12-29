@@ -360,6 +360,7 @@ class Work:
         """중앙대의 추가 질문을 표시하거나 확정된 공정조건을 기억합니다."""
         if not self.has_cau:
             return {"error": "로컬 모드에서는 엔드밀 지름, 회전수, 이송속도를 직접 지정하세요."}
+        self.reviewed = None  # 조건을 다시 묻기 시작하면 앞의 G-code는 보낼 수 없습니다. 답을 받지 못해도 되살리지 않습니다.
         previous, self.cau = self.cau or {}, None
         limits = self.config.unist.limits
         constraints: dict[str, Any] = {
@@ -465,7 +466,7 @@ class Work:
         """마지막 G-code를 UNIST에 보낼 수 없는 까닭. 보내도 되면 None입니다."""
         if not self.has_unist:
             return "UNIST와 연결되지 않은 구성입니다."
-        if not self.plan or self.reviewed != self.plan["plan_id"]:
+        if self.waiting or not self.plan or self.reviewed != self.plan["plan_id"]:
             return "검토를 통과한 G-code가 없습니다."
         if self.cau and self.cau["from"] == PRACTICE:
             return "연습용 조건으로 만든 G-code는 보낼 수 없습니다."

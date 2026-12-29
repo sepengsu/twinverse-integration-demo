@@ -124,7 +124,7 @@ function createMachiningView(request, alertUser, refresh) {
     view("code");
     $("file-title").textContent = offer.lifted ? "시험용 G-code를 UNIST에 보낼까요?" : "실제로 깎는 가공용 G-code를 UNIST에 보낼까요?";
     $("file-message").textContent = offer.message;
-    $("file-summary").textContent = "📎 " + offer.filename;
+    $("file-summary").textContent = "공구 " + plan.input.tool_diameter_mm + " mm · 슬롯 " + plan.slots.length + "개 · 깊이 " + plan.input.depth_mm + " mm\n📎 " + offer.filename;
     dialog.returnValue = "";
     dialog.showModal();
     dialog.onclose = () => request(path, {id:offer.id, yes:dialog.returnValue === "yes"}).then(refresh, error => alertUser(error.message));

@@ -4,6 +4,7 @@ CAU 및 UNIST는 메모리에서 응답합니다. 외부 모델과 AWS를 호출
 """
 
 import asyncio
+import tempfile
 from pathlib import Path
 
 from playwright.async_api import Page, async_playwright
@@ -12,7 +13,8 @@ from agent_shared.config import load_config
 from skku.app import create_skku_app
 from super_agent.supervisor.app import create_supervisor_app
 from tests.site_support import free_port, serve
-from tests.test_kafka_transport import mixed_site
+from tests.test_kafka_transport import mixed_site, unist_example
+from tests.test_work import CAU
 
 
 async def send(page: Page, text: str) -> None:
@@ -161,6 +163,40 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         await page.goto("about:blank")
 
 
+async def verify_send(page: Page) -> None:
+    """UNIST에 보내기. UNIST 자리에는 UNIST에 건넨 README의 예제를 둡니다."""
+    got: list[tuple[str, str]] = []
+
+    async def machine(message: str, file: Path) -> str:
+        got.append((message, file.read_text(encoding="utf-8")))
+        return "시험이 잘 끝났습니다."
+
+    with tempfile.TemporaryDirectory() as folder:
+        async with mixed_site(cau_ask=lambda **kw: {"answer": "조건 확정", "result": CAU}, example=unist_example(folder, machine)) as client:
+            await page.goto(str(client.base_url).rstrip("/") + "/dashboard")
+            await page.wait_for_selector("#workspace-nav")
+            await send(page, "슬롯 2개, 깊이 1 mm")
+            await page.wait_for_function("document.getElementById('review-state').innerText === '검토 완료'")
+            await send(page, "시험용을 UNIST에 보내 줘")
+            await page.wait_for_selector("#file-confirm[open]")
+            summary = await page.inner_text("#file-summary")
+            assert "슬롯 2개" in summary and "-test.nc" in summary and "스핀들은 켜지 말고" in await page.inner_text("#file-message")
+            await page.keyboard.press("Enter")  # 무심코 누른 Enter로 보내지지 않습니다.
+            await page.wait_for_selector("#file-confirm", state="hidden")
+            await page.wait_for_function("document.getElementById('messages').innerText.includes('보내지 않았습니다')")
+            assert not got
+            await send(page, "시험용을 UNIST에 보내 줘")
+            await page.wait_for_selector("#file-confirm[open]")
+            await page.reload()  # 기다리는 동안 새로고침해도 다시 묻습니다.
+            await page.wait_for_selector("#file-confirm[open]")
+            code = await page.text_content("#slot-code")
+            assert not got and "Z-" not in code
+            await page.click('#file-confirm [value="yes"]')
+            await page.wait_for_function("document.getElementById('messages').innerText.includes('시험이 잘 끝났습니다.')")
+            assert [content for _, content in got] == [code]
+            await page.goto("about:blank")
+
+
 async def verify_local_view(page: Page) -> None:
     config = load_config("config/agents.yaml", "site.env.example", site_mode="local")
     config.supervisor.record_dir = None
@@ -199,9 +235,10 @@ async def main(screenshots: Path | None = None) -> None:
                 stop(){ this.onend() }
             }""")
             await verify_remote_view(page, screenshots)
+            await verify_send(page)
             await verify_local_view(page)
             assert not errors, errors
-            print("OK: unified workspace, speech input, 6 steps, slot milling, 3D, G-code, chat, mobile, local SKKU")
+            print("OK: unified workspace, speech input, 6 steps, slot milling, 3D, G-code, chat, mobile, UNIST confirmation, local SKKU")
         finally:
             await browser.close()
 

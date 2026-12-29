@@ -467,6 +467,15 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
                 await example["receive"](json.dumps(each).encode(), send)
         self.assertEqual((len(done), answers), (1, ["TASK_STATE_REJECTED", "TASK_STATE_WORKING", "TASK_STATE_COMPLETED"]))
 
+    async def test_changed_conditions_cannot_revive_an_old_plan(self) -> None:
+        replies = iter([{"answer": "조건 확정", "result": CAU}, {"answer": "조건 확인 실패", "result": {}}])
+        async with self.site(rules=True, cau=None, cau_ask=lambda **kw: next(replies)) as (room, _, got):
+            changed = await room.say("AL6061 소재 8 mm 엔드밀로 바꿔 줘")
+            self.assertEqual((latest(changed)[0]["state"], changed["reviewed"]), ("failed", False))
+            state = await room.say("UNIST에 보내 줘")  # 바꾸기 전 공구로 만든 G-code를 보내면 안 됩니다.
+            self.assertEqual((state["busy"], state["offer"], got), (False, None, []))
+            self.assertIn("검토를 통과한 G-code가 없습니다", state["lines"][-1]["text"])
+
     async def test_nothing_is_sent_without_the_click(self) -> None:
         async with self.site(use("send_to_unist", message="시험용입니다.", real=False), {"content": "보내지 않았습니다."}) as (room, asked, got):
             await room.say("UNIST에 보내 주세요.")

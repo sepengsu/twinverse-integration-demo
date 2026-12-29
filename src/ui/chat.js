@@ -84,7 +84,8 @@ function chatReply({agent, at, status, text, metrics, by}) {
   if (status === "working") {
     const wait = chatElement("span", "chat-wait");
     wait.append(...Array.from({length:3}, () => document.createElement("i")));
-    wait.title = "답을 쓰고 있습니다.";
+    wait.setAttribute("role", "status");
+    wait.ariaLabel = wait.title = chatName(agent) + " 응답 대기 중";
     bubble.append(wait);
   } else if (status !== "completed") {
     reply.classList.add("chat-error");

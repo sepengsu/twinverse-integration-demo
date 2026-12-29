@@ -306,9 +306,9 @@
     <h2>새 대화를 시작할까요?</h2><p>이전 대화는 통신별 내역에서 확인할 수 있습니다.</p>
     <form method="dialog"><button value="back">취소</button><button value="reset" class="primary">새 대화</button></form>
   </dialog>
-  <dialog id="file-confirm" class="launch-settings">
+  <dialog id="file-confirm" class="launch-settings" aria-labelledby="file-title" aria-describedby="file-message file-summary">
     <h2 id="file-title"></h2><p id="file-message"></p><p id="file-summary"></p>
-    <form method="dialog"><button value="cancel">취소</button><button value="yes" class="primary">보내기</button></form>
+    <form method="dialog"><button value="cancel" autofocus>취소</button><button value="yes" class="primary">보내기</button></form>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
   <dialog id="visit-status" class="launch-settings" aria-labelledby="visit-title">
