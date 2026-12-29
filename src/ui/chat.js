@@ -146,7 +146,7 @@ function chatReply({agent, to, at, status, text, metrics, by}) {
     const target = chatElement("div", "chat-target");
     target.append(chatElement("strong", "", "호출 에이전트:"), " " + (code && code !== name ? name + " (" + code + ")" : name));
     const prompt = chatElement("div", "chat-prompt");
-    prompt.append(chatElement("strong", "", "요청사항:"), " " + text);
+    prompt.append(chatElement("strong", "", "요청내용:"), " " + text);
     bubble.title = "Supervisor 요청";
     bubble.classList.add("chat-request");
     bubble.append(target, prompt);

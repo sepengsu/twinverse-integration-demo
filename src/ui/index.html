@@ -21,8 +21,8 @@
 <body class="monitor" data-supervisor-mode="{{supervisor_mode}}">
   <main id="overview">
     <header class="topbar">
-      <a class="tv-logo" href="/dashboard" aria-label="Supervisor Agent 대시보드">
-        <img src="/dashboard/assets/icon/twinverse.svg" alt=""><strong>Supervisor Agent</strong>
+      <a class="tv-logo" href="/dashboard" aria-label="Multiverse Supervisor Agent 대시보드">
+        <img src="/dashboard/assets/icon/twinverse.svg" alt=""><strong>Multiverse Supervisor Agent</strong>
       </a>
       <div class="topbar-right">
       <button type="button" class="secondary-button" id="chat-toggle" aria-expanded="false" aria-controls="chat-panel">
@@ -51,19 +51,21 @@
     <div class="content">
       <div id="error-banner" class="error-banner" role="alert" hidden></div>
       <div class="upper-grid">
-        <section id="topology" class="panel" aria-label="실시간 에이전트 통신">
+        <section id="topology" class="panel" aria-label="Supervisor와 기관별 에이전트의 실시간 양방향 통신">
           <button type="button" id="agent-supervisor" class="station" data-agent="supervisor">
             <img src="/dashboard/assets/icon/supervisor.png" alt="">Supervisor
           </button>
           <div class="routes" aria-hidden="true">
             <svg id="links" width="100%" height="100%">
               <defs>
-                <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M0 0 8 3.5 0 7Z" fill="#adbdc8"/></marker>
-                <marker id="signal" markerUnits="userSpaceOnUse" markerWidth="15" markerHeight="11" refX="10" refY="5.5" orient="auto"><path d="M2 1 10 5.5 2 10" stroke="#00aa99" fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+                <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="5" refY="4" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="#adbdc8"/></marker>
+                <marker id="signal" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="14" refX="6" refY="7" orient="auto-start-reverse"><path d="M0 0 11 7 0 14Z" fill="#00aa99"/></marker>
+                <marker id="signal-error" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="12" refX="6" refY="6" orient="auto-start-reverse"><path d="M0 0 10 6 0 12Z" fill="#cf4439"/></marker>
               </defs>
-              <g id="edge-cau"><path/><path/></g>
-              <g id="edge-skku"><path/><path/></g>
-              <g id="edge-unist"><path/><path/></g>
+              <path id="supervisor-link" class="link"/>
+              <g id="edge-cau"><path class="link"/><path class="outbound"/><path class="inbound"/></g>
+              <g id="edge-skku"><path class="link"/><path class="outbound"/><path class="inbound"/></g>
+              <g id="edge-unist"><path class="link"/><path class="outbound"/><path class="inbound"/></g>
             </svg>
           </div>
           <div class="institutions">
@@ -140,7 +142,7 @@
           <button type="button" id="cut-detail" hidden title="가공 화면으로 전환">
             <span>가공 확대 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M5 4h7v7"/></svg></span>
           </button>
-          <div id="mill-label"><strong id="mill-heading">UNIST 갠트리 로봇</strong><span id="mill-size">3D 모델 불러오는 중</span></div>
+          <div id="mill-label"><strong id="mill-heading">UNIST 갠트리 로봇</strong><span id="mill-loading">3D 모델 불러오는 중</span></div>
           <div id="camera-tools" aria-label="시점">
             <button data-look="전체" type="button" aria-pressed="false">전체</button>
             <button data-look="로봇" type="button" aria-pressed="true">로봇</button>

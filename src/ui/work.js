@@ -57,6 +57,8 @@ function createMachiningView(request, alertUser, refresh) {
       $("no-gl").hidden = false;
       $("no-gl").textContent = "3D 가속을 사용할 수 없습니다. 가공 조건과 G-code는 위 탭에서 확인하세요.";
       $("camera-tools").hidden = true;
+    } finally {
+      $("mill-loading").hidden = true;
     }
   }
   function display() {
@@ -64,7 +66,6 @@ function createMachiningView(request, alertUser, refresh) {
     $("mill-heading").textContent = plan?.possible
       ? "슬롯 " + plan.slots.length + "개 · 깊이 " + plan.input.depth_mm + " mm"
       : scene?.gantry ? "UNIST 갠트리 로봇" : "시편 미리보기";
-    $("mill-size").textContent = [spec.length_mm,spec.width_mm,spec.thickness_mm].join(" × ") + " mm";
     $("layers").hidden = $("player").hidden = !scene || !plan?.possible;
     if (!scene) return;
     scene.show(spec,plan);

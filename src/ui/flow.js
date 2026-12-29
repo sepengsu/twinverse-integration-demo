@@ -173,38 +173,49 @@ function liveTransfer(snapshot, after) {
 
 function setupLinks() {
   const routes = {cau_process:"edge-cau", skku_robot:"edge-skku", unist_task:"edge-unist"};
-  const svg = $("links");
+  const svg = $("links"), stem = $("supervisor-link");
   let cursor = null, pulse, timer, latest;
 
   function layout() {
     const {left,width,height} = svg.getBoundingClientRect();
     if (!width || !height) return;
-    const mid = width / 2;
+    const mid = width / 2, y = Math.max(16, height * .37);
+    const r = Math.min(12, height - y - 14);
+    // Supervisor 쪽은 모든 기관이 세로선 하나와 위쪽 화살촉 하나를 공유합니다.
+    const trunk = `M${mid} 7 V${y}`;
+    if (stem.getAttribute("d") !== trunk) stem.setAttribute("d", trunk);
+    let visible = false, direction = "";
     for (const [id, edge] of Object.entries(routes)) {
       const agent = $("agent-" + id), group = $(edge);
       group.style.display = agent.hidden ? "none" : "";
       if (agent.hidden) continue;
+      visible = true;
+      if (group.dataset.direction) direction = group.dataset.direction;
       const box = agent.getBoundingClientRect();
-      const x = box.left + box.width / 2 - left, y = height * .37;
-      const sign = Math.sign(x - mid), r = Math.min(12, y, Math.abs(x-mid));
-      const start = mid + " 4", end = x + " " + (height - 4);
-      const elbow = " Q" + x + " " + y + " ";
-      const down = r < 1 ? "M"+start+" L"+end :
-        "M"+start+" V"+y+" H"+(x-sign*r)+elbow+x+" "+(y+r)+" L"+end;
-      const up = r < 1 ? "M"+end+" L"+start :
-        "M"+end+" V"+(y+r)+elbow+(x-sign*r)+" "+y+" H"+mid+" L"+start;
-      const d = group.dataset.direction === "response" ? up : down;
-      for (const path of group.children) {
+      const x = box.left + box.width / 2 - left;
+      const side = Math.abs(x - mid) < 16 ? 0 : Math.sign(x - mid);
+      const [link, outbound, inbound] = group.children;
+      for (const [path, offset] of [[link, 0], [outbound, -1.5], [inbound, 1.5]]) {
+        // 기관별 선은 분기점에서 시작하고, 송수신 신호만 공통 세로선까지 이어집니다.
+        const end = (side ? x : mid) + offset;
+        let d = offset ? `M${mid+offset} 13` : `M${mid} ${y}`;
+        if (side) {
+          const laneY = y - side * offset;
+          if (offset) d += ` V${laneY}`;
+          d += ` H${x-side*r} Q${end} ${laneY} ${end} ${y+r}`;
+        }
+        d += ` V${height - (offset ? 13 : 7)}`;
         if (path.getAttribute("d") !== d) path.setAttribute("d", d);
       }
     }
+    stem.style.display = visible ? "" : "none";
+    if (stem.dataset.direction !== direction) stem.dataset.direction = direction;
   }
 
   function draw(transfer) {
     for (const [id,edge] of Object.entries(routes)) {
       const group = $(edge), direction = id === transfer?.id ? transfer.direction : "";
       if (group.dataset.direction !== direction) group.dataset.direction = direction;
-      // 같은 시작점을 사용하는 비활성 선이 활성 선을 덮지 않게 합니다.
       if (direction && group !== svg.lastElementChild) svg.append(group);
     }
     const status = transfer ? agentName(transfer.id) + " " +

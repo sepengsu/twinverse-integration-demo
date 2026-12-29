@@ -43,14 +43,20 @@
 #agent-supervisor img{width:clamp(35px,5.1vh,56px)}
 .routes{flex:1;min-height:34px;width:100%;position:relative}
 #links{position:absolute;inset:0;overflow:visible;pointer-events:none}
-#links g path{fill:none;stroke:#b8c6d1;stroke-width:2;stroke-linecap:round}
-#links g path:first-child{marker-end:url(#arrow)}
-#links g path+path{display:none}
-#links g:is([data-direction=request],[data-direction=response]) path:first-child{stroke:#00aa99;stroke-width:4;marker-end:url(#signal)}
-#links g:is([data-direction=request],[data-direction=response]) path+path{display:block;stroke:#c2fff3;stroke-width:3;stroke-dasharray:5 25;animation:transfer .65s linear infinite}
-#links g[data-direction=error] path:first-child{stroke:#cf4439;stroke-width:4;marker-end:none}
-@keyframes transfer{to{stroke-dashoffset:-30}}
-@media(prefers-reduced-motion:reduce){#links g[data-direction] path+path{animation:none!important;display:none!important}#messages .fresh{animation:none}}
+#links > :is(g,path){fill:none;stroke-linecap:round;stroke-linejoin:round;--tip:url(#arrow);stroke:#b8c6d1;stroke-width:2}
+#links :is([data-direction=request],[data-direction=response]){--tip:url(#signal);stroke:#00aa99;stroke-width:6}
+#links [data-direction=error]{--tip:url(#signal-error);stroke:#cf4439;stroke-width:4}
+#supervisor-link{marker-start:var(--tip)}
+#links g .link{marker-end:var(--tip)}
+#links .outbound,#links .inbound{display:none;stroke:#8ceade;stroke-width:2;stroke-dasharray:5 19}
+#links g[data-direction=request] .outbound,#links g[data-direction=response] .inbound{stroke:white}
+@media(prefers-reduced-motion:no-preference){
+  #links .outbound,#links .inbound{animation:transfer .65s linear infinite}
+  #links .inbound{animation-direction:reverse}
+  #links g:is([data-direction=request],[data-direction=response]) :is(.outbound,.inbound){display:block}
+}
+@keyframes transfer{to{stroke-dashoffset:-24}}
+@media(prefers-reduced-motion:reduce){#messages .fresh{animation:none}}
 .institutions{display:flex;justify-content:space-around;width:91%;margin-top:4px}
 .institutions .station{flex-direction:column;gap:5px;min-width:27%;font-size:clamp(15px,1.17vw,20px)}
 .institutions img{width:clamp(50px,7.6vh,82px);height:clamp(50px,7.6vh,82px);object-fit:contain}
@@ -187,7 +193,7 @@ body:not(.work-visible) #workspace-nav{border:1px solid var(--line);border-radiu
 #mill-label,#camera-tools,#layers,#player,#no-gl{position:absolute}
 #mill-label{top:15px;left:18px;pointer-events:none;display:grid;gap:4px;background:#ffffffed;padding:8px 12px;border:1px solid #dfe9ed;border-radius:9px}
 #mill-heading{font-size:14px}
-#mill-size{font:12px var(--mono);color:#536e7a}
+#mill-loading{font:12px var(--mono);color:#536e7a}
 #camera-tools,#layers,#player{padding:4px;border-radius:9px;box-shadow:0 1px 5px #24465714;background:#fffffff5;border:1px solid #dce7eb;gap:3px}
 #camera-tools{top:14px;right:14px}
 #layers{right:14px;top:68px;flex-direction:column;align-items:stretch}
@@ -204,7 +210,7 @@ body:not(.work-visible) #workspace-nav{border:1px solid var(--line);border-radiu
 @container (max-width:480px){
   #preview #mill-label{left:7px;top:7px;padding:5px 7px;gap:2px}
   #preview #mill-heading{font-size:11px}
-  #preview #mill-size{font-size:10px}
+  #preview #mill-loading{font-size:10px}
   #preview #camera-tools{top:7px;right:7px;gap:0;padding:2px}
   #preview #camera-tools button{padding:6px;font-size:11px}
 }
@@ -269,8 +275,8 @@ body:not(.work-visible) #workspace-nav{border:1px solid var(--line);border-radiu
 @media(max-width:640px){
   .monitor .topbar,.monitor.site .topbar{padding:0 10px}
   .tv-logo{gap:5px}
-  .tv-logo strong{font-size:min(19px,5vw)}
-  .tv-logo img{width:36px}
+  .tv-logo strong{font-size:min(19px,5vw);white-space:normal;text-wrap:balance;line-height:1.1}
+  .tv-logo img{width:36px;flex:none}
   #settings-open{padding:2px 0;border:none}
   #live{font-size:10px;gap:6px}
   #review-state{display:none}

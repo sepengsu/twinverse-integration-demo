@@ -241,9 +241,9 @@ function render(data) {
     }
     if (!data.configured) alertUser("6단계 대화에는 CAU와 UNIST가 필요합니다. 서버의 연결 설정을 확인하세요.");
   }
-  $("welcome-title").textContent = isWork ? "어떤 슬롯을 만들까요?" : "어떤 공정이 필요한가요?";
+  $("welcome-title").textContent = isWork ? "어떤 공정을 수행할까요?" : "어떤 공정이 필요한가요?";
   $("welcome-intro").textContent = isWork ? (data.has_cau ? "공정 조건을 확인하고 SKKU에서 슬롯 경로를 계산합니다." : "로컬 SKKU에 사용할 공구 지름, 회전수, 이송속도를 함께 입력하세요.") : "한 번 전송할 때 한 단계씩 진행합니다.";
-  const suggestions = isWork ? data.has_cau ? ["판재에 깊이 0.1 mm로 슬롯을 만들고 싶어요", "2 mm 엔드밀로 깊이 0.1 mm 슬롯 4개 만들어 줘"] :
+  const suggestions = isWork ? data.has_cau ? ["판재에 깊이 0.1 mm로 슬롯을 만들고 싶어요", "그라인딩 하고 싶어"] :
     ["6 mm 엔드밀, 좌우로 슬롯 3개, 깊이 1 mm, 6000 rpm, 이송 480 mm/min"] : [prompts[0],"표면 거칠기 Ra 0.7 µm 이하로 해 줘"];
   $("examples").replaceChildren(...suggestions.map(text => {
     const b = element("button","",text); b.type = "button"; b.onclick = () => fill(text); return b;
