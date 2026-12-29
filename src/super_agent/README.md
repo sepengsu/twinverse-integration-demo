@@ -9,7 +9,7 @@
 | [supervisor/client.py](supervisor/client.py) | 대화 상태와 입력별 CAU 3회, SKKU 2회, UNIST 1회 호출 |
 | [supervisor/agent.py](supervisor/agent.py) | 자율 작업실에서 기관 선택, 결과 검토 및 재시도 |
 | [supervisor/cau_text.py](supervisor/cau_text.py) | [중앙대의 자연어 응답](../../wiki/CAU-Integration.md)을 Supervisor LLM으로 해석하고 공정조건의 수치와 단위를 원문과 대조 |
-| [supervisor/work_api.py](supervisor/work_api.py) | 작업실 세션, 취소, 이미지 수신, 검토된 파일 등록 |
+| [supervisor/work_api.py](supervisor/work_api.py) | 작업실 세션, 취소, 이미지 수신, UNIST에 보내기 전의 확인 |
 | [supervisor/dashboard.py](supervisor/dashboard.py) | 화면 제공, 작업 시작·취소, 이벤트 스트림 |
 | [supervisor/registry.py](supervisor/registry.py) | 기능별 Agent 선택과 전송 방식 확인 |
 | [supervisor/workflow.py](supervisor/workflow.py) | 요청 검증, 작업 의존 관계와 메모리 상태 |
@@ -23,7 +23,7 @@
 `SUPERVISOR_MODE`는 서버 시작 시 읽습니다. `autonomous`가 기본값이며 `/dashboard/api/work` 경로를 엽니다. `scenario`에서는 `/client/api/sessions` 경로를 엽니다. 비활성 대화 API는 등록되지 않으며 세 페이지 주소 모두 지정된 대화만 제공합니다. 통신 조회, 워크플로 직접 실행, 취소는 공통 기능입니다.
 
 - `GET /dashboard`와 `GET /client`, `GET /dashboard/work`는 한 화면을 제공합니다. `POST /dashboard/api/work`로 작업실 세션을 만들고 `GET /dashboard/api/work/{id}`로 조회합니다.
-- `POST /dashboard/api/work/{id}/say`는 `text`와 최근 `revision`을 받습니다. 같은 경로의 `picture`, `cancel`, `upload`는 각각 3D 이미지, 취소, 사용자 확인을 받은 파일 등록에 사용합니다. `work_turns`는 기관별 작업 ID를 대화와 지시 순서에 연결합니다.
+- `POST /dashboard/api/work/{id}/say`는 `text`와 최근 `revision`을 받습니다. 같은 경로의 `picture`, `cancel`, `confirm`은 각각 3D 이미지, 취소, UNIST에 보낼지 묻는 확인 창의 답에 사용합니다. `work_turns`는 기관별 작업 ID를 대화와 지시 순서에 연결합니다.
 - `GET /client`에서 입력을 보내면 `POST /client/api/sessions/{id}`가 한 단계만 실행합니다. 대화는 `POST /client/api/sessions`로 생성하고 `GET /client/api/sessions/{id}`로 조회합니다.
 - `GET /dashboard`는 진행 중인 작업과 A2A 통신을 보여 줍니다. `GET /dashboard/api/snapshot`의 `client_turns`는 보관 중인 작업 ID에 해당하는 Client 단계, 답변, 주요 수치를 담습니다. 대화는 작업 요청의 `thread_id`로 구분합니다. `POST /dashboard/api/workflows`는 비동기로 작업을 시작합니다. `POST /dashboard/api/workflows/{global_task_id}/cancel`은 실행 중인 작업을 취소합니다.
 - `POST /workflow`는 작업 완료까지 기다리며 `GET /workflow/{global_task_id}`는 메모리에 저장된 작업 상태를 반환합니다. `direct`는 단일 기능, `process_then_robot`은 공정 계획과 로봇 경로, `process_path_execution`은 공정 조건과 표면 경로 및 UNIST 실행을 연결합니다.

@@ -1,4 +1,4 @@
-"""가공 작업실의 대화별 수명 주기와 명시적인 G-code 등록을 관리합니다."""
+"""가공 작업실의 대화별 수명 주기와, UNIST에 보내기 전의 확인을 관리합니다."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from agent_shared.config import AppConfig
-from super_agent.supervisor import aarb
 from super_agent.supervisor.agent import PRACTICE, Work
 from super_agent.supervisor.executor import SupervisorWorkflowExecutor
 
@@ -51,14 +50,22 @@ class Workshop:
         plan = work.plan
         plan_id = plan and plan["plan_id"]
         return {
-            "id": work.id, "revision": work.revision, "busy": work.busy, "uploading": work.uploading,
-            "lines": work.lines, "table": work.table, "uploads": work.uploads,
+            "id": work.id, "revision": work.revision, "busy": work.busy,
+            "lines": [self.so_far(line) for line in work.lines], "table": work.table,
             "plan_id": plan_id, "plan": None if plan_id == have else plan,
             "reviewed": bool(plan_id and work.reviewed == plan_id and work.plan_revision == work.revision), "offer": work.offer,
             "practice": bool(work.cau and work.cau["from"] == PRACTICE),
             "model": work.llm.model if work.llm.ready else "",
-            "aarb": aarb.ready(self.config.unist), "has_cau": work.has_cau,
+            "has_cau": work.has_cau, "has_unist": work.has_unist,
         }
+
+    def so_far(self, line: dict[str, Any]) -> dict[str, Any]:
+        """UNIST는 가공이 끝나기 전에도 말합니다. 아직 끝나지 않은 줄에 지금까지 온 말을 넣습니다."""
+        if line.get("agent") != "unist_task" or line["state"] != "working":
+            return line
+        said = [event["data"]["message"] for event in self.executor.trace_store.events
+                if event["global_task_id"] == line["task_id"] and event["kind"] == "task_progress"]
+        return {**line, "text": said[-1]} if said else line
 
     async def handle(self, request: Request) -> JSONResponse:
         origin = request.headers.get("origin")
@@ -68,7 +75,7 @@ class Workshop:
         if not sid:
             old = None
             if len(self.sessions) >= self.limit:
-                key = next((k for k, w in self.sessions.items() if not w.busy and not w.uploading), None)
+                key = next((k for k, w in self.sessions.items() if not w.busy), None)
                 if key is None:
                     return reply({"message": "작업실에 진행 중인 요청이 많습니다."}, 429)
                 old = self.sessions.pop(key)
@@ -98,10 +105,15 @@ class Workshop:
         if action == "cancel":
             self.cancel(sid)
             return reply({"id": sid}, 202)
-        if work.busy or work.uploading:
+        if action == "confirm":
+            # 확인 창의 대답입니다. 화면은 예, 아니요만 보내고, 보낼 말과 파일은 서버에 있는 것을 씁니다.
+            if not work.offer or given.get("id") != work.offer["id"] or type(given.get("yes")) is not bool:
+                return reply({"message": "보낼 내용이 바뀌었습니다. 대화를 다시 확인하세요."}, 409)
+            work.offer = None
+            work.click.set_result(given["yes"])
+            return reply({"id": sid}, 202)
+        if work.busy:
             return reply({"message": "이전 요청을 처리하고 있습니다."}, 409)
-        if action == "upload":
-            return await self.upload(work, given)
         if action != "say":
             return reply({"message": "지원하지 않는 요청입니다."}, 400)
         text = given.get("text")
@@ -125,30 +137,6 @@ class Workshop:
         task = self.tasks.get(sid)
         if task and not task.cancelling():
             task.cancel()
-
-    async def upload(self, work: Work, given: dict) -> JSONResponse:
-        # 클라이언트는 파일 내용을 보낼 수 없습니다. 검토한 서버 결과만 사용합니다.
-        plan, lifted = work.plan, given.get("lifted")
-        if not plan or not plan["possible"] or type(lifted) is not bool or given.get("confirm") is not True:
-            return reply({"message": "파일을 선택하고 등록을 확인하세요."}, 400)
-        if work.plan_revision != work.revision or given.get("plan_id") != plan["plan_id"]:
-            return reply({"message": "계획이 변경되었습니다. 다시 확인하세요."}, 409)
-        if reason := work.why_not_upload(lifted):
-            return reply({"message": reason}, 409)
-        work.uploading, work.offer = True, None
-        name, kind = plan["names"]["lifted" if lifted else "real"], "시험용" if lifted else "가공용"
-        try:
-            result = await aarb.upload(self.config.unist, name, plan["lifted_gcode" if lifted else "gcode"], "milling")
-            work.uploads.append({"plan_id": work.reviewed, "lifted": lifted, "name": name})
-            # UNIST Agent가 답한 것이 아니므로 UNIST의 말로 보이지 않게 합니다.
-            after = "공구가 판에 닿지 않고 잘 지나가면 말씀해 주세요. 가공용도 올려 드리겠습니다." if lifted else "실제 스핀들은 현장에서 켜고 꺼 주시고, 이상이 보이면 바로 멈춰 주세요."
-            work.lines.append({"who": "supervisor", "by": "규칙", "text": f"{kind} G-code를 UNIST 시스템에 올렸고, 보낸 그대로 도착한 것도 확인했습니다. 이제 UNIST Agent가 이어서 처리합니다. {after}"})
-            work.memory.append({"role": "user", "content": f"[화면에서 온 자료] 사용자가 {kind} G-code를 UNIST에 올렸고, 올라간 내용이 보낸 것과 같습니다."})
-            return reply(result)
-        except aarb.UploadError as exc:
-            return reply({"message": str(exc)}, 502)
-        finally:
-            work.uploading = False
 
     async def close(self) -> None:
         tasks = list(self.tasks.values())

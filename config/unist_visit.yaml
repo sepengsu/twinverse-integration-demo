@@ -31,8 +31,8 @@ agents:
   unist_task:
     name: unist-gantry-agent
     mode: remote
-    description: UNIST 갠트리 로봇팔 Agent (Unity 트윈, 작업자 승인)
-    capabilities: [task_execution]
+    description: UNIST 갠트리 로봇팔 Agent
+    capabilities: [gcode_machining, task_execution]  # 말과 G-code 파일로 맡기는 가공, 6단계 시나리오의 Unity 트윈
     transport: http
     kafka_request_topic: a2a.unist_task.request
     a2a: {host: 127.0.0.1, port: 9003, base_url: "http://127.0.0.1:9003", timeout_seconds: 1800, poll_interval_seconds: 0.5}

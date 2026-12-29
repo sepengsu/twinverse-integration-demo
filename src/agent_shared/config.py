@@ -206,8 +206,6 @@ class UnistSiteConfig(BaseModel):
     robot_id: str = "unist_gantry_5axis"
     # 메인 PC는 원격 요청의 범위만 검사합니다. 작업자 승인은 UNIST에서 처리합니다.
     allow_machine_run: bool = False
-    aarb_url: str = ""
-    aarb_token: SecretStr = Field(default=SecretStr(""), exclude=True)
 
 
 class AppConfig(BaseModel):
@@ -266,8 +264,6 @@ ENV_ALIASES: dict[str, tuple[str, ...]] = {
     "WORK_LLM_ENABLED": ("llm", "work_llm_enabled"),
     "SUPERVISOR_AGENT_URL": ("llm", "supervisor_agent_url"),
     **{f"{name.upper()}_API_KEY": ("llm", "keys", name) for name in ("openrouter", "openai", "google", "anthropic")},
-    "AARB_URL": ("unist", "aarb_url"),
-    "AARB_TOKEN": ("unist", "aarb_token"),
     "SUPERVISOR_AGENT_MODEL": ("llm", "supervisor_agent_model"),
     "SUPERVISOR_AGENT_KWARGS": ("llm", "supervisor_agent_kwargs"),
     "CAU_TRANSPORT": ("agents", "cau_process", "transport"),

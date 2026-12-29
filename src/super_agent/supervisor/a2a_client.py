@@ -206,6 +206,8 @@ def task_result(task: Task) -> A2ATaskResult:
             if data is not None:
                 artifacts.append(A2AArtifact(name=artifact.name, artifact_id=artifact.artifact_id or None, data=data))
                 break
+    if not artifacts and (said := task_progress(task)["message"]):
+        artifacts.append(A2AArtifact(name="answer", data={"message": said}))  # UNIST처럼 글로만 답한 경우
     return A2ATaskResult(task_id=task.id, state=_task_state_name(task.status.state), artifacts=artifacts)
 
 

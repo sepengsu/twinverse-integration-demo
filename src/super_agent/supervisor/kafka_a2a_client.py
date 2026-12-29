@@ -15,7 +15,7 @@ from typing import Any
 
 from google.protobuf.json_format import MessageToDict, ParseDict, ParseError
 
-from a2a.types.a2a_pb2 import Message, Role, Task
+from a2a.types.a2a_pb2 import Message, Part, Role, Task
 
 from agent_shared.a2a import FINAL_STATES, dict_to_data_part
 from agent_shared.config import KafkaTransportConfig
@@ -97,7 +97,7 @@ class KafkaA2AClient:
         self.cancel_result: A2ATaskResult | None = None
 
     async def send_structured_message(self, payload: dict[str, Any], *, observer: Observer | None = None) -> A2ATaskResult:
-        message = Message(message_id=uuid.uuid4().hex, role=Role.ROLE_USER, parts=[dict_to_data_part(payload)])
+        message = Message(message_id=uuid.uuid4().hex, role=Role.ROLE_USER, parts=_parts(payload))
         request = self.hub.request(
             self.endpoint, payload["request_id"], payload["global_task_id"], payload["capability"], task={"message": MessageToDict(message)},
         )
@@ -106,23 +106,28 @@ class KafkaA2AClient:
                 observer("kafka_request", {"topic": self.endpoint.request_topic, "body": request.model_dump(mode="json", exclude_none=True)})
             await self.hub.send(self.endpoint, request)
             try:
-                return task_result(await self._wait(queue, observer))
+                return task_result(await self._wait(queue, observer, patient="file" in payload))
             except (asyncio.CancelledError, A2AClientError):
                 await self._cancel(request, queue)
                 raise
 
-    async def _wait(self, queue: Replies, observer: Observer | None) -> Task:
-        """끝났다는 답이 올 때까지 기다립니다. 소식이 끊기면 이유를 담아 A2AClientError를 냅니다."""
+    async def _wait(self, queue: Replies, observer: Observer | None, patient: bool = False) -> Task:
+        """끝났다는 답이 올 때까지 기다립니다. 소식이 끊기면 이유를 담아 A2AClientError를 냅니다.
+
+        patient는 UNIST에 가공을 맡겼을 때입니다. 받았다는 첫 답 뒤로는 끝날 때까지 소식이 없어도 기다립니다.
+        """
         config, label = self.hub.config, self.endpoint.label
         deadline, seen = time.monotonic() + self.endpoint.timeout_seconds, None
-        while time.monotonic() < deadline:
-            quiet = config.first_reply_timeout_seconds if seen is None else config.idle_reply_timeout_seconds
+        while (left := deadline - time.monotonic()) > 0:
+            quiet = config.first_reply_timeout_seconds if seen is None else left if patient else config.idle_reply_timeout_seconds
             try:
                 reply = await asyncio.wait_for(queue.get(), timeout=quiet)
                 task = ParseDict(reply.task, Task())
             except asyncio.TimeoutError:
                 if seen is None:
                     raise A2AClientError(f"{label} PC에서 {quiet:.0f}초 안에 답이 없습니다. 그쪽 프로그램이 켜져 있는지 확인하세요.") from None
+                if patient:
+                    break
                 raise A2AClientError(f"{label} PC의 소식이 {quiet:.0f}초 동안 끊겼습니다. 인터넷과 그쪽 프로그램, 현장 상태를 확인하세요.") from None
             except ParseError as exc:
                 raise A2AClientError(f"{label}의 답을 읽지 못했습니다: {exc}") from exc
@@ -148,3 +153,10 @@ class KafkaA2AClient:
                         self.cancel_result = task_result(task)
         except (TimeoutError, A2AClientError):
             logger.warning("%s의 취소 확인을 받지 못했습니다.", self.endpoint.label)
+
+
+def _parts(payload: dict[str, Any]) -> list[Part]:
+    """파일이 딸린 요청은 말(text)과 파일(data.file)을 나란히 담습니다. 작업 번호는 봉투에 있습니다. 받는 쪽 안내는 unist/README.md에 있습니다."""
+    if "file" in payload:
+        return [Part(text=payload["message"]), dict_to_data_part({"file": payload["file"]})]
+    return [dict_to_data_part(payload)]

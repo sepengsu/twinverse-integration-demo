@@ -251,7 +251,7 @@ async function refreshAgents() {
     $("agent-health").replaceChildren(...agents.map(agent => {
       const item = document.createElement("li"), detail = document.createElement("span");
       const status = {online:"연결됨",offline:"연결 안 됨",disabled:"비활성"}[agent.status] || "확인 중";
-      const channel = agent.id === "supervisor" ? "" : (agent.via || (agent.transport === "kafka" ? "Kafka" : "HTTP")) + " · ";
+      const channel = agent.id === "supervisor" ? "" : (agent.transport === "kafka" ? "Kafka" : "HTTP") + " · ";
       detail.textContent = channel + status + (agent.latency_ms != null ? " · " + agent.latency_ms + " ms" : "");
       item.append(agentName(agent.id), detail);
       item.dataset.status = agent.status;

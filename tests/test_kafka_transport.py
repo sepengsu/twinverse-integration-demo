@@ -3,8 +3,10 @@
 import asyncio
 import contextlib
 import os
+import tempfile
 import unittest
 import uuid
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -23,13 +25,21 @@ from tests.test_path_execution import SMALL, visit
 from tools import cau_connector
 
 
+def unist_example(folder, work=None):
+    """UNIST에 건넨 README의 예제를 그대로 꺼냅니다. 안내와 실제 메시지가 어긋나면 시험이 실패합니다."""
+    example = {"__name__": "receive"}
+    exec(Path("unist/README.md").read_text(encoding="utf-8").split("```python\n")[1].split("```")[0], example)
+    example.update({"FOLDER": Path(folder), **({"work": work} if work else {})})
+    return example
+
+
 @contextlib.asynccontextmanager
-async def mixed_site(broker="", *, process=None, cau_ask=None, llm=None, unist=None, supervisor_mode="autonomous"):
-    """실제 브로커가 없으면 KafkaLink의 바이트 전송만 메모리에서 대체합니다."""
+async def mixed_site(broker="", *, process=None, cau_ask=None, llm=None, example=None, quiet=None, supervisor_mode="autonomous"):
+    """실제 브로커가 없으면 KafkaLink의 바이트 전송만 메모리에서 대체합니다. example은 UNIST 자리에 둘 README의 예제이고, quiet는 소식이 끊겼다고 볼 시간(초)입니다."""
     config = load_config("config/unist_visit.yaml", "site.env.example", site_mode="aws")
     config.kafka.bootstrap_servers = broker or "test.invalid:9092"
     config.llm = type(config.llm).model_validate(llm or {})
-    config.unist = type(config.unist).model_validate(unist or {})
+    config.kafka.idle_reply_timeout_seconds = quiet or config.kafka.idle_reply_timeout_seconds
     config.supervisor.mode = supervisor_mode
     config.supervisor.record_dir = None
     config.supervisor.port = free_port()
@@ -81,6 +91,16 @@ async def mixed_site(broker="", *, process=None, cau_ask=None, llm=None, unist=N
                 stack.push_async_callback(connector.close)
                 continue
             agent = config.require_agent(role)
+            if role == "unist_task" and example:
+                example["TOPIC"] = agent.request_topic(role)
+                if broker:
+                    running = asyncio.create_task(example["main"](broker))
+                    stack.callback(running.cancel)
+                else:
+                    async def answer(topic, raw):
+                        receivers[topic](raw)
+                    receivers[example["TOPIC"]] = lambda raw: asyncio.ensure_future(example["receive"](raw, answer))
+                continue
             if role == "skku_robot":
                 handler, card, health = build_handler(agent)
                 launch = start_skku
@@ -110,6 +130,20 @@ class KafkaTransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_broker(self):
         async with mixed_site(os.environ["KAFKA_TEST_BOOTSTRAP"]) as client:
             await self.verify_workflow(client)
+
+    @unittest.skipUnless(os.getenv("KAFKA_TEST_BOOTSTRAP"), "테스트용 Kafka 브로커가 필요합니다.")
+    async def test_unist_readme_example_with_a_real_broker(self):
+        with tempfile.TemporaryDirectory() as folder:
+            async with mixed_site(os.environ["KAFKA_TEST_BOOTSTRAP"], example=unist_example(folder)) as client:
+                for _ in range(10):  # 예제가 켜져 ping에 답할 때까지
+                    rows = (await client.get("/dashboard/api/agents")).json()["agents"]
+                    if rows[-1]["status"] == "online":
+                        break
+                request = {"global_task_id": "SEND-1", "agent_id": "unist_task", "capability": "gcode_machining", "goal": "가공",
+                           "input": {"message": "첨부한 G-code로 가공해 주세요.", "file": {"filename": "a.nc", "content": "RzIxCg=="}}}
+                state = (await client.post("/workflow", json=request)).raise_for_status().json()
+                self.assertEqual((state["status"], state["artifacts"]["answer"]["message"]), ("completed", "a.nc을 받았습니다."), state["errors"])
+                self.assertEqual(Path(folder, "a.nc").read_bytes(), b"G21\n")
 
     async def verify_workflow(self, client):
         rows = (await client.get("/dashboard/api/agents")).json()["agents"]

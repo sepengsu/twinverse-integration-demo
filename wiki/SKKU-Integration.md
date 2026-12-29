@@ -55,7 +55,7 @@ SKKU의 `check`는 파일과 설정을 검사합니다. 워커를 실행하고 `
 | Supervisor → SKKU | `a2a.skku_path.request` | 대상 `skku_robot`, 기능 `slot_milling` 또는 `surface_path_planning` |
 | SKKU → Supervisor | `a2a.supervisor.reply` | A2A Task 상태 및 `slot_plan` 또는 `surface_path` 결과 |
 
-메인 Supervisor와 SKKU가 `global_task_id`, `request_id`, `correlation_id`와 발신 기관을 대조합니다. 슬롯 요청의 `message`에는 부탁의 말을, 정해진 숫자는 `input`에 넣습니다. SKKU Agent는 비어 있는 배치를 정해 가공용 `gcode`, 시험용 `lifted_gcode`, 슬롯 좌표, 측정값과 자기 말로 쓴 답 `message`를 반환합니다. 6단계 시나리오에서는 표면 경로의 `targets[]`를 메인이 다시 UNIST로 보냅니다. SKKU는 G-code를 UNIST에 보내거나 장비를 실행하지 않습니다. 작업실에서 사용자가 확인하면 메인 PC가 UNIST 시스템에 올립니다.
+메인 Supervisor와 SKKU가 `global_task_id`, `request_id`, `correlation_id`와 발신 기관을 대조합니다. 슬롯 요청의 `message`에는 부탁의 말을, 정해진 숫자는 `input`에 넣습니다. SKKU Agent는 비어 있는 배치를 정해 가공용 `gcode`, 시험용 `lifted_gcode`, 슬롯 좌표, 측정값과 자기 말로 쓴 답 `message`를 반환합니다. 6단계 시나리오에서는 표면 경로의 `targets[]`를 메인이 다시 UNIST로 보냅니다. SKKU는 G-code를 UNIST에 보내거나 장비를 실행하지 않습니다. 작업실에서 사용자가 확인하면 메인 PC가 UNIST에 보냅니다.
 
 ## 4. 중앙대와 UNIST 없이 SKKU만 시험
 

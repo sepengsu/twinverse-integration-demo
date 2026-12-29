@@ -9,9 +9,11 @@ G-code를 만들고 나면 화면의 3D 그림과 G-code를 다시 읽어 잰 �
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import math
+import re
 import time
 from uuid import uuid4
 from typing import Any
@@ -21,7 +23,7 @@ from pydantic import ValidationError
 from agent_shared.config import AppConfig
 from agent_shared.process_contracts import ProcessPlanArtifact
 from skku.contracts import SlotInput, SlotPlan
-from super_agent.supervisor import aarb, cau_text
+from super_agent.supervisor import cau_text
 from super_agent.supervisor.executor import SupervisorWorkflowExecutor
 from super_agent.supervisor.llm import Llm, LlmError
 from super_agent.supervisor.rules import DEFAULTS, next_step, read_wishes
@@ -30,6 +32,7 @@ from super_agent.supervisor.workflow import WorkflowRequest
 
 MAX_STEPS = 12       # 한 지시에서 LLM에 묻는 횟수. 만들고 확인하기를 네댓 번 되풀이할 수 있습니다.
 PICTURE_WAIT = 8.0   # 화면이 3D 그림을 찍어 보내기를 기다리는 시간(초)
+CLICK_WAIT = 300.0   # 사용자가 UNIST에 보낼지 확인 창에서 고르기를 기다리는 시간(초)
 # 조건마다 [화면에 쓰는 이름, 단위, LLM에 주는 설명]
 FIELDS = {
     "tool_diameter_mm": ("엔드밀", "mm", "엔드밀 지름"),
@@ -53,7 +56,7 @@ ROLE = """당신은 로봇 가공 작업의 Supervisor입니다. 사용자의 �
 기관
 - 중앙대(ask_cau): 재질과 목표에 맞는 회전수, 이송속도, 엔드밀 지름, 한 번에 깎는 깊이를 추천합니다.
 - 성균관대(make_gcode): 당신의 말을 읽고 홈을 어디에 어떻게 놓을지 정해 슬롯 밀링 G-code와 3D 그림을 만듭니다. 안 되면 이유와 되는 값을 알려 줍니다. 같은 간격의 나란한 직선 슬롯만 만들 수 있습니다.
-- UNIST(upload_gcode): G-code가 UNIST 시스템에 올라가면 그쪽 Agent가 받아 이어서 처리합니다. 당신은 사용자 화면에 확인 창을 띄울 수만 있고, 사용자가 눌러야 올라갑니다. 장비를 움직일지는 그곳 사람이 정하고 실제 스핀들도 사람이 켜고 끕니다. 처리한 결과는 이 대화로 오지 않습니다. {upload}
+- UNIST(send_to_unist): 당신의 말과 G-code 파일을 한 메시지로 받아 실제 장비로 가공하고 답합니다. 보내기 전에 사용자 화면에 확인 창이 뜨고, 사용자가 눌러야 나갑니다. 장비를 언제 움직일지는 그곳 사람이 정합니다. {unist}
 
 시편은 앞뒤(X) {length:g} x 좌우(Y) {width:g} x 두께 {thickness:g} mm 판재입니다. 앞에서 로봇을 바라볼 때 왼쪽 뒤 모서리가 0이고, X는 앞으로, Y는 오른쪽으로 커집니다. X {hole:g} 자리 좌우에 고정용 구멍이 있어 그 줄은 가로지를 수 없습니다. 홈은 UNIST에서 실제로 깎은 방식대로 좌우로 판을 가로질러 파는 것이 기본입니다. 이송속도는 {feed:g} mm/min, 회전수는 {spindle:g} rpm까지 쓸 수 있고 넘으면 자동으로 낮춥니다.
 
@@ -64,13 +67,13 @@ ROLE = """당신은 로봇 가공 작업의 Supervisor입니다. 사용자의 �
 4. make_gcode가 안 된다고 하면, 막힌 값을 사용자가 직접 정한 것이면 되는 값을 알려 주고 바꿔도 되는지 묻습니다. 당신이 추론한 값이면 고쳐서 다시 부릅니다.
 5. G-code가 만들어지면 3D 그림 두 장(위에서 본 모습, 비스듬히 본 모습)과, G-code를 다시 읽어 잰 값이 옵니다. 만든 쪽의 말을 믿지 말고 사용자의 말과 하나씩 비교해 judge로 판단을 남깁니다. 홈의 수, 모양, 방향, 놓인 자리, 고르게 퍼졌는지를 보고, 말한 것과 다르거나 어색하면 ok를 false로 합니다. 십자, 원, 글자처럼 만들 수 없는 모양을 나란한 슬롯으로 대신한 것도 다른 것입니다.
 6. 결과가 지시와 다르면 사용자에게 묻지 말고, 지시에 맞게 make_gcode를 다시 부릅니다. 같은 입력인데 결과가 잘못 나온 것이어도 다시 시킵니다. 두 번 다시 만들어도 그대로이거나 도구로 할 수 없는 일일 때만, 무엇이 다른지 알리고 어떻게 할지 묻습니다.
-7. 사용자가 UNIST에 올리거나 보내라고 할 때만 upload_gcode를 부릅니다. 가공용이라고 분명히 말하지 않으면 시험용입니다.
+7. 사용자가 UNIST에 보내거나 가공해 달라고 할 때만 send_to_unist를 부릅니다. 시험용은 공구가 판 위 10 mm로 지나가고 가공용은 실제로 깎습니다. 실제로 깎으라고 분명히 말하지 않으면 시험용입니다. UNIST의 답이 오면 이어서 할 일을 사용자와 정합니다.
 가공과 관계없는 말에는 도구를 부르지 않고 답합니다.
 
 말하는 법
 - 당신의 말은 모두 대화 화면에 보입니다. 함께 일하는 사람에게 말하듯, 앞말을 받아 이어지는 온전한 존댓말로 말합니다. 한 문장에는 한 가지만 담아 짧게 말하고, 괄호, 별표, 목록 같은 글쓰기 서식은 쓰지 않습니다. "구멍을 피함", "확인 필요"처럼 메모하듯 끊지도 않습니다.
-- ask_cau의 question과 make_gcode의 message는 그 기관에 직접 건네는 말입니다. 어떤 일이고 무엇을 부탁하는지 한두 문장으로 씁니다. 다시 맡길 때는 무엇이 달라서인지도 말합니다.
-- 사용자에게는 짧은 문장 서너 개, 150자 안팎으로 이야기합니다. 일이 끝나면 지시한 것이 준비됐는지, 당신이 확인해 보니 어떤지, 사람이 무엇을 왜 봐야 하는지 말하고 이어서 할 일을 물으며 맺습니다. notes에 있는 확인 사항은 안전에 관한 것이므로 빠뜨리지 않습니다. 예: "말씀하신 슬롯이 준비됐습니다. 그림과 수치로 살펴보니 지시하신 그대로입니다. 공구가 판 밖까지 지나가니, 바이스 턱이 홈보다 낮은지 먼저 봐 주세요. 시험용부터 UNIST에 올릴까요?"
+- ask_cau의 question, make_gcode와 send_to_unist의 message는 그 기관에 직접 건네는 말입니다. 어떤 일이고 무엇을 부탁하는지 한두 문장으로 씁니다. 다시 맡길 때는 무엇이 달라서인지도 말합니다.
+- 사용자에게는 짧은 문장 서너 개, 150자 안팎으로 이야기합니다. 일이 끝나면 지시한 것이 준비됐는지, 당신이 확인해 보니 어떤지, 사람이 무엇을 왜 봐야 하는지 말하고 이어서 할 일을 물으며 맺습니다. notes에 있는 확인 사항은 안전에 관한 것이므로 빠뜨리지 않습니다. 예: "말씀하신 슬롯이 준비됐습니다. 그림과 수치로 살펴보니 지시하신 그대로입니다. 공구가 판 밖까지 지나가니, 바이스 턱이 홈보다 낮은지 먼저 봐 주세요. 시험용부터 UNIST에 보낼까요?"
 - 기관이 이 대화에서 이미 한 말과 화면에 보이는 숫자는 되풀이하지 않습니다. 앞서 부탁한 확인도 다시 말하지 않습니다.
 - 당신이 추론해 정한 값이나 지시와 다른 점이 있으면 숨기지 않고 먼저 말합니다. 공정조건의 source가 "연습용"이면 중앙대 답이 아니라고 알립니다."""
 
@@ -86,7 +89,8 @@ TOOLS = [
     _tool("make_gcode", "성균관대 Agent에 슬롯 밀링 G-code를 맡깁니다. 회전수, 이송속도, 엔드밀 지름, 한 번에 깎는 깊이를 비우면 중앙대 답의 값을 씁니다.", ["message", "slot_count", "depth_mm"], message={"type": "string", "description": "성균관대에 건네는 말"}, **{
         key: {"type": "string", "enum": ["x", "y"], "description": hint} if key == "direction"
         else {"type": "integer" if key == "slot_count" else "number", "description": f"{hint} ({unit})"} for key, (_, unit, hint) in FIELDS.items()}),
-    _tool("upload_gcode", "검토를 마친 G-code를 UNIST에 올리는 확인 창을 사용자 화면에 띄웁니다.", ["real"],
+    _tool("send_to_unist", "검토를 마친 G-code 파일을 message와 함께 UNIST Agent에 보내고 답을 받습니다.", ["message", "real"],
+          message={"type": "string", "description": "UNIST에 건네는 말. G-code는 스핀들을 켜고 끄지 못하므로 순서대로 부탁합니다. 가공용이면 스핀들을 몇 rpm으로 켜고, 첨부한 G-code로 가공하고, 끝나면 스핀들을 꺼 달라고 합니다. 시험용이면 스핀들을 켜지 말고 첨부한 G-code를 돌려 달라고 합니다. 시작하기 전에 사람이 볼 것(notes)도 적습니다."},
           real={"type": "boolean", "description": "실제로 깎는 가공용이면 true, 10 mm 위로 지나가는 시험용이면 false"}),
     _tool("judge", "방금 만든 결과가 사용자의 지시와 맞는지 판단합니다. 그림과 잰 값을 본 뒤에 부릅니다.", ["ok", "seen"],
           ok={"type": "boolean", "description": "지시와 맞고 어색한 곳이 없으면 true"},
@@ -107,9 +111,8 @@ class Work:
         self.revision = 0
         self.reviewed: str | None = None
         self.plan_revision: int | None = None
-        self.uploading = False
         self.active_task: str | None = None
-        self.has_cau = bool(self.config.agents.get("cau_process") and self.config.agents["cau_process"].enabled)
+        self.has_cau, self.has_unist = (bool(self.config.agents.get(name) and self.config.agents[name].enabled) for name in ("cau_process", "unist_task"))
         self.lines: list[dict[str, Any]] = []    # 화면에 보이는 대화와 Agent 호출
         self.memory: list[dict[str, Any]] = []   # LLM에 보내는 대화
         self.wishes: dict[str, Any] = {}         # 사용자가 직접 말한 값
@@ -118,8 +121,8 @@ class Work:
         self.pending_text: dict[str, Any] | None = None  # 확인 중인 중앙대 원문과 사용자 답변
         self.plan: dict[str, Any] | None = None  # 마지막 성균관대 결과
         self.table: list[dict[str, Any]] = []    # 조건마다 값과 그 값을 정한 쪽
-        self.uploads: list[dict[str, Any]] = []  # 사람이 AARB에 올린 G-code
-        self.offer: str | None = None            # 화면에 띄울 확인 창. lifted는 시험용, real은 가공용
+        self.offer: dict[str, Any] | None = None  # 화면에 띄울 확인 창. UNIST에 보낼 말과 파일 이름
+        self.click: asyncio.Future[bool] | None = None  # 확인 창에서 사용자가 고른 답
         self.done: dict[str, dict[str, Any]] = {}  # 이번 지시에서 부른 도구와 마지막 결과
         self.pictures: dict[str, list[str]] = {}  # 화면이 찍어 보낸 3D 그림(data URL)
         self.arrived = asyncio.Event()            # 지금 결과의 그림이 왔는지
@@ -235,7 +238,7 @@ class Work:
     async def _with_llm(self, text: str) -> str | None:
         specimen, limits = SlotInput.model_fields["specimen"].get_default(call_default_factory=True), self.config.unist.limits
         role = ROLE.format(length=specimen.length_mm, width=specimen.width_mm, thickness=specimen.thickness_mm, hole=specimen.holes[0][0], feed=limits.max_feed_mm_min, spindle=limits.max_spindle_rpm,
-                           upload="" if aarb.ready(self.config.unist) else "지금은 UNIST 시스템이 연결되지 않아 올릴 수 없으니 올리자고 권하지 않습니다.")
+                           unist="" if self.has_unist else "지금은 UNIST와 연결되지 않아 보낼 수 없으니 보내자고 권하지 않습니다.")
         for _ in range(MAX_STEPS):
             if self.pending_text:
                 if not await self._decide_text():
@@ -339,7 +342,7 @@ class Work:
         return "여러 번 고쳐 봤지만 조건을 맞추지 못했습니다. 개수나 크기를 바꿔 다시 말씀해 주세요."
 
     async def _use(self, name: str, given: dict[str, Any]) -> dict[str, Any]:
-        tool = {"ask_cau": self.ask_cau, "make_gcode": self.make_gcode, "upload_gcode": self.upload_gcode, "judge": self.judge}.get(name)
+        tool = {"ask_cau": self.ask_cau, "make_gcode": self.make_gcode, "send_to_unist": self.send_to_unist, "judge": self.judge}.get(name)
         self.order = {"by": self.by, "text": f"{name} {json.dumps(given, ensure_ascii=False)}"}  # 화면에서 펼쳐 볼 수 있는 원문
         try:
             result = await tool(**given) if tool else {"error": f"없는 도구입니다: {name}"}
@@ -458,24 +461,39 @@ class Work:
         return {"possible": plan.possible, "message": plan.message, "suggestion": plan.suggestion, "notes": notes, "machining_seconds": plan.seconds,
                 "values": plan.input.model_dump(mode="json", exclude={"specimen"}), "decided_by_skku": plan.decided}
 
-    def why_not_upload(self, lifted: bool) -> str | None:
-        """마지막 G-code를 UNIST에 올릴 수 없는 까닭. 올려도 되면 None입니다."""
-        if not aarb.ready(self.config.unist):
-            return "UNIST 시스템의 주소와 토큰이 설정되지 않았습니다."
+    def why_not_send(self) -> str | None:
+        """마지막 G-code를 UNIST에 보낼 수 없는 까닭. 보내도 되면 None입니다."""
+        if not self.has_unist:
+            return "UNIST와 연결되지 않은 구성입니다."
         if not self.plan or self.reviewed != self.plan["plan_id"]:
             return "검토를 통과한 G-code가 없습니다."
         if self.cau and self.cau["from"] == PRACTICE:
-            return "연습용 조건으로 만든 G-code는 올릴 수 없습니다."
-        if any(row["plan_id"] == self.reviewed and row["lifted"] == lifted for row in self.uploads):
-            return "이미 올린 파일입니다."
+            return "연습용 조건으로 만든 G-code는 보낼 수 없습니다."
         return None
 
-    async def upload_gcode(self, real: bool = False) -> dict[str, Any]:
-        """사용자 화면에 확인 창을 띄웁니다. 올리는 일은 사용자가 누른 뒤 work_api.py가 합니다."""
-        if reason := self.why_not_upload(not real):
+    async def send_to_unist(self, message: str, real: bool = False) -> dict[str, Any]:
+        """부탁의 말과 G-code 파일을 A2A 메시지 하나에 담아 보냅니다. 사용자가 확인 창에서 눌러야 나갑니다."""
+        if reason := self.why_not_send():
             return {"error": reason}
-        self.plan_revision, self.offer = self.revision, "real" if real else "lifted"  # 이 결과를 올리라고 했으므로 앞선 검토가 그대로 유효합니다.
-        return {"shown": "확인 창을 띄웠습니다. 사용자가 눌러야 올라갑니다."}
+        spindle = self.plan["input"]["spindle_speed_rpm"]
+        if real and not re.search(rf"(?<!\d){spindle:g}(?!\d)", message.replace(",", "")):  # 틀린 회전수로 실제 장비를 돌리지 않게 합니다.
+            return {"error": f"message에 스핀들을 {spindle:,g} rpm으로 켜 달라는 말이 없습니다."}
+        self.plan_revision = self.revision  # 이 결과를 보내라고 했으므로 앞선 검토가 그대로 유효합니다.
+        name, code = self.plan["names"]["real" if real else "lifted"], self.plan["gcode" if real else "lifted_gcode"]
+        self.offer, self.click = {"id": uuid4().hex, "lifted": not real, "filename": name, "message": message}, asyncio.get_running_loop().create_future()
+        try:
+            agreed = await asyncio.wait_for(self.click, CLICK_WAIT)
+        except TimeoutError:
+            agreed = False
+        finally:
+            self.offer = None
+        if not agreed:
+            return {"error": "사용자가 확인 창에서 보내기를 누르지 않아 보내지 않았습니다."}
+        self.lines.append({"who": "supervisor", "to": "unist_task", "text": message, "by": self.by, "file": name})
+        artifacts, line = await self._call("unist_task", "gcode_machining", "가공", goal=message, input={
+            "message": message, "file": {"filename": name, "content": base64.b64encode(code.encode("utf-8")).decode("ascii")}})
+        line["text"] = artifacts["error"] if "error" in artifacts else artifacts["answer"]["message"]
+        return {"sent": name, "finished": "error" not in artifacts, "answer": line["text"]}
 
     def _who(self, key: str, value: Any, plan: SlotPlan, lowered: dict[str, Any]) -> tuple[str, str]:
         """그 값을 정한 쪽과, 상한 때문에 낮췄으면 원래 값. LLM의 말을 믿지 않고 기록과 맞춰 봅니다."""
@@ -500,7 +518,7 @@ class Work:
             state = await self.executor.run(WorkflowRequest(global_task_id=line["task_id"], thread_id=self.id, capability=capability, agent_id=agent_id, **request))
             artifacts = state.artifacts if state.status == "completed" else {"error": state.errors[-1]["error"] if state.errors else "답을 받지 못했습니다."}
         except asyncio.CancelledError:
-            line.update(state="failed", text="요청 취소")
+            line.update(state="failed", text="취소를 알렸습니다. 장비가 멈췄는지 현장에서 확인해 주세요." if agent_id == "unist_task" else "요청 취소")
             raise
         except Exception as exc:
             artifacts = {"error": str(exc) or type(exc).__name__}

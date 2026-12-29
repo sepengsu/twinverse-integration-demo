@@ -51,7 +51,7 @@ from super_agent.supervisor.telemetry import TraceStore
 A2AClientFactory = Callable[[AgentEndpoint], Any]
 INCOMING_KINDS = {"http_response", "kafka_reply", "task_progress"}
 # Twinverse 장면을 쓰지 않는 기능입니다.
-SCENE_FREE_CAPABILITIES = {"surface_path_planning", "slot_milling", "task_execution"}
+SCENE_FREE_CAPABILITIES = {"surface_path_planning", "slot_milling", "task_execution", "gcode_machining"}
 
 
 def _check_execution_ids(payload: dict[str, Any], data: dict[str, Any]) -> None:
@@ -386,7 +386,7 @@ class SupervisorWorkflowExecutor:
     ) -> None:
         state = await self._keep_task_result(state, result)
         message = "작업을 취소했습니다."
-        if node.capability == "task_execution":
+        if node.capability in ("task_execution", "gcode_machining"):
             kept = state.artifacts.get("task_result")
             message = _error_message(kept) if kept else "취소를 요청했지만 UNIST의 정지 확인을 받지 못했습니다. 현장에서 실제 상태를 확인하세요."
         graph.mark_failed(node.task_node_id, message, a2a_task_id=result.task_id if result is not None else None)

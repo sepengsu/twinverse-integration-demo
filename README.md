@@ -1,15 +1,15 @@
 # Twinverse 통합 데모
 
-`unist-gcode`는 `jaewon-integration`에 UNIST에서 실제로 깎은 방식의 G-code와, 그 G-code를 UNIST 시스템에 올리는 마지막 단계를 더한 브랜치입니다. AWS 모드에서는 **메인 PC가 Supervisor, Client, 대시보드를 제공**하고, CAU와 SKKU가 각각 다른 PC에서 A2A 워커를 실행하며 같은 AWS Kafka 브로커를 사용합니다. UNIST에는 G-code를 그쪽 시스템에 올려 전달합니다.
+`unist-gcode`는 `jaewon-integration`에 UNIST에서 실제로 깎은 방식의 G-code와, 그 G-code를 UNIST에 보내는 마지막 단계를 더한 브랜치입니다. AWS 모드에서는 **메인 PC가 Supervisor, Client, 대시보드를 제공**하고, CAU, SKKU, UNIST가 각각 다른 PC에서 같은 AWS Kafka 브로커로 A2A 메시지를 주고받습니다.
 
 | 담당 | 통신과 역할 | 안내 |
 | --- | --- | --- |
 | 메인 PC | 대화를 관리하고 세 기관에 요청을 보내 결과를 검토합니다. | [실행 방법](#통합-대시보드-시작) · [체크리스트](#업데이트-체크리스트) |
 | 중앙대 | Kafka에서 `process_planning` 요청을 받아 기존 Supervisor의 추가 질문 또는 확정 조건을 돌려줍니다. | [CAU Wiki](https://github.com/sepengsu/twinverse-integration-demo/wiki/CAU-Integration) · [저장소 문서](wiki/CAU-Integration.md) |
 | 성균관대 | Supervisor의 부탁을 읽고 홈의 배치를 정해 `slot_milling`의 G-code를 만듭니다. 6단계 시나리오에서는 `surface_path_planning`의 경로점을 반환합니다. | [SKKU 저장소](https://github.com/sepengsu/skku-alchemist-gcode-generator) · [SKKU Wiki](https://github.com/sepengsu/twinverse-integration-demo/wiki/SKKU-Integration) · [저장소 문서](wiki/SKKU-Integration.md) |
-| UNIST | 작업실에서 UNIST 시스템(AARB)에 올린 G-code를 그쪽 Agent가 받아 처리합니다. 6단계 시나리오에서는 Kafka에서 `task_execution` 요청의 경로점을 받아 작업자 승인 후 Unity 시뮬레이션 결과를 돌려줍니다. | [UNIST Wiki](https://github.com/sepengsu/twinverse-integration-demo/wiki/UNIST-Integration) · [저장소 문서](wiki/UNIST-Integration.md) |
+| UNIST | 부탁의 말과 G-code 파일을 A2A 메시지 하나(`gcode_machining`)로 받아 가공하고 답합니다. 6단계 시나리오에서는 `task_execution` 요청의 경로점을 받아 작업자 승인 후 Unity 시뮬레이션 결과를 돌려줍니다. | [G-code 받는 방법](unist/README.md) · [UNIST Wiki](https://github.com/sepengsu/twinverse-integration-demo/wiki/UNIST-Integration) · [저장소 문서](wiki/UNIST-Integration.md) |
 
-**G-code를 어디까지 전달하나요?** 작업실에서 “UNIST에 올려 줘”라고 하면 확인 창이 뜨고, 누르면 `.nc`가 UNIST 시스템에 올라갑니다. 그다음은 UNIST Agent와 현장 사람이 처리하며, 처리 결과는 작업실로 돌아오지 않습니다. 6단계 시나리오에서 UNIST로 전송하는 데이터는 표면 경로점 `targets[]`입니다.
+**G-code를 어디까지 전달하나요?** 작업실에서 “UNIST에 보내 줘”라고 하면 보낼 말과 파일이 확인 창에 뜨고, 누르면 UNIST Agent에 갑니다. UNIST의 답은 대화에 그대로 나옵니다. 장비를 언제 움직일지는 UNIST 현장에서 정합니다. 6단계 시나리오에서 UNIST로 전송하는 데이터는 표면 경로점 `targets[]`입니다.
 
 ## 업데이트 체크리스트
 
@@ -19,9 +19,9 @@
 
 - [x] **대화** — 텍스트·음성 입력, 채팅 이력, 통신 중인 에이전트 강조, 프로젝트에 저장한 [Supervisor 및 기관 아이콘](src/ui/icon/README.md).
 - [x] **중앙대** — 기존 구조화 응답과 일반 문자열을 지원합니다. 메인 Supervisor LLM이 원문과 대화를 읽고, 모호한 조건을 확인하는 동안 SKKU 호출을 보류합니다.
-- [x] **SKKU** — 독립 저장소에서 실행하는 Kafka 워커, 공정조건과 `step_down_mm`을 반영한 슬롯 경로 생성, 시험용·가공용 G-code 분리.
+- [x] **SKKU** — 독립 저장소에서 실행하는 Kafka 워커, 부탁의 말을 읽고 홈의 배치를 정하는 LLM, 공정조건과 `step_down_mm`을 반영한 슬롯 경로 생성, 시험용·가공용 G-code 분리.
 - [x] **3D 미리보기** — [UNIST 갠트리 모델](src/ui/models/README.md)로 G-code 재생, 전체·로봇·가공·위·옆 시점 지원.
-- [x] **UNIST에 올리기** — 대화에서 시키고 확인 창에서 누르면 시험용 또는 가공용 G-code를 올림, 올라간 내용 대조, 공구·스핀들·바이스 확인 사항을 파일 안에 기재.
+- [x] **UNIST에 보내기** — 대화에서 시키고 확인 창에서 누르면 부탁의 말과 시험용 또는 가공용 G-code를 메시지 하나로 전송, 진행 상황과 답을 대화에 표시, 가공용이면 회전수 대조, 공구·스핀들·바이스 확인 사항을 파일 안에도 기재.
 - [x] **UNIST 요청** — 6단계 시나리오의 최종 경로를 `task_execution`으로 전달하고 `task_result` 수신.
 
 ### 현장 점검
@@ -30,20 +30,19 @@
 - [ ] **중앙대** — 실제 Supervisor가 추가 질문을 한 뒤 앞선 입력을 유지하는지 확인합니다. 최종 회전수·이송속도·회당 절입을 대시보드의 **가공 조건**과 대조합니다.
 - [ ] **SKKU** — 사용자 지정값과 상한 적용 여부를 확인하고, 최종 절입 깊이를 생성된 G-code의 Z 단계와 비교합니다.
 - [ ] **UNIST 시나리오** — Unity에서 승인·거절을 각각 시험하고 경로의 `path_id`가 요청과 결과에서 같은지 확인합니다.
-- [ ] **UNIST에 올리기** — 시험용을 먼저 올려 UNIST Agent가 반응하는지, 공구가 판에 닿지 않고 지나가는지 확인한 뒤 가공용을 올립니다.
+- [ ] **UNIST에 보내기** — UNIST가 [안내](unist/README.md)대로 받는 프로그램을 켜면 연결 상태에 UNIST가 연결됨으로 나옵니다. 시험용을 먼저 보내 공구가 판에 닿지 않고 지나가는지 확인한 뒤 가공용을 보냅니다.
 
 ### 후속 개발
 
 - [ ] “공구가 5번 왕복하는 이유가 뭐야?” 같은 설명 요청에서 횟수를 공구 지름으로 해석하지 않도록 구분합니다.
-- [ ] UNIST가 처리한 결과를 작업실로 돌려받는 방법을 정합니다. 지금은 올리는 것까지만 보입니다.
 
 ## 통합 대시보드 시작
 
 Git, Python 3.12와 uv를 준비하고 PowerShell에서 저장소 루트를 엽니다. **메인 PC만으로 확인**하려면 `.\demo.cmd setup` 이후 `.\demo.cmd local`을 실행하고 슬롯 예시를 선택하세요. **네 PC를 AWS Kafka로 연결**할 때는 아래 순서로 진행합니다.
 
-1. PowerShell에서 `.\demo.cmd setup`을 실행하고 생성된 `site.env`의 `KAFKA_BOOTSTRAP_SERVERS`에 공통 브로커의 `호스트:포트`를 입력합니다. UNIST에 G-code를 올리려면 `AARB_URL`과 `AARB_TOKEN`도 UNIST 안내서에서 옮겨 적습니다. 중앙대가 문자열을 반환하면 [메인 Supervisor LLM 설정](#메인-supervisor-llm-설정)도 적용합니다.
-2. CAU, [SKKU](https://github.com/sepengsu/skku-alchemist-gcode-generator) PC에서 각각 워커 하나를 실행합니다. UNIST 워커는 6단계 시나리오에서만 필요합니다. 성균관대는 별도 저장소에서 `.\demo.cmd setup` 후 `site.env`를 설정하고 `.\demo.cmd aws skku`를 실행합니다. 요청 토픽은 `a2a.cau_process.request`, `a2a.skku_path.request`, `a2a.unist_task.request`입니다. 공통 응답 토픽은 `a2a.supervisor.reply`입니다.
-3. `.\demo.cmd aws check`로 브로커와 네 토픽을 확인합니다. 작업실만 쓸 때는 대시보드 톱니바퀴의 연결 상태로 중앙대, 성균관대, UNIST 시스템을 확인합니다. `.\demo.cmd aws ping`은 6단계 시나리오용이며 `round_trip`은 세 워커의 응답 여부입니다. `unity_ready`는 UNIST가 보고한 트윈의 연결과 대기 상태입니다. CAU의 내부 구현은 검사하지 않습니다.
+1. PowerShell에서 `.\demo.cmd setup`을 실행하고 생성된 `site.env`의 `KAFKA_BOOTSTRAP_SERVERS`에 공통 브로커의 `호스트:포트`를 입력합니다. 중앙대가 문자열을 반환하면 [메인 Supervisor LLM 설정](#메인-supervisor-llm-설정)도 적용합니다.
+2. CAU, [SKKU](https://github.com/sepengsu/skku-alchemist-gcode-generator), UNIST PC에서 받는 프로그램을 하나씩 실행합니다. UNIST는 [G-code 받는 방법](unist/README.md)을 따르고, 6단계 시나리오를 할 때만 [Unity 워커](wiki/UNIST-Integration.md)로 바꿔 켭니다. 성균관대는 별도 저장소의 `unist-gcode` 브랜치에서 `.\demo.cmd setup` 후 `site.env`를 설정하고 `.\demo.cmd aws skku`를 실행합니다. 요청 토픽은 `a2a.cau_process.request`, `a2a.skku_path.request`, `a2a.unist_task.request`입니다. 공통 응답 토픽은 `a2a.supervisor.reply`입니다.
+3. `.\demo.cmd aws check`로 브로커와 네 토픽을 확인합니다. 작업실만 쓸 때는 대시보드 톱니바퀴의 연결 상태로 중앙대, 성균관대, UNIST가 연결됐는지 봅니다. `.\demo.cmd aws ping`은 6단계 시나리오용이며 `round_trip`은 세 워커의 응답 여부입니다. `unity_ready`는 UNIST가 보고한 트윈의 연결과 대기 상태입니다. CAU의 내부 구현은 검사하지 않습니다.
 4. `.\demo.cmd aws main`을 실행하면 [통합 대시보드](http://127.0.0.1:9000/dashboard)가 열립니다. 대화 방식은 서버에서 정합니다.
 
 ## 서버에서 대화 방식 지정
@@ -66,10 +65,10 @@ AWS에서는 `site.env`, 로컬에서는 `.env`에 다음 중 한 줄을 넣고 
 | 1. 중앙대 | “깊이 1 mm로 슬롯 3개를 만들고 싶어요. 가공 조건을 확인해 주세요.” | 중앙대가 재질과 공구 지름을 되물음 |
 | 2. 중앙대 | “재질은 AL6061이고 2 mm 엔드밀을 사용해요.” (UNIST에 실제로 꽂힌 공구로 말합니다) | 회전수와 이송속도 |
 | 3. 성균관대 | 기다립니다 | 판을 가로지르는 슬롯의 3D 미리보기, G-code, 검토 완료 |
-| 4. UNIST | “UNIST에 올려 줘” → 확인 창에서 **올리기** | 시험용이 그대로 도착. 판보다 10 mm 위로 지나가는 파일입니다 |
-| 5. UNIST | 시험용이 문제없이 끝난 뒤 “가공용도 올려 줘” → **올리기**. 실제 스핀들은 현장 사람이 켜고 끕니다 | 가공용이 그대로 도착 |
+| 4. UNIST | “시험용을 UNIST에 보내 줘” → 확인 창에서 **보내기** | 말과 파일이 함께 가고 UNIST가 답함. 판보다 10 mm 위로 지나가는 파일입니다 |
+| 5. UNIST | 시험용이 문제없이 끝난 뒤 “이제 실제로 깎아 달라고 해 줘” → **보내기** | 스핀들을 켜고 가공한 뒤 끄라는 말과 가공용 파일이 감 |
 
-올리면 UNIST Agent가 바로 반응하므로 현장에 사람이 있을 때만 올리세요. G-code는 2026-12-29에 UNIST에서 실제로 깎은 방식과 같습니다. X는 갠트리(M62), Y는 로봇팔(M60), 높이는 갠트리가 움직입니다. 공구가 판 좌우 10 mm 밖까지 홈 깊이로 지나가니 바이스 턱이 그보다 낮은지 확인하세요.
+보내면 UNIST Agent가 바로 반응하므로 현장에 사람이 있을 때만 보내세요. 스핀들은 G-code로 켜고 끌 수 없어 말로 부탁합니다. G-code는 2026-12-29에 UNIST에서 실제로 깎은 방식과 같습니다. X는 갠트리(M62), Y는 로봇팔(M60), 높이는 갠트리가 움직입니다. 공구가 판 좌우 10 mm 밖까지 홈 깊이로 지나가니 바이스 턱이 그보다 낮은지 확인하세요.
 
 ## 6단계 시나리오
 
@@ -101,7 +100,7 @@ SKKU는 화면에 보이는 줄 간격과 접근 높이를 사용합니다. 예�
 - **3D 미리보기**는 브라우저에서 생성된 G-code를 읽어 갠트리 로봇, 판재와 공구 경로를 그립니다. 마우스로 회전·확대하고 치수와 도달 범위 표시를 전환할 수 있습니다. 이 화면은 UNIST Unity나 실장비와 실시간으로 동기화되지 않습니다.
 - **가공 조건**은 각 수치의 출처와 상한 적용 내역을 보여 줍니다. **통신 기록**에서 실행별 A2A 데이터를 확인하세요.
 - **G-code**에서 시험용과 가공용 파일을 구분해 검토하고 저장합니다. 작업실은 판재 모서리를 기준으로 슬롯을 계산합니다. 6단계의 작업 원점과 경로점 검증은 별도로 유지됩니다.
-- **UNIST에 올리기**는 `AARB_URL`과 `AARB_TOKEN`이 설정됐을 때 쓸 수 있습니다. 대화에서 시키거나 **G-code**의 버튼을 누르면 확인 창이 뜨고, 사용자가 눌러야 올라갑니다. 검토를 통과한 결과만 올릴 수 있고 연습용 조건은 올릴 수 없습니다.
+- **UNIST에 보내기**는 대화에서 시키거나 **G-code**의 버튼을 누릅니다. 보낼 말과 파일이 확인 창에 뜨고, 사용자가 눌러야 나갑니다. 검토를 통과한 결과만 보낼 수 있고 연습용 조건은 보낼 수 없습니다.
 
 ### 중앙대가 텍스트로만 답하는 경우
 

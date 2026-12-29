@@ -148,7 +148,7 @@ function workLine(line) {
   const metrics = (line.values || []).map(([k,v]) => k+" "+v);
   if (line.title === "검토" && line.state === "done" && line.text && !line.order) metrics.unshift("검토 완료");
   const status = line.state === "working" ? "working" : ["failed","refused"].includes(line.state) ? "failed" : "completed";
-  const reply = chatReply({agent:who, status, text:line.text || caption, metrics, by:line.by});
+  const reply = chatReply({agent:who, status, text:line.text || caption, metrics:line.file ? ["📎 " + line.file] : metrics, by:line.by});
   if (line.task_id) {
     const trace = marker("", line.task_id);
     trace.classList.add("chat-trace");
