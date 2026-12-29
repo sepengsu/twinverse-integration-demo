@@ -4,17 +4,21 @@ CAU 및 UNIST는 메모리에서 응답합니다. 외부 모델과 AWS를 호출
 """
 
 import asyncio
+import contextlib
 import tempfile
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 from playwright.async_api import Page, async_playwright
+from pydantic import SecretStr
 
 from agent_shared.config import load_config
 from skku.app import create_skku_app
 from super_agent.supervisor.app import create_supervisor_app
+from super_agent.supervisor.llm import Llm
 from tests.site_support import free_port, serve
 from tests.test_kafka_transport import mixed_site
-from tests.test_work import CAU, desk, use
+from tests.test_work import CAU, desk, intent, reviewed, slots, transfer, use
 from unist.receive import Receiver
 
 
@@ -96,7 +100,11 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         await page.wait_for_selector("#finished")
         await leave_dashboard(page)
 
-    async with mixed_site() as client:
+    actions = [use("ask_cau"), {"content": "추천 조건으로 진행할까요? 가공 경로를 알려 주세요."},
+               slots(message="좌우 슬롯 3개를 배치해 주세요.", slot_count=3, depth_mm=1), *reviewed(),
+               intent("change"), slots(message="좌우 슬롯 2개를 배치해 주세요.", depth_mm=1), *reviewed()]
+    async with desk(actions, cau=CAU) as (room, _):
+        client = room.client
         url = str(client.base_url).rstrip("/")
         assert (await client.post("/client/api/sessions")).status_code == 404
         await page.goto(url + "/client?mode=scenario")
@@ -219,7 +227,8 @@ async def verify_cau_relay(page: Page, screenshots: Path | None = None) -> None:
               "정확한 적합성 확인을 위해 가공물의 전체 너비와 길이 치수를 알려주시겠습니까?")
     size = "너비 105 mm, 길이 150 mm입니다."
     replies = iter([answer, {"answer": size + " 재질은 무엇인가요?", "result": None}])
-    async with desk([use("ask_cau"), use("ask_cau")], cau_ask=lambda **kw: next(replies)) as (work, asked):
+    actions = [use("ask_cau"), {"content": "정확한 적합성 확인을 위해 가공물의 전체 너비와 길이 치수를 알려주시겠습니까?"}, use("ask_cau")]
+    async with desk(actions, cau_ask=lambda **kw: next(replies)) as (work, asked):
         await page.goto(str(work.client.base_url).rstrip("/") + "/dashboard")
         await page.wait_for_selector("#workspace-nav")
         await send(page, prompt)
@@ -238,8 +247,8 @@ async def verify_cau_relay(page: Page, screenshots: Path | None = None) -> None:
         await relay.nth(1).wait_for()
         assert await card.last.locator(".chat-prompt").text_content() == "요청사항: " + size
         assert size in await card.last.locator(".from-agency .chat-bubble").text_content()
-        assert await relay.last.text_content() == "재질은 무엇인가요?"
-        assert len(asked) == 2
+        assert await relay.last.text_content() == size + " 재질은 무엇인가요?"
+        assert len(asked) == 3
         await page.click('[data-chat="history"]')
         history = page.locator("#chat-log .talk + .chat-reply .chat-bubble")
         await history.nth(1).wait_for()
@@ -257,11 +266,10 @@ async def verify_cau_relay(page: Page, screenshots: Path | None = None) -> None:
 
 
 async def verify_transfer(page: Page) -> None:
-    actions = [use("ask_cau"), use("make_gcode", message="슬롯을 배치해 주세요."),
-               use("make_gcode", message="좌우 슬롯 두 개를 계산해 주세요."),
-               use("judge", ok=True, seen="좌우 슬롯 2개"), {"content": "슬롯 두 개를 확인했습니다."},
-               {"content": "예상 시간은 가공 조건에서 확인할 수 있습니다. UNIST로 보낼까요?"},
-               use("send_to_unist")]
+    actions = [use("ask_cau"), {"content": "슬롯은 몇 개로 하고 가공 경로는 어떻게 할까요?"}, slots(),
+               use("judge", ok=True, seen="좌우 슬롯 2개"), {"content": "사용자에게 짧게 답하세요."},
+               {"content": "슬롯 두 개를 확인했습니다."}, intent("keep"),
+               {"content": "예상 시간은 가공 조건에서 확인할 수 있습니다. UNIST로 보낼까요?"}, *transfer()]
     finish = asyncio.Event()
 
     async def wait_for_progress(message, file):
@@ -282,6 +290,7 @@ async def verify_transfer(page: Page) -> None:
             await send(page, "네, 슬롯 2개 좌우로")
             await page.wait_for_function("document.getElementById('review-state').innerText === '검토 완료'")
             assert "0.1 mm" in await page.inner_text("#mill-heading")
+            assert "사용자에게 짧게 답하세요" not in await page.inner_text("#messages")
             assert not await page.locator("#messages .chat-wait").count()
 
             await send(page, "예상 가공 시간은 얼마인가요?")
@@ -334,7 +343,7 @@ async def verify_transfer(page: Page) -> None:
             await page.click('#file-confirm [value="cancel"]')
             await page.wait_for_function("!document.getElementById('draft').disabled")
             assert len(list(receiver.folder.rglob("*.nc"))) == 1
-            assert len(asked) == 7  # G-code 탭에서 명시한 시험용과 가공용은 모델이 다시 선택하지 않습니다.
+            assert len(asked) == 10  # G-code 탭에서 명시한 시험용과 가공용은 모델이 다시 선택하지 않습니다.
             await leave_dashboard(page)
 
 
@@ -345,7 +354,16 @@ async def verify_local_view(page: Page) -> None:
     skku.a2a.port = free_port()
     skku.a2a.base_url = f"http://127.0.0.1:{skku.a2a.port}"
     port = free_port()
-    async with serve(create_skku_app(skku), skku.a2a.port), serve(create_supervisor_app(config), port):
+    config.llm.work_llm_enabled = True
+    config.llm.keys = {"openrouter": SecretStr("local-test")}
+    config.llm.supervisor_agent_model = "openrouter:test-model"
+    answers = [slots(slot_count=3, depth_mm=1, **CAU, evidence={
+        "tool_diameter_mm": "6 mm", "feed_rate_mm_min": "480 mm/min", "spindle_speed_rpm": "6000 rpm"}), *reviewed()]
+    async with (
+        serve(create_skku_app(skku), skku.a2a.port), serve(create_supervisor_app(config), port),
+        contextlib.AsyncExitStack() as stack,
+    ):
+        stack.enter_context(patch.object(Llm, "ask", new=AsyncMock(side_effect=answers)))
         await page.goto(f"http://127.0.0.1:{port}/dashboard")
         await page.wait_for_function("document.querySelectorAll('#agent-health li').length === 2")
         await page.wait_for_selector("#workspace-nav")

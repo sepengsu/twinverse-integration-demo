@@ -141,7 +141,7 @@ class DecisionTests(unittest.IsolatedAsyncioTestCase):
 
 
 def make(**options):
-    return use("make_gcode", **{"message": "부탁드립니다.", "slot_count": 3, "depth_mm": 1, **VALUES, **options})
+    return use("make_gcode", **{"message": "부탁드립니다.", "slot_count": 3, "depth_mm": 1, "evidence": QUOTES, **VALUES, **options})
 
 
 class WorkTests(unittest.IsolatedAsyncioTestCase):
@@ -160,7 +160,7 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(state["reviewed"])
 
     async def test_question_at_end_of_recommendation_does_not_force_another_cau_call(self):
-        actions = [use("ask_cau", question="조건 추천"), make(), *review()]
+        actions = [use("ask_cau", question="조건 추천"), {"content": "이대로 진행할까요?"}, make(), *review()]
         async with desk(actions, cau_ask=lambda **kw: ANSWER + " 이대로 진행할까요?") as (work, _):
             proposal = await work.say("좌우로 슬롯 3개, 깊이 1 mm. 가공조건을 추천해 줘")
             self.assertEqual((called(proposal), proposal["plan"]), (["cau_process"], None))
@@ -168,16 +168,15 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(called(result), ["skku_robot"])
             self.assertEqual({key: result["plan"]["input"][key] for key in VALUES}, VALUES)
 
-    async def test_early_text_proposal_survives_model_failure_after_approval(self):
-        # 도구 호출이 성급해도 숫자를 확인하고 대기합니다. 다음 턴에 모델이 중단돼도 같은 조건을 씁니다.
-        replies = [use("ask_cau", question="조건 추천"), make()]
+    async def test_text_proposal_never_executes_on_model_failure(self):
+        replies = [use("ask_cau", question="조건 추천"), {"content": "4,500 rpm으로 진행할까요?"}]
         async with desk(replies, cau_ask=lambda **kw: ANSWER) as (work, asked):
             proposal = await work.say("슬롯 3개 좌우로, 깊이 1 mm")
             self.assertEqual((called(proposal), proposal["plan"]), (["cau_process"], None))
             self.assertIn("4,500 rpm", proposal["lines"][-1]["text"])
             ready = await work.say("응, 진행해 줘")
-            self.assertEqual((called(ready), ready["lines"][-1]["by"]), (["skku_robot"], "규칙"))
-            self.assertEqual({k: ready["plan"]["input"][k] for k in VALUES}, VALUES)
+            self.assertEqual((called(ready), ready["lines"][-1]["by"]), ([], "서버"))
+            self.assertIsNone(ready["plan"])
 
     async def test_choice_is_asked_once_and_parallel_calculation_waits(self):
         raw = "생산성은 6,000 rpm, 500 mm/min이고 품질은 4,500 rpm, 420 mm/min입니다. 6 mm 엔드밀, 회당 0.25 mm."
@@ -187,7 +186,7 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
             state = await work.say("좌우 슬롯 2개, 깊이 1 mm")
             self.assertEqual((called(state), state["plan"]), (["cau_process"], None))
             self.assertIn("skipped", asked[1]["messages"][-1]["content"])  # 답을 읽기 전에 부른 계산은 하지 않습니다.
-            self.assertEqual((state["lines"][-1]["who"], state["lines"][-1]["text"]), ("supervisor", raw))
+            self.assertEqual((state["lines"][-1]["who"], state["lines"][-1]["text"]), ("supervisor", "생산성과 표면 품질 중 어느 쪽인가요?"))
             state = await work.say("표면 품질")
             self.assertEqual((called(state), state["plan"]["input"]["slot_count"], state["plan"]["input"][RPM]), (["skku_robot"], 2, 4500))
 
@@ -198,7 +197,7 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
             calls.append((thread_id, message))
             return "어떤 재질인가요?" if len(calls) == 1 else ANSWER
 
-        replies = [use("ask_cau", question="추천"), {"content": "재질마다 알맞은 조건이 달라서 여쭤봤습니다."},
+        replies = [use("ask_cau", question="추천"), {"content": "어떤 재질인가요?"}, {"content": "재질마다 알맞은 조건이 달라서 여쭤봤습니다."},
                    use("ask_cau", question="재질은 AL6061입니다."), {"content": "추천 조건으로 진행할까요? 가공 방향을 알려 주세요."}, make(), *review()]
         async with desk(replies, cau_ask=ask) as (work, asked):
             self.assertIsNone((await work.say("슬롯 3개"))["plan"])
@@ -231,17 +230,19 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((called(state), state["reviewed"]), (["cau_process", "skku_robot"], True))
 
     async def test_conditions_nobody_said_are_refused(self):
-        for replies in (None, [use("ask_cau", question="추천")], [use("ask_cau", question="추천"), make(**{RPM: 5500})]):  # LLM 없음, 도중에 끊김, 지어낸 숫자
+        for replies in ([use("ask_cau", question="추천")], [use("ask_cau", question="추천"), make(**{RPM: 5500})]):  # 도중에 끊김, 지어낸 숫자
             async with desk(replies, cau_ask=lambda **kw: ANSWER) as (work, _):
                 state = await work.say("슬롯 3개")
                 self.assertEqual((called(state), latest(state)[0]["text"], state["plan"]), (["cau_process"], ANSWER, None))
-        async with desk([use("ask_cau", question="추천"), make(), {"content": "공구를 6 mm로 바꿀까요?"}], cau_ask=lambda **kw: ANSWER) as (work, asked):
+        async with desk([use("ask_cau", question="추천"), make(**{TOOL: 7}, evidence={**QUOTES, TOOL: "7 mm"}), {"content": "공구를 6 mm로 바꿀까요?"}], cau_ask=lambda **kw: ANSWER) as (work, asked):
             self.assertIsNone((await work.say("8 mm 엔드밀로 슬롯 3개"))["plan"])  # 사용자가 정한 값은 말없이 바꾸지 못합니다.
-            self.assertIn("사용자가 엔드밀을 8 mm로 정했습니다", asked[-1]["messages"][-1]["content"])
+            self.assertIn("missing_source", asked[-1]["messages"][-1]["content"])
 
-    async def test_explicit_result_takes_priority_without_model(self):
+    async def test_structured_result_is_used_when_model_omits_conditions(self):
         reply = {"answer": "예전 조건은 3000 또는 3200 rpm이었습니다.", "result": VALUES}
-        async with desk(cau_ask=lambda **kw: reply) as (work, _):
+        actions = [use("ask_cau"), {"content": "4,500 rpm으로 진행할까요?"},
+                   use("make_gcode", slot_count=3, depth_mm=1, direction="y"), *review()]
+        async with desk(actions, cau_ask=lambda **kw: reply) as (work, _):
             state = await work.say("슬롯 3개, 깊이 1 mm")
             self.assertEqual(called(state), ["cau_process"])
             self.assertIn("4,500 rpm", state["lines"][-1]["text"])
@@ -250,7 +251,8 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_user_can_fill_in_what_cau_left_out(self):
         raw = "엔드밀 6 mm, 이송 420 mm/min으로 제안합니다. 회전수는 얼마로 할까요?"
-        replies = [use("ask_cau", question="추천"), {"content": "추천 이송으로 진행할까요?"}, make(slot_count=2, **{TOOL: 8, STEP: None}), *review()]
+        replies = [use("ask_cau", question="추천"), {"content": "회전수는 얼마로 할까요?"}, {"content": "추천 이송으로 진행할까요?"},
+                   make(slot_count=2, evidence={TOOL: "8 mm", FEED: "420 mm/min", RPM: "4500"}, **{TOOL: 8, STEP: None}), *review()]
         async with desk(replies, cau_ask=lambda **kw: raw) as (work, _):
             state = await work.say("8 mm 엔드밀로 슬롯 2개, 깊이 1 mm")
             self.assertEqual(state["lines"][-1]["text"], "회전수는 얼마로 할까요?")
@@ -279,11 +281,13 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
             replies = [use("ask_cau", question="조건 추천"),
                        {"content": "계산하려면 장비와 재료가 더 필요합니다."},
                        use("ask_cau", question="테스트 장비, AL6061입니다."), {"content": "추천 조건으로 진행할까요? 방향을 알려 주세요."}, make(), *review()]
+            if isinstance(question, str):
+                replies.insert(1, {"content": question})
             async with desk(replies, cau_ask=ask) as (work, asked):
                 first = await work.say("슬롯 3개, 깊이 1 mm")
                 aside = await work.say("그러하다면 임의의 G코드 생성해볼래 1회? SKKU 불러서")
                 self.assertEqual((called(aside), len(calls), aside["plan"]), ([], 1, None))
-                self.assertIn("SKKU 불러서", asked[1]["messages"][-1]["content"])
+                self.assertIn("SKKU 불러서", asked[-1]["messages"][-1]["content"])
                 proposal = await work.say("테스트 장비, AL6061")
                 self.assertEqual((called(proposal), proposal["reviewed"]), (["cau_process"], False))
                 final = await work.say("네, 좌우로")
@@ -296,7 +300,7 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
         async with desk(replies, cau_ask=lambda **kw: ANSWER) as (work, _):
             state = await work.say("추천 이유만 설명해 줘")
             self.assertEqual((called(state), state["plan"]), (["cau_process"], None))
-            self.assertEqual(state["lines"][-1]["text"], ANSWER)
+            self.assertEqual(state["lines"][-1]["text"], "표면 품질을 우선한 조건입니다.")
 
     async def test_old_numbers_cannot_validate_new_conditions(self):
         replies = iter([ANSWER, "재질이 달라져 5,000 rpm을 권장합니다. 이송속도는 미정입니다."])

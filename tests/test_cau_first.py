@@ -23,7 +23,9 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(asked), len(questions))
 
     async def test_sufficient_conditions_can_go_directly_to_skku(self):
-        actions = [use("make_gcode", message="좌우 슬롯 두 개를 계산해 주세요.", slot_count=2, direction="y", depth_mm=.1),
+        actions = [use("make_gcode", message="좌우 슬롯 두 개를 계산해 주세요.", slot_count=2, direction="y", depth_mm=.1,
+                       tool_diameter_mm=6, spindle_speed_rpm=4500, feed_rate_mm_min=420,
+                       evidence={"tool_diameter_mm": "6 mm", "spindle_speed_rpm": "4500 rpm", "feed_rate_mm_min": "420 mm/min"}),
                    use("judge", ok=True, seen="좌우 슬롯 두 개"), {"content": "계산했습니다."}]
         async with desk(actions) as (work, _):
             state = await work.say("가공조건 확인했어요. 6 mm 엔드밀, 4500 rpm, 이송 420 mm/min으로 좌우 슬롯 2개를 만들어 줘")
@@ -42,8 +44,8 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
 
         actions = [use("ask_cau", question="150 x 105 x 10 mm 판재로 검토해 주세요.", material="SUS304"),
                    {"content": "소재마다 가공조건이 다르기 때문입니다."},
-                   use("ask_cau", question="다른 소재로 해 주세요."),
-                   use("ask_cau"), {"content": "앞뒤 150 mm, 좌우 105 mm 판재를 쓰시나요?"},
+                   use("ask_cau", question="다른 소재로 해 주세요."), {"content": "사용할 공구를 알려 주세요."},
+                   use("ask_cau"), {"content": "추천을 확인했습니다."},
                    {"content": "방금 받은 추천 조건입니다."}]
         async with desk(actions, cau_ask=ask) as (work, asked):
             first = await work.say(inputs[0])
@@ -53,10 +55,10 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(tool["parameters"]["additionalProperties"])
             self.assertEqual(called(await work.say("가공조건에 재질이 왜 필요한가요?")), [])
             followup = await work.say(inputs[1])
-            self.assertTrue(latest(followup)[0]["needs_input"])
+            self.assertEqual(followup["lines"][-1]["text"], "사용할 공구를 알려 주세요.")
             state = await work.say(inputs[2])
             self.assertEqual(latest(state)[0]["text"], "추천 조건입니다.")
-            self.assertEqual(state["lines"][-1]["text"], "추천 조건입니다.")
+            self.assertEqual(state["lines"][-1]["text"], "추천을 확인했습니다.")
             self.assertEqual(called(await work.say("추천 조건을 다시 설명해 줘")), [])
             self.assertNotIn("앞뒤(X) 150", asked[0]["messages"][0]["content"])
             self.assertNotIn("150 mm", str(asked[-1]["messages"]))
@@ -70,8 +72,8 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
                         if e["kind"] == "kafka_request" and e["target"] == "cau_process"]
             self.assertEqual([p["constraints"]["goal"] for p in payloads], inputs)
             self.assertIsNone(payloads[0].get("material"))
-            self.assertEqual(payloads[1]["material"], "AL6061")
-            self.assertEqual(len(asked), 6)
+            self.assertIsNone(payloads[1].get("material"))  # 원문을 서버에서 재질로 파싱하지 않습니다.
+            self.assertEqual(len(asked), 7)
             self.assertIsNone(state["plan"])
 
     async def test_model_outage_does_not_select_an_agent(self):
@@ -97,7 +99,10 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
     async def test_explicit_plan_waits_for_cau_and_user_approval(self):
         replies = iter([{"answer": "소재를 알려 주세요.", "result": None},
                         {"answer": "추천 조건입니다.", "result": CAU}])
-        async with desk(cau_ask=lambda **kw: next(replies)) as (work, _):
+        actions = [use("ask_cau"), use("ask_cau"), {"content": "추천 조건으로 진행할까요?"},
+                   use("make_gcode", slot_count=2, direction="y", depth_mm=.1),
+                   use("judge", ok=True, seen="슬롯 두 개"), {"content": "계산했습니다."}]
+        async with desk(actions, cau_ask=lambda **kw: next(replies)) as (work, _):
             first = await work.say("가공 조건을 추천하고 좌우로 슬롯 2개 G-code를 만들어 줘")
             self.assertEqual(called(first), ["cau_process"])
             proposal = await work.say("AL6061")

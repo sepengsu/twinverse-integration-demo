@@ -24,7 +24,6 @@ from starlette.routing import Route
 from agent_shared.config import load_config
 from super_agent.supervisor import agent
 from super_agent.supervisor.app import create_supervisor_app
-from super_agent.supervisor.rules import read_wishes, send_kind
 from super_agent.supervisor.kafka_a2a_client import _signature
 from super_agent.supervisor.a2a_client import A2AClientError
 from unist.receive import Receiver
@@ -97,7 +96,7 @@ def sources(state: dict[str, Any]) -> dict[str, str]:
 
 @contextlib.asynccontextmanager
 async def desk(answers: list[dict[str, Any]] | None = None, cau: dict[str, Any] | None = None, camera: bool = True, blind: bool = False, *, cau_ask=None, **options: Any) -> AsyncIterator[tuple[Desk, list[dict[str, Any]]]]:
-    """answers를 주면 LLM 대역이 차례로 그 답을 합니다. 없으면 LLM 없이 규칙으로 움직입니다. cau는 중앙대 Agent가 할 답이고, blind는 그림을 못 읽는 LLM입니다."""
+    """answers를 주면 LLM 대역이 차례로 그 답을 합니다. 없으면 모델을 끕니다. cau는 중앙대 Agent가 할 답이고, blind는 그림을 못 읽는 LLM입니다."""
     asked: list[dict[str, Any]] = []
 
     async def complete(request: Request) -> Response:
@@ -135,113 +134,103 @@ def use(name: str, **given: Any) -> dict[str, Any]:
     return {"content": None, "tool_calls": [{"id": f"call-{name}", "type": "function", "function": {"name": name, "arguments": json.dumps(given)}}]}
 
 
-class RuleTests(unittest.IsolatedAsyncioTestCase):
-    def test_reads_numbers_from_korean(self) -> None:
-        for text, expected in {
-            "6 mm 엔드밀로 슬롯 세 개, 깊이 1 mm": {"tool_diameter_mm": 6, "slot_count": 3, "depth_mm": 1},
-            "D8 공구로 두 줄, 0.5미리 깊이, 가로로": {"tool_diameter_mm": 8, "slot_count": 2, "depth_mm": 0.5, "direction": "y"},
-            "절입 깊이 0.2로 하고 슬롯 깊이는 2mm": {"step_down_mm": 0.2, "depth_mm": 2},
-            "12,000 rpm에 F480, 슬롯 폭 10mm, 간격 15로": {"spindle_speed_rpm": 12000, "feed_rate_mm_min": 480, "slot_width_mm": 10, "pitch_mm": 15},
-            "AL6061 판재에 방열용 홈을 파줘": {},
-            "4,500 RPM, 420 mm/분": {"spindle_speed_rpm": 4500, "feed_rate_mm_min": 420},
-            "엔드밀 6 cm, 이송 420 mm/s, 회전수 -50 rpm": {},
-            "홈을 앞뒤로 길게 2개": {"slot_count": 2, "direction": "x"},
-            "네 개, Y축 방향": {"slot_count": 4, "direction": "y"},
-            "앞뒤로": {"direction": "x"},
-            "고정 구멍 앞뒤로 하나씩, 홈 2개": {"slot_count": 2},
-            "구멍을 사이에 두고 앞뒤에 홈을 하나씩": {},
-        }.items():
-            with self.subTest(text=text):
-                self.assertEqual(read_wishes(text), expected)
+def intent(action: str):
+    return use("plan_intent", action=action)
 
-    async def test_approval_and_layout_can_arrive_in_separate_turns(self):
-        async with desk(cau=CAU) as (work, _):
-            start = await work.say("판재에 깊이 0.1 mm로 슬롯을 만들고 싶어요")
-            self.assertEqual((called(start), start["plan"]), (["cau_process"], None))
-            question = start["lines"][-1]
-            self.assertTrue(question["needs_input"])
-            self.assertIn("6,000 rpm", question["text"])
-            self.assertIn("몇 개", question["text"])
-            self.assertIn("가공 경로", question["text"])
 
-            partial = await work.say("네 개, 앞뒤로")
-            self.assertEqual((called(partial), partial["plan"]), ([], None))
-            self.assertIn("진행할까요?", partial["lines"][-1]["text"])
-            self.assertNotIn("몇 개", partial["lines"][-1]["text"])
-            self.assertNotIn("가공 경로", partial["lines"][-1]["text"])
-            for text in ("아니요", "그 조건으로 진행하지 마", "왜 이 조건인가요?"):
-                denied = await work.say(text)
-                self.assertEqual((called(denied), denied["plan"]), ([], None))
-            agreed = await work.say("네, 그 조건으로 진행해 주세요.")
-            self.assertEqual(called(agreed), ["skku_robot"])
-            job = agreed["plan"]["input"]
-            self.assertEqual((job["slot_count"], job["direction"], job["depth_mm"]), (4, "x", .1))
-            changed = await work.say("3개로 바꿔줘")
-            self.assertEqual((called(changed), changed["plan"]["input"]["direction"]), (["skku_robot"], "x"))
+def transfer(real=True):
+    return [intent("send_real" if real else "send_trial"), use("send_to_unist", real=real)]
 
-    async def test_approval_alone_fills_neither_count_nor_path(self):
-        async with desk(cau=CAU) as (work, _):
-            await work.say("슬롯을 만들어 줘")
-            missing = await work.say("응")
-            self.assertIsNone(missing["plan"])
-            self.assertIn("몇 개", missing["lines"][-1]["text"])
-            self.assertNotIn("진행할까요?", missing["lines"][-1]["text"])
-            missing = await work.say("좌우로")
-            self.assertIsNone(missing["plan"])
-            self.assertNotIn("가공 경로", missing["lines"][-1]["text"])
-            state = await work.say("3")
+
+def slots(**kwargs):
+    return use("make_gcode", **{"message": "좌우로 홈을 배치해 주세요.", "direction": "y", "slot_count": 2, "depth_mm": .1, **kwargs})
+
+
+def reviewed():
+    return [use("judge", ok=True, seen="요청한 홈을 확인했습니다."), {"content": "검토했습니다."}]
+
+
+class AutonomousTests(unittest.IsolatedAsyncioTestCase):
+    async def test_offline_never_guesses_a_tool(self):
+        async with desk(cau=CAU) as (work, asked):
+            for text in ("슬롯 3개를 계산하세요", "6 mm 엔드밀, 이송 400, 5000 rpm으로 묻지 말고 만들어", "UNIST에 보내 줘"):
+                state = await work.say(text)
+                self.assertEqual((called(state), state["plan"], state["offer"], asked), ([], None, None, []))
+                self.assertIn("기관 호출을 보류", state["lines"][-1]["text"])
+
+    async def test_model_corrects_prior_numbers_and_direction_without_first_match(self):
+        text = "6 mm 엔드밀 말고 8 mm 엔드밀로. 좌우 세 줄이 아니라 앞뒤 두 줄로, 깊이는 1 대신 0.4 mm."
+        chosen = slots(message="앞뒤 두 줄을 부탁합니다.", tool_diameter_mm=8, slot_count=2, direction="x",
+                       depth_mm=.4, evidence={"tool_diameter_mm": "8 mm 엔드밀"})
+        async with desk([use("ask_cau"), chosen, *reviewed()], cau=CAU) as (work, asked):
+            state = await work.say(text)
+            self.assertEqual(called(state), ["cau_process", "skku_robot"])
+            job = state["plan"]["input"]
+            self.assertEqual((job["tool_diameter_mm"], job["slot_count"], job["direction"], job["depth_mm"]), (8, 2, "x", .4))
+            self.assertEqual(sources(state)["tool_diameter_mm"], "사용자")
+            self.assertEqual([m["content"] for m in asked[-1]["messages"] if m["role"] == "user"], [text])
+
+    async def test_model_controls_questions_approval_and_layout(self):
+        actions = [use("ask_cau"), {"content": "추천 조건을 적용할까요?"}, {"content": "방향은 어떻게 할까요?"},
+                   {"content": "계산을 보류했습니다."}, slots(direction="x", slot_count=4), *reviewed()]
+        async with desk(actions, cau=CAU) as (work, _):
+            await work.say("슬롯을 만들어 주세요")
+            for answer in ("네 개", "아니요, 잠시만요"):
+                pending = await work.say(answer)
+                self.assertIsNone(pending["plan"])
+                self.assertEqual(called(pending), [])
+            state = await work.say("앞뒤로 네 줄, 아까 추천으로 해줘")
             self.assertEqual(called(state), ["skku_robot"])
-            self.assertEqual(state["plan"]["input"]["depth_mm"], .1)
+            self.assertEqual((state["plan"]["input"]["slot_count"], state["plan"]["input"]["direction"]), (4, "x"))
 
-    async def test_user_can_withdraw_approval_while_layout_is_missing(self):
-        async with desk(cau=CAU) as (work, _):
-            await work.say("슬롯 만들어 주세요")
-            await work.say("네")
-            paused = await work.say("3개 좌우로 하되, 지금은 생성하지 마")
-            self.assertEqual((called(paused), paused["plan"]), ([], None))
-            self.assertIn("보류", paused["lines"][-1]["text"])
-            self.assertIsNone((await work.say("2개로 바꿔 줘"))["plan"])
+    async def test_plan_changes_require_new_review_even_if_model_does_not_regenerate(self):
+        actions = [use("ask_cau"), slots(), *reviewed(), intent("keep"), {"content": "시간은 같습니다."},
+                   intent("change"), {"content": "새 깊이를 알려 주세요."}, use("send_to_unist"),
+                   slots(depth_mm=.45), *reviewed()]
+        async with desk(actions, cau=CAU) as (work, _):
+            first = await work.say("슬롯을 만들어 주세요")
+            self.assertTrue(first["reviewed"])
+            same = await work.say("공구 두 가지를 비교해 줘")
+            self.assertTrue(same["reviewed"])
+            changed = await work.say("이제 다른 깊이로 갑시다")
+            self.assertEqual((changed["plan_id"], changed["reviewed"]), (first["plan_id"], False))
+            denied = await work.say("그대로 전송")
+            self.assertEqual((denied["reviewed"], denied["offer"]), (False, None))
+            new = await work.say("깊이는 0.45")
+            self.assertNotEqual(new["plan_id"], first["plan_id"])
+            self.assertTrue(new["reviewed"])
 
-    async def test_explicit_user_values_and_delegated_layout(self):
-        async with desk(cau=CAU) as (work, _):
-            ready = await work.say("6 mm 엔드밀, 4500 rpm, 이송 420 mm/min, 좌우로 슬롯 2개")
-            self.assertEqual(called(ready), ["skku_robot"])
-            self.assertEqual(ready["plan"]["input"]["depth_mm"], .1)
-        async with desk(cau=CAU) as (work, _):
-            proposal = await work.say("슬롯의 개수와 방향은 알아서 정해 줘")
-            self.assertEqual(called(proposal), ["cau_process"])
-            self.assertNotIn("몇 개", proposal["lines"][-1]["text"])
-            result = await work.say("네")
-            self.assertEqual(called(result), ["skku_robot"])
-            self.assertEqual(sources(result)["slot_count"], "Supervisor")
+    async def test_device_limits_and_practice_source_are_preserved(self):
+        async with desk([use("ask_cau"), slots(spindle_speed_rpm=25000, evidence={"spindle_speed_rpm": "25000 rpm"}), *reviewed()]) as (work, _):
+            state = await work.say("25000 rpm으로 요청합니다")
+            self.assertEqual(called(state), ["cau_process", "skku_robot"])
+            self.assertTrue(state["practice"])
+            self.assertEqual(state["plan"]["input"]["feed_rate_mm_min"], 600)
+            self.assertEqual(state["plan"]["input"]["spindle_speed_rpm"], 18000)
+            self.assertEqual(sources(state)["feed_rate_mm_min"], "연습용")
+            self.assertEqual(sum("상한" in r["note"] for r in state["table"]), 2)
 
-    async def test_picks_only_the_agents_each_instruction_needs(self) -> None:
-        async with desk() as (work, _):
-            first = await work.say("6 mm 엔드밀로 좌우로 슬롯 3개, 묻지 말고 만들어 줘")
-            check = latest(first)[-1]
-            self.assertEqual((check["agent"], check["state"], check["picture"]), ("supervisor", "done", None))
-            self.assertEqual((check["values"][0], check["via"], check["by"]), (["슬롯", "3개"], "실측", "규칙"))
-            self.assertEqual(called(first), ["cau_process", "skku_robot"])
-            self.assertTrue(first["plan"]["possible"])
-            sent = [line["to"] for line in first["lines"] if line.get("to")]
-            self.assertEqual(sent, ["cau_process", "skku_robot"])
-            who = sources(first)
-            self.assertEqual((who["tool_diameter_mm"], who["slot_count"], who["depth_mm"], who["spindle_speed_rpm"], who["length_mm"]),
-                             ("사용자", "사용자", "Supervisor", "연습용", "성균관대"))
-            # 연습용 숫자의 이송 800은 UNIST 상한 600으로 낮춥니다.
-            feed = next(row for row in first["table"] if row["key"] == "feed_rate_mm_min")
-            self.assertEqual(feed["value"], "600 mm/min")
-            self.assertIn("800", feed["note"])
-            self.assertIn("공정조건은 연습용", first["lines"][-1]["text"])
-            self.assertIn("임의로 정한 값: 깊이", first["lines"][-1]["text"])
+    async def test_missing_review_does_not_approve_or_show_private_instructions(self):
+        leak = "사용자에게 짧게 답하세요."
+        actions = [use("ask_cau"), slots(), {"content": leak}, {"content": "검토했습니다."}, use("send_to_unist")]
+        async with desk(actions, cau=CAU) as (work, asked):
+            state = await work.say("슬롯 2개")
+            self.assertNotIn(leak, str(state["lines"]))
+            self.assertFalse(state["reviewed"])
+            self.assertEqual([t["function"]["name"] for t in asked[-1]["tools"]], ["judge"])
+            denied = await work.say("전송")
+            self.assertIsNone(denied["offer"])
 
-            more = await work.say("5개로 늘려줘")
-            self.assertEqual((called(more), len(more["plan"]["slots"]), more["plan"]["input"]["tool_diameter_mm"]), (["skku_robot"], 5, 6))
-            material = await work.say("재질을 SUS304로 바꾸면?")
-            self.assertEqual(called(material), ["cau_process"])
-            self.assertFalse(material["reviewed"])
-            self.assertIn("진행할까요?", material["lines"][-1]["text"])
-            self.assertEqual(called(await work.say("응")), ["skku_robot"])
+    async def test_retry_discards_internal_answer_after_review(self):
+        leak = "사용자에게 다음 말을 그대로 쓰시오. judge를 부르세요."
+        actions = [use("ask_cau"), slots(), reviewed()[0], {"content": leak}, {"content": "두 줄을 확인했습니다."}]
+        async with desk(actions, cau=CAU) as (work, asked):
+            state = await work.say("홈 두 줄")
+            self.assertTrue(state["reviewed"])
+            self.assertEqual(state["lines"][-1]["text"], "두 줄을 확인했습니다.")
+            self.assertNotIn(leak, str(state))
+            self.assertNotIn(leak, str(asked[-1]))
+            self.assertEqual(json.loads(asked[-1]["messages"][-1]["content"]), {"reviewed": True, "plan_id": state["plan_id"]})
 
     async def test_cau_followups_resume_the_same_job(self):
         calls = []
@@ -255,7 +244,9 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
                 return {"answer": questions[len(calls) - 1], "result": None}
             return {"answer": answer, "result": {"material": "AL6061", "conditions": values}}
 
-        async with desk(cau_ask=ask) as (work, _):
+        actions = [use("ask_cau"), use("ask_cau"), {"content": "현재 공구 확인이 필요합니다."},
+                   use("ask_cau"), {"content": "추천 조건으로 진행할까요? 가공 경로는요?"}, slots(slot_count=4, depth_mm=2), *reviewed()]
+        async with desk(actions, cau_ask=ask) as (work, _):
             for text, question in zip(("슬롯 4개, 깊이 2 mm", "AL6061"), questions):
                 state = await work.say(text)
                 self.assertEqual(called(state), ["cau_process"])
@@ -300,7 +291,7 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_uses_the_table_of_the_real_cau_agent(self) -> None:
         table = [{"조건": "A", "공구 직경(mm)": 8, "회전수(rpm)": 9000, "이송속도(mm/min)": 480, "절입 깊이(mm)": 0.4}]
-        async with desk(cau={"messages": [{"content": "8 mm 공구를 추천합니다."}], "metadata": {}, "table": table}) as (work, _):
+        async with desk([use("ask_cau"), {"content": "9,000 rpm으로 진행할까요?"}, slots(depth_mm=1), *reviewed()], cau={"messages": [{"content": "8 mm 공구를 추천합니다."}], "metadata": {}, "table": table}) as (work, _):
             proposal = await work.say("슬롯 2개, 깊이 1 mm, 좌우로")
             self.assertEqual(called(proposal), ["cau_process"])
             self.assertIn("9,000 rpm", proposal["lines"][-1]["text"])
@@ -309,7 +300,7 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((job["tool_diameter_mm"], job["spindle_speed_rpm"], job["feed_rate_mm_min"], job["step_down_mm"]), (8, 9000, 480, 0.4))
         self.assertEqual({who[key] for key in ("tool_diameter_mm", "spindle_speed_rpm", "feed_rate_mm_min", "step_down_mm")}, {"중앙대"})
         self.assertNotIn("연습용", state["lines"][-1]["text"])
-        self.assertIn("UNIST에 꽂힌 공구가 8 mm인지 확인해 주세요", state["lines"][-1]["text"])
+        self.assertIn("UNIST에 꽂힌 공구가 8 mm인지 확인해 주세요", state["plan"]["notes"])
 
     def test_connector_uses_only_one_selected_row_and_checks_units(self):
         packet = {"request_id": "r", "global_task_id": "t"}
@@ -323,7 +314,9 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("step_down_mm", invalid["operations"][0]["parameters"])
 
     async def test_connector_without_diameter_prompts_and_accepts_followup(self):
-        async with desk(cau={"spindle_speed_rpm": 6000, "feed_rate_mm_min": 480}) as (work, _):
+        actions = [use("ask_cau"), {"content": "엔드밀 지름을 알려 주세요."}, {"content": "이대로 할까요?"},
+                   slots(tool_diameter_mm=6, evidence={"tool_diameter_mm": "6 mm 엔드밀"}), *reviewed()]
+        async with desk(actions, cau={"spindle_speed_rpm": 6000, "feed_rate_mm_min": 480}) as (work, _):
             result = await work.say("슬롯 3개")
             self.assertIsNone(result["plan"])
             self.assertIn("엔드밀", result["lines"][-1]["text"])
@@ -338,7 +331,10 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
             make_plan({}, {"metadata": {"demo": True}})
 
     async def test_asks_before_changing_what_the_user_decided(self) -> None:
-        async with desk() as (work, _):
+        actions = [use("ask_cau"), slots(length_mm=120), {"content": "105 mm로 진행할까요?"}, slots(length_mm=105),
+                   *reviewed(), intent("change"), slots(length_mm=200), {"content": "길이를 줄일까요?"}, slots(length_mm=90),
+                   *reviewed(), intent("keep"), {"content": "어느 부분을 조정할까요?"}]
+        async with desk(actions, cau=CAU) as (work, _):
             long = await work.say("좌우로 슬롯 3개, 길이 120 mm, 깊이 1 mm. 묻지 말고 만들어 줘")
             self.assertFalse(long["plan"]["possible"])
             self.assertIn("105 mm", long["lines"][-1]["text"])
@@ -353,10 +349,10 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((other["plan"]["possible"], other["plan"]["input"]["length_mm"]), (True, 90))
             vague = await work.say("좀 더 예쁘게")
             self.assertEqual(called(vague), [])
-            self.assertIn("숫자로", vague["lines"][-1]["text"])
+            self.assertIn("어느 부분", vague["lines"][-1]["text"])
 
     async def test_separate_sessions_busy_revision_origin_and_history(self) -> None:
-        async with desk() as (work, _):
+        async with desk([use("ask_cau"), slots(), *reviewed()]) as (work, _):
             second = Desk(work.client)
             await second.create()
             given = {"text": "슬롯 3개 좌우로 묻지 말고 만들어줘", "revision": 0}
@@ -377,11 +373,9 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LlmTests(unittest.IsolatedAsyncioTestCase):
-    async def test_early_model_call_cannot_supply_approval_or_invent_layout(self):
-        eager = use("make_gcode", slot_count=7, direction="x", depth_mm=1)
-        eager["tool_calls"].extend(use("make_gcode", slot_count=6, direction="x", depth_mm=1)["tool_calls"])
-        actions = [use("ask_cau", question="추천 조건"), eager,
-                   use("make_gcode", slot_count=3, depth_mm=.1), use("judge", ok=True, seen="홈 세 개"), {"content": "완료"}]
+    async def test_supervisor_chooses_which_layout_question_to_ask(self):
+        actions = [use("ask_cau"), {"content": "슬롯은 몇 개로 하고 가공 경로는 어느 쪽으로 할까요?"},
+                   slots(slot_count=3), *reviewed()]
         async with desk(actions, cau=CAU) as (work, asked):
             pending = await work.say("슬롯 만들어 줘")
             self.assertEqual((called(pending), pending["plan"]), (["cau_process"], None))
@@ -423,7 +417,8 @@ class LlmTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_llm_chooses_agents_and_corrects_itself(self) -> None:
         answers = [use("ask_cau", question="AL6061 방열용 홈", material="AL6061"), use("make_gcode", slot_count=20, depth_mm=2, direction="y", step_down_mm=1.5),
-                   use("make_gcode", slot_count=20, depth_mm=2, direction="y"), use("make_gcode", slot_count=5, depth_mm=2, direction="y"), use("judge", ok=True, seen="홈 5개가 고르게 놓임"), {"content": "방열용 홈 5개를 만들었습니다."}]
+                   slots(slot_count=20, depth_mm=2), slots(slot_count=5, depth_mm=2, evidence={"depth_mm": "깊이는 2 mm"}),
+                   use("judge", ok=True, seen="홈 5개가 고르게 놓임"), {"content": "방열용 홈 5개를 만들었습니다."}]
         async with desk(answers) as (work, asked):
             state = await work.say("AL6061 판재에 방열용 홈을 파줘. 깊이는 2 mm. 묻지 말고 알아서 해줘")
         self.assertEqual(called(state), ["cau_process", "skku_robot", "skku_robot"])
@@ -434,7 +429,7 @@ class LlmTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((sources(state)["slot_count"], sources(state)["depth_mm"]), ("Supervisor", "사용자"))
         # LLM은 중앙대 답과, 왜 안 되는지를 보고 다시 골랐습니다.
         results = [json.loads(item["content"]) for item in asked[-1]["messages"] if item["role"] == "tool"]
-        self.assertIn("회당 절입 1.5 mm은 사용자의 말에도 중앙대 답에도 없습니다", results[1]["error"])
+        self.assertEqual(results[1], {"error": "missing_source", "fields": ["step_down_mm"]})
         self.assertIn("800", results[3]["notes"][0])  # 이송을 낮춘 것도 LLM에 알립니다.
         self.assertEqual((results[0]["values"]["spindle_speed_rpm"], results[2]["possible"], results[2]["suggestion"]), (12000, False, {"slot_count": 7}))
         self.assertEqual((asked[0]["authorization"], asked[0]["model"]), ("Bearer test-key", "test-model"))
@@ -449,17 +444,18 @@ class LlmTests(unittest.IsolatedAsyncioTestCase):
             ("cau_process", "done"), ("skku_robot", "done"), ("supervisor", "refused"), ("skku_robot", "done"), ("supervisor", "done")])
         self.assertEqual((len(state["plan"]["slots"]), latest(state)[-1]["via"]), (4, "그림, 실측"))
         self.assertEqual((state["lines"][-1]["by"], latest(state)[-1]["by"], latest(state)[-1]["plan_id"]), ("LLM", "LLM", state["plan_id"]))
-        # 앞 결과의 그림도 지우지 않아, 결과마다 두 장씩 쌓입니다.
-        self.assertEqual([pictures(request) for request in asked], [0, 0, 2, 2, 4, 4])
-        look = next(part["text"] for part in asked[2]["messages"][-1]["content"] if part["type"] == "text")
-        self.assertIn('"slot_count": 2', look)
+        # 이번 검토에만 이미지를 붙이고, 실측값은 도구의 결과로 받습니다.
+        self.assertEqual([pictures(request) for request in asked], [0, 0, 2, 0, 2, 0])
+        look = json.loads(asked[2]["messages"][-1]["content"])
+        self.assertEqual(look["measured"]["slot_count"], 2)
 
     async def test_an_answer_without_checking_is_sent_back_once(self) -> None:
         answers = [use("ask_cau", question="조건"), use("make_gcode", slot_count=3, depth_mm=1), {"content": "다 됐습니다."}, use("judge", ok=True, seen="맞음"), {"content": "확인했습니다."}]
         async with desk(answers) as (work, asked):
             state = await work.say("슬롯 3개 좌우로 묻지 말고 만들어줘")
         self.assertEqual((state["lines"][-1]["text"], latest(state)[-1]["title"]), ("확인했습니다.", "검토"))
-        self.assertIn("아직 결과를 확인하지 않았습니다", asked[3]["messages"][-1]["content"])
+        self.assertEqual(asked[3]["messages"][-1]["role"], "tool")
+        self.assertNotIn("다 됐습니다.", str(asked[3]["messages"]))
 
     async def test_checks_by_numbers_when_there_is_no_picture(self) -> None:
         for given in ({"camera": False}, {"blind": True}):
@@ -471,25 +467,25 @@ class LlmTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(sum(map(pictures, asked)), 0)
                 self.assertEqual(any("그림을 읽지 못하는 모델" in line["text"] for line in state["lines"]), "blind" in given)
 
-    async def test_rules_take_over_when_the_llm_stops_answering(self) -> None:
+    async def test_model_outage_does_not_invent_approval(self) -> None:
         async with desk([use("ask_cau", question="조건")]) as (work, _):
             state = await work.say("슬롯 4개, 깊이 1 mm")
             self.assertEqual(called(state), ["cau_process"])
             self.assertIsNone(state["plan"])
             self.assertIn("503", next(line["text"] for line in state["lines"] if line["who"] == "note"))
             state = await work.say("응, 좌우로")
-        self.assertEqual(called(state), ["skku_robot"])
-        self.assertEqual(state["lines"][-1]["by"], "규칙")
-        self.assertEqual((state["plan"]["possible"], len(state["plan"]["slots"])), (True, 4))
+        self.assertEqual(called(state), [])
+        self.assertIsNone(state["plan"])
+        self.assertEqual(state["lines"][-1]["by"], "서버")
 
     async def test_wrong_tool_input_goes_back_to_the_llm(self) -> None:
         answers = [use("make_gcode", slot_count=3, depth_mm=1, colour="red"), use("fly"), use("make_gcode", slot_count=3, depth_mm=1), {"content": "중앙대에 먼저 묻겠습니다."}]
         async with desk(answers) as (work, asked):
             await work.say("슬롯")
-        errors = [json.loads(item["content"])["error"] for item in asked[-1]["messages"] if item["role"] == "tool"]
-        self.assertIn("colour", errors[0])
-        self.assertIn("fly", errors[1])
-        self.assertIn("엔드밀", errors[2])
+        errors = [json.loads(m["content"]) for m in asked[-1]["messages"] if m["role"] == "tool"]
+        self.assertIn("colour", errors[0]["fields"])
+        self.assertEqual("fly", errors[1]["tool"])
+        self.assertIn(["tool_diameter_mm"], errors[2]["fields"])
 
 
 class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
@@ -530,6 +526,7 @@ class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
         self.hub._deliver(json.dumps({**reply, "source_agent": "unist_task", "task": task}).encode())
 
     async def test_approved_instructions_and_answer_with_machine_state(self):
+        self.model(*transfer())
         waiting = await self.room.say("가공용을 UNIST에 보내 주세요.")
         self.assertFalse(self.sent)
         state = await self.room.click(True)
@@ -546,6 +543,7 @@ class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failure_shows_unist_reason_not_telemetry(self):
         self.reply = ("FAILED", "12번째 줄에서 현장 정지됐습니다.")
+        self.model(*transfer(False))
         waiting = await self.room.say("시험용을 UNIST에 보내 줘")
         self.assertTrue(waiting["offer"]["lifted"])
         state = await self.room.click(True)
@@ -555,6 +553,7 @@ class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_question_with_machine_state_still_pauses_the_job(self):
         self.reply = ("INPUT_REQUIRED", "3 mm 공구가 맞나요?")
+        self.model(*transfer(False))
         await self.room.say("시험용을 보내 줘")
         state = await self.room.click(True)
         line = state["lines"][-1]
@@ -564,6 +563,7 @@ class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancel_shows_unist_response_with_machine_state(self):
         self.reply = ("WORKING", "파일을 받았습니다.")
+        self.model(*transfer(False))
         await self.room.say("시험용을 보내 줘")
         await self.room.click(True, wait=.1)
         self.reply = ("CANCELED", "가공을 멈추고 스핀들을 껐습니다.")
@@ -582,17 +582,17 @@ class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
         return mock
 
     async def test_model_chooses_from_conversation_but_never_confirms(self):
-        ask = self.model({"content": "3 mm 엔드밀입니다."}, {"content": "UNIST에 보낼까요?"},
-                         use("send_to_unist"), use("send_to_unist", real=True))
+        ask = self.model(intent("keep"), {"content": "3 mm 엔드밀입니다."}, intent("keep"), {"content": "UNIST에 보낼까요?"},
+                         intent("send_real"), use("send_to_unist"), *transfer())
         for text in ("3 mm 엔드밀과 8 mm 엔드밀의 차이가 뭐야?", "그러면 다음 단계는?"):
             state = await self.room.say(text)
             self.assertTrue(state["reviewed"])
             self.assertIsNone(state["offer"])
-        self.assertEqual(self.work.wishes, {})
+        self.assertEqual(self.work.plan["input"]["tool_diameter_mm"], 3)
         waiting = await self.room.say("응, 방금 만든 걸로 진행해")
         tools = ask.await_args.args[1]
         self.assertIn("send_to_unist", [t["function"]["name"] for t in tools])
-        self.assertEqual(ask.await_count, 3)
+        self.assertEqual(ask.await_count, 6)
         self.assertEqual(waiting["offer"]["filename"], "sample.nc")
         self.assertFalse(waiting["offer"]["lifted"])
         self.assertFalse(self.sent)
@@ -607,9 +607,11 @@ class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.sent), 1)
 
     async def test_model_declines_recognizable_command_or_selects_trial(self):
-        self.model({"content": "파일을 먼저 확인할까요?"}, use("send_to_unist", real=False),
-                   use("send_to_unist", real=True), use("send_to_unist", real="false"),
-                   use("send_to_unist", real=True, yes=True), use("send_to_unist", real=True))
+        self.model(intent("keep"), {"content": "파일을 먼저 확인할까요?"}, *transfer(False),
+                   intent("send_trial"), use("send_to_unist", real=True),
+                   intent("send_real"), use("send_to_unist", real="false"),
+                   intent("send_real"), use("send_to_unist", real=True, yes=True),
+                   intent("keep"), use("send_to_unist", real=True))
         # 정규식으로 인식할 수 있는 문장이라도 모델의 실제 도구 호출만 확인 창을 엽니다.
         self.assertIsNone((await self.room.say("UNIST에 보내 줘"))["offer"])
         trial = await self.room.say("소재에 닿지 않게 공회전부터 부탁할게")
@@ -620,7 +622,7 @@ class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.sent)
 
     async def test_changed_conditions_cannot_be_sent_even_if_model_insists(self):
-        self.model({"content": "시간을 설명하겠습니다."}, use("send_to_unist", real=True),
+        self.model(intent("keep"), {"content": "시간을 설명하겠습니다."}, intent("change"), use("send_to_unist", real=True),
                    use("judge", ok=True, seen="이전 결과"), {"content": "재계산이 필요합니다."},
                    use("send_to_unist", real=True))
         self.assertTrue((await self.room.say("가공 시간 알려 줘"))["reviewed"])
@@ -633,7 +635,7 @@ class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_new_material_or_geometry_invalidates_review_before_model_reply(self):
         changes = ("재질 SUS304로 변경해 줘", "슬롯 4개로 해 줄래?", "간격을 더 촘촘하게 해 줘", "깊이 0.5 mm로 바꿔 줘")
-        self.model(*[{"content": "조건을 다시 확인하겠습니다."} for _ in changes])
+        self.model(*[item for _ in changes for item in (intent("change"), {"content": "조건을 다시 확인하겠습니다."})])
         for text in changes:
             with self.subTest(text=text):
                 self.work.reviewed = self.work.plan["plan_id"]
@@ -645,7 +647,7 @@ class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
     async def test_parallel_send_calls_cannot_open_multiple_dialogs(self):
         parallel = use("send_to_unist", real=True)
         parallel["tool_calls"].append({**use("send_to_unist", real=False)["tool_calls"][0], "id": "trial"})
-        ask = self.model(parallel, {"content": "어느 파일을 보낼까요?"})
+        ask = self.model(intent("keep"), parallel, {"content": "어느 파일을 보낼까요?"})
         state = await self.room.say("UNIST 전송에 쓸 파일 두 개를 비교해줘")
         self.assertTrue(state["reviewed"])
         self.assertIsNone(state["offer"])
@@ -653,8 +655,17 @@ class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([m["tool_call_id"] for m in ask.await_args.args[0] if m["role"] == "tool"],
                          ["call-send_to_unist", "trial"])
 
+    async def test_missing_or_invalid_change_decision_blocks_transmission(self):
+        for failure in (agent.LlmError("offline"), {"content": "완료"}, use("send_to_unist"), intent("unknown")):
+            self.work.reviewed = self.work.plan["plan_id"]
+            self.model(failure)
+            state = await self.room.say("배치를 변경해 줘")
+            self.assertFalse(state["reviewed"])
+            self.assertIsNone(state["offer"])
+            self.assertFalse(self.sent)
+
     async def test_file_tab_uses_current_selection_even_with_model_offline(self):
-        ask = self.model(agent.LlmError("offline"))
+        ask = self.model(intent("keep"), agent.LlmError("offline"))
         state = await self.room.say("UNIST에 보내 줘")
         self.assertTrue(state["reviewed"])
         self.assertIsNone(state["offer"])
@@ -669,29 +680,27 @@ class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.sent)
         await self.room.click(False)
         self.assertFalse(self.sent)
-        self.assertEqual(ask.await_count, 1)
+        self.assertEqual(ask.await_count, 2)
+
+
+    async def test_text_alone_cannot_send_without_model(self):
+        for text in ("UNIST에 보내 줘", "취소", "시험용을 올려 줘"):
+            self.assertIsNone((await self.room.say(text))["offer"])
+        self.assertFalse(self.sent)
 
 
 class SendTests(unittest.IsolatedAsyncioTestCase):
-    def test_only_explicit_send_requests_select_a_file(self):
-        for text in ("UNIST에 올리지 마", "가공용도 올리지 말아 줘", "UNIST에 올라갔어?", "UNIST 업로드?", "시험용과 가공용 차이가 뭐야?",
-                     "공구를 8 mm로 바꿔서 올려 줘", "UNIST", "파일 등록 취소", "시험용과 가공용을 올려 줘"):
-            self.assertIsNone(send_kind(text), text)
-        self.assertEqual(send_kind("UNIST에 올려 줘"), "real")
-        self.assertEqual(send_kind("시험용부터 보내 주세요."), "lifted")
-        self.assertEqual(send_kind("가공용도 올려 줘"), "real")
-        self.assertEqual(send_kind("가공 용 파일을 UNIST에 올려 줘"), "real")
-
     @contextlib.asynccontextmanager
-    async def site(self, *, token="test-secret", work=None, **options):
+    async def site(self, *, token="test-secret", work=None, followup=None, **options):
         with tempfile.TemporaryDirectory() as folder:
             receiver = Receiver("test-secret", Path(folder), **({"work": work} if work else {}))
-            async with desk(**{"cau": CAU, **options}, token=token, receiver=receiver) as (room, asked):
+            actions = [use("ask_cau"), slots(depth_mm=1), *reviewed(), *(followup or transfer())]
+            async with desk(**{"cau": CAU, "answers": actions, **options}, token=token, receiver=receiver) as (room, asked):
                 await room.say("좌우로 슬롯 2개, 깊이 1 mm. 조건은 묻지 말고 만들어 줘")
                 yield room, receiver
 
     async def test_confirmed_trial_arrives_once_and_logs_are_redacted(self):
-        async with self.site() as (room, receiver):
+        async with self.site(followup=[*transfer(False), *transfer(False)]) as (room, receiver):
             waiting = await room.say("시험용 G-code를 UNIST에 보내 주세요.")
             self.assertTrue(waiting["busy"])
             offer = waiting["offer"]
@@ -718,7 +727,7 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(base64.b64encode(file.read_bytes()).decode(), json.dumps(snap))
 
     async def test_decline_expire_and_explicit_real_selection(self):
-        async with self.site() as (room, receiver):
+        async with self.site(followup=[*transfer(), *transfer(False), *transfer()]) as (room, receiver):
             await room.say("UNIST에 올려 줘")
             await room.click(False)
             self.assertFalse(list(receiver.folder.iterdir()))
@@ -788,7 +797,7 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_changed_conditions_cannot_revive_an_old_review(self):
         replies = iter([{"answer": "조건 확정", "result": CAU}, {"answer": "조건 확인 실패", "result": {}}])
-        async with self.site(cau_ask=lambda **kw: next(replies)) as (room, receiver):
+        async with self.site(cau_ask=lambda **kw: next(replies), followup=[intent("change"), use("ask_cau"), {"content": "조건을 다시 확인해 주세요."}, use("send_to_unist")]) as (room, receiver):
             changed = await room.say("AL6061 소재 8 mm 엔드밀로 바꿔줘")
             self.assertFalse(changed["reviewed"])
             state = await room.say("UNIST에 보내 줘")
@@ -798,7 +807,7 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
     async def test_neither_model_nor_practice_can_authorize_a_send(self):
         actions = [use("ask_cau", question="조건"), use("make_gcode", slot_count=2, depth_mm=1),
                    use("judge", ok=True, seen="홈 2개"), {"content": "검토 완료"},
-                   use("send_to_unist", real=True), {"content": "중지"}]
+                   intent("keep"), use("send_to_unist", real=True)]
         async with self.site(answers=actions) as (room, receiver):
             state = await room.say("UNIST에 보내지 마")
             self.assertEqual((called(state), state["offer"]), ([], None))
@@ -815,7 +824,7 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
                 "state": "TASK_STATE_INPUT_REQUIRED", "message": message}})
             await send(request["reply_topic"], json.dumps(reply).encode())
 
-        async with self.site() as (room, receiver):
+        async with self.site(followup=[*transfer(False), use("send_to_unist")]) as (room, receiver):
             with patch.object(receiver, "receive", ask):
                 await room.say("시험용을 UNIST에 보내 줘")
                 state = await room.click(True)
@@ -834,7 +843,7 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 canceled.set()
 
-        async with self.site(quiet=.25, work=wait) as (room, _):
+        async with self.site(quiet=.25, work=wait, followup=transfer(False)) as (room, _):
             await room.say("시험용을 보내 줘")
             during = await room.click(True, wait=.65)
             self.assertTrue(during["busy"])
