@@ -12,16 +12,18 @@ if TYPE_CHECKING:
     from super_agent.supervisor.agent import Work
 
 
-N = r"(\d[\d,]*(?:\.\d+)?)"
+N = r"(?<![\d.+\-−])(?<!\d,)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?!\d|[.,]\d)"
 MM = r"\s*(?:mm|밀리미터|밀리|미리|파이)?\s*"
 OF = r"(?:은|는|을|를|이|가|도|만)?\s*"
 COUNTS = {"한": 1, "두": 2, "세": 3, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9, "열": 10}
+# 단위를 생략한 숫자와 지원하지 않는 단위가 붙은 숫자를 구분합니다.
+END = r"(?!\s*(?:[a-z/]|센티|인치))"
 # 위에서부터 찾고, 찾은 글자는 지웁니다. "절입 깊이 0.2"를 슬롯 깊이로 읽지 않으려고 순서를 이렇게 둡니다.
 PATTERNS = {
-    "spindle_speed_rpm": (rf"{N}\s*rpm", rf"(?:회전수|스핀들(?:\s*속도)?)\s*{OF}{N}", rf"\b[Ss]\s?{N}"),
-    "feed_rate_mm_min": (rf"이송(?:\s*속도)?\s*{OF}{N}(?:\s*mm/min)?", rf"\b[Ff]\s?{N}"),
-    "tool_diameter_mm": (rf"{N}{MM}(?:짜리\s*)?(?:평\s*)?(?:엔드밀|공구)", rf"(?:엔드밀|공구)\s*{OF}(?:직경|지름)?\s*{OF}{N}{MM}", rf"(?:직경|지름|\b[Dd]|[φΦ∅])\s*{OF}{N}{MM}"),
-    "step_down_mm": (rf"(?:한\s*번에|절입(?:\s*깊이)?|패스당)\s*{OF}{N}{MM}",),
+    "spindle_speed_rpm": (rf"{N}\s*(?:rpm|r/min|rev/min|회/분)(?![a-z/])", rf"(?:회전수|스핀들(?:\s*속도)?)\s*{OF}{N}{END}", rf"\bS\s?{N}"),
+    "feed_rate_mm_min": (rf"{N}\s*mm\s*/\s*(?:min|분)(?![a-z/])", rf"이송(?:\s*속도)?\s*{OF}{N}{END}", rf"\bF\s?{N}"),
+    "tool_diameter_mm": (rf"{N}{MM}(?:짜리\s*)?(?:평\s*)?(?:엔드밀|공구)", rf"(?:엔드밀|공구)\s*{OF}(?:직경|지름)?\s*{OF}{N}{MM}{END}", rf"(?:직경|지름|\bD|[φΦ∅])\s*{OF}{N}{MM}{END}"),
+    "step_down_mm": (rf"(?:한\s*번에|절입(?:\s*깊이)?|패스당)\s*{OF}{N}{MM}(?:/\s*(?:pass|패스))?{END}",),
     "depth_mm": (rf"깊이\s*{OF}{N}{MM}", rf"{N}{MM}(?:깊이|깊게)"),
     "slot_width_mm": (rf"(?:폭|너비)\s*{OF}{N}{MM}", rf"{N}{MM}(?:폭|너비)"),
     "length_mm": (rf"길이\s*{OF}{N}{MM}", rf"{N}{MM}길이"),
@@ -58,14 +60,15 @@ def read_wishes(text: str) -> dict[str, Any]:
     found: dict[str, Any] = {}
     for key, patterns in PATTERNS.items():
         for pattern in patterns:
-            if match := re.search(pattern, text):
+            if match := re.search(pattern, text, re.I):
                 word = match.group(1)
                 found[key] = COUNTS.get(word) or float(word.replace(",", ""))
                 text = f"{text[:match.start()]} {text[match.end():]}"
                 break
     if "slot_count" in found:
         found["slot_count"] = int(found["slot_count"])
-    if way := re.search(r"(가로|좌우|옆으로)|(세로|앞뒤)", text):
+    # "구멍 앞뒤로 하나씩"은 홈의 방향이 아니라 놓을 자리입니다.
+    if way := re.search(r"(?<!구멍 )(?:(가로|좌우|옆으로)|(세로|앞뒤))(?!\S*\s+(?:\S+\s+)?\S*씩)", text):
         found["direction"] = "y" if way.group(1) else "x"
     return found
 
@@ -90,6 +93,10 @@ def next_step(work: Work, text: str) -> tuple[str, dict[str, Any]] | str:
     if asked and "error" in asked:
         return f"중앙대 조건을 받지 못했습니다. {asked['error']}"
     if made is None:
+        if work.cau and "answer" in work.cau:
+            required = {"spindle_speed_rpm", "feed_rate_mm_min", "tool_diameter_mm"}
+            if not required <= work.cau["values"].keys() | work.wishes.keys():
+                return "중앙대의 글에서 조건을 확정하지 못했습니다. 회전수, 이송속도, 엔드밀 지름을 숫자로 알려 주세요."
         return "make_gcode", {**DEFAULTS, **work.wishes}
     if "error" in made:
         return f"G-code를 만들지 못했습니다. {made['error']}"

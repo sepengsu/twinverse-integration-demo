@@ -145,6 +145,11 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
             "절입 깊이 0.2로 하고 슬롯 깊이는 2mm": {"step_down_mm": 0.2, "depth_mm": 2},
             "12,000 rpm에 F480, 슬롯 폭 10mm, 간격 15로": {"spindle_speed_rpm": 12000, "feed_rate_mm_min": 480, "slot_width_mm": 10, "pitch_mm": 15},
             "AL6061 판재에 방열용 홈을 파줘": {},
+            "4,500 RPM, 420 mm/분": {"spindle_speed_rpm": 4500, "feed_rate_mm_min": 420},
+            "엔드밀 6 cm, 이송 420 mm/s, 회전수 -50 rpm": {},
+            "홈을 앞뒤로 길게 2개": {"slot_count": 2, "direction": "x"},
+            "고정 구멍 앞뒤로 하나씩, 홈 2개": {"slot_count": 2},
+            "구멍을 사이에 두고 앞뒤에 홈을 하나씩": {},
         }.items():
             with self.subTest(text=text):
                 self.assertEqual(read_wishes(text), expected)
@@ -194,6 +199,8 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(state["reviewed"])
                 self.assertTrue(state["lines"][-1]["needs_input"])
                 self.assertEqual(state["lines"][-1]["text"], question)
+            aside = await work.say("SKKU 불러서 G코드 만들어 줘")
+            self.assertEqual((called(aside), len(calls), aside["plan"]), ([], 2, None))
             state = await work.say("네")
             self.assertEqual(called(state), ["cau_process", "skku_robot"])
             self.assertEqual(latest(state)[0]["text"], answer)
@@ -300,28 +307,30 @@ class LlmTests(unittest.IsolatedAsyncioTestCase):
         }}])
         combined = use("make_gcode", slot_count=3, depth_mm=1)
         combined["tool_calls"].extend(use("ask_cau", question="공정조건")["tool_calls"])
-        answers = [combined, use("make_gcode", message="슬롯 3개를 부탁드립니다.", slot_count=3, depth_mm=1), use("judge", ok=True, seen="슬롯 세 개"), {"content": "완료"}]
+        answers = [combined, {"content": "재질을 알려 주시겠어요?"}, use("ask_cau", question="AL6061입니다."), use("make_gcode", message="슬롯 3개를 부탁드립니다.", slot_count=3, depth_mm=1),
+                   use("judge", ok=True, seen="슬롯 세 개"), {"content": "완료"}]
         async with desk(answers, cau_ask=lambda **kwargs: next(replies)) as (work, asked):
             state = await work.say("6 mm 엔드밀, 4500 rpm, 이송 420 mm/min으로 슬롯 3개")
-            self.assertEqual((called(state), len(asked)), (["cau_process"], 1))
-            self.assertEqual(state["lines"][-1]["text"], "재질은요?")
+            self.assertEqual((called(state), len(asked)), (["cau_process"], 2))
+            self.assertEqual((state["lines"][-2]["text"], state["lines"][-1]["text"]), ("재질은요?", "재질을 알려 주시겠어요?"))
             state = await work.say("AL6061")
             self.assertEqual(called(state), ["cau_process", "skku_robot"])
             tools = [m for m in asked[1]["messages"] if m["role"] == "tool"]
             self.assertEqual([m["tool_call_id"] for m in tools], ["call-ask_cau", "call-make_gcode"])
             self.assertIn("skipped", json.loads(tools[-1]["content"]))
             self.assertTrue(state["reviewed"])
-        # Supervisor가 누구에게 한 말인지 남습니다. 사용자의 답은 물어본 중앙대로 바로 갑니다.
+        # Supervisor가 누구에게 한 말인지 남습니다. 사용자의 답도 Supervisor가 자기 말로 전합니다.
         self.assertEqual([(line["who"], line.get("agent") or line.get("to")) for line in state["lines"]], [
-            ("user", None), ("supervisor", "cau_process"), ("agent", "cau_process"), ("user", None), ("agent", "cau_process"),
+            ("user", None), ("supervisor", "cau_process"), ("agent", "cau_process"), ("supervisor", None),
+            ("user", None), ("supervisor", "cau_process"), ("agent", "cau_process"),
             ("supervisor", "skku_robot"), ("agent", "skku_robot"), ("agent", "supervisor"), ("supervisor", None)])
-        self.assertEqual((state["lines"][1]["text"], state["lines"][5]["text"]), ("공정조건", "슬롯 3개를 부탁드립니다."))
-        self.assertIn("슬롯 3개", state["lines"][6]["text"])
-        self.assertEqual(state["lines"][6]["via"], "Kafka")
+        self.assertEqual([state["lines"][n]["text"] for n in (1, 5, 7)], ["공정조건", "AL6061입니다.", "슬롯 3개를 부탁드립니다."])
+        self.assertIn("슬롯 3개", state["lines"][8]["text"])
+        self.assertEqual(state["lines"][8]["via"], "Kafka")
 
     async def test_llm_chooses_agents_and_corrects_itself(self) -> None:
         answers = [use("ask_cau", question="AL6061 방열용 홈", material="AL6061"), use("make_gcode", slot_count=20, depth_mm=2, direction="y", step_down_mm=1.5),
-                   use("make_gcode", slot_count=5, depth_mm=2, direction="y", step_down_mm=1.5), use("judge", ok=True, seen="홈 5개가 고르게 놓임"), {"content": "방열용 홈 5개를 만들었습니다."}]
+                   use("make_gcode", slot_count=20, depth_mm=2, direction="y"), use("make_gcode", slot_count=5, depth_mm=2, direction="y"), use("judge", ok=True, seen="홈 5개가 고르게 놓임"), {"content": "방열용 홈 5개를 만들었습니다."}]
         async with desk(answers) as (work, asked):
             state = await work.say("AL6061 판재에 방열용 홈을 파줘. 깊이는 2 mm")
         self.assertEqual(called(state), ["cau_process", "skku_robot", "skku_robot"])
@@ -332,8 +341,9 @@ class LlmTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((sources(state)["slot_count"], sources(state)["depth_mm"]), ("Supervisor", "사용자"))
         # LLM은 중앙대 답과, 왜 안 되는지를 보고 다시 골랐습니다.
         results = [json.loads(item["content"]) for item in asked[-1]["messages"] if item["role"] == "tool"]
-        self.assertIn("800", results[2]["notes"][0])  # 이송을 낮춘 것도 LLM에 알립니다.
-        self.assertEqual((results[0]["values"]["spindle_speed_rpm"], results[1]["possible"], results[1]["suggestion"]), (12000, False, {"slot_count": 7}))
+        self.assertIn("회당 절입 1.5 mm은 사용자의 말에도 중앙대 답에도 없습니다", results[1]["error"])
+        self.assertIn("800", results[3]["notes"][0])  # 이송을 낮춘 것도 LLM에 알립니다.
+        self.assertEqual((results[0]["values"]["spindle_speed_rpm"], results[2]["possible"], results[2]["suggestion"]), (12000, False, {"slot_count": 7}))
         self.assertEqual((asked[0]["authorization"], asked[0]["model"]), ("Bearer test-key", "test-model"))
         self.assertNotIn("test-key", json.dumps(state))
 

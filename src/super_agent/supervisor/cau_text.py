@@ -1,8 +1,9 @@
-"""중앙대 원문과 대화를 본 Supervisor LLM의 결정을 검증합니다."""
+"""자율 작업실은 대화에서 고른 수치를 검증하고, 6단계 시나리오는 decide로 다음 절차를 결정합니다."""
 
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Literal
 from unicodedata import normalize
 
@@ -18,6 +19,37 @@ Condition = Literal["spindle_speed_rpm", "feed_rate_mm_min", "tool_diameter_mm",
 LABELS = {RPM: "회전수(rpm)", FEED: "이송속도(mm/min)", TOOL: "엔드밀 지름(mm)", STEP: "회당 절입 깊이(mm)"}
 UNITS = {RPM: ("rpm", "r/min", "rev/min", "회/분"), FEED: ("mm/min", "mm/분"),
          TOOL: ("mm", "밀리미터"), STEP: ("mm", "mm/pass", "mm/패스", "밀리미터")}
+
+
+# 자율 작업실은 Supervisor가 선택한 값만 최신 중앙대 답변에서 대조합니다.
+NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+QUESTION_FIELDS = {
+    RPM: r"회전수|스핀들|rpm", FEED: r"이송|mm\s*/\s*(?:min|분)",
+    TOOL: r"엔드밀|공구\s*(?:지름|직경)|지름|직경", STEP: r"절입|패스당|한\s*번에|step_down",
+}
+
+
+def is_follow_up(text: str) -> bool:
+    """모델이 없는 경우에도 질문이나 별도 기관 호출 요청을 조건으로 전달하지 않습니다."""
+    return not re.search(r"[?？]|어째서|왜|(?:SKKU|성균관대|UNIST|유니스트|G[- ]?(?:코드|code)).*(?:불러|호출|전송|보내|생성|만들)", text, re.I)
+
+
+def numeric_reply(question: str, reply: str) -> dict[str, float]:
+    """단위가 없는 숫자는 한 항목만 물었던 바로 다음 답에서만 인정합니다."""
+    if not question.rstrip().endswith(("?", "주세요.")) or not re.fullmatch(NUMBER, reply.strip()):
+        return {}
+    fields = [key for key, pattern in QUESTION_FIELDS.items() if re.search(pattern, question, re.I)]
+    return {fields[0]: float(reply.replace(",", ""))} if len(fields) == 1 else {}
+
+
+def stated(answer: str, field: Condition, value: float) -> bool:
+    """숫자의 일부, 다른 단위, 부호가 다른 값은 근거로 인정하지 않습니다."""
+    text = normalize("NFKC", answer).casefold()
+    units = "|".join(re.escape(u).replace("/", r"\s*/\s*") for u in UNITS[field])
+    for match in re.finditer(rf"(?<![\d.+\-−])(?<!\d,)({NUMBER})\s*(?:{units})(?![a-z]|\s*/)", text):
+        if float(match[1].replace(",", "")) == value:
+            return True
+    return False
 
 
 def text_only(plan: ProcessPlanArtifact) -> bool:
