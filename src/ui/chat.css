@@ -48,12 +48,13 @@
 .chat-error .chat-byline strong:last-child{color:#a43e23}
 .chat-metrics{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
 .chat-metrics span{border-radius:5px;border:1px solid #cad8df;background:#fff9;color:#224f59;padding:3px 7px;line-height:1.55;font-size:12px;font-variant-numeric:tabular-nums}
-.chat-wait{display:inline-flex;gap:6px;align-items:center;height:1.6em;margin:0 4px;vertical-align:bottom}
+/* 말이 있으면 그 아랫줄에 놓습니다. 문장 길이에 따라 자리가 바뀌지 않습니다. */
+.chat-wait{display:flex;gap:6px;align-items:center;height:1.6em;margin:0 4px}
 /* Windows의 애니메이션 효과를 꺼 두면 브라우저가 화면의 움직임을 모두 멈춥니다. 기다린다는 뜻이 담긴 점은 그때도 물결칩니다. */
 .chat-wait i{width:8px;height:8px;border-radius:50%;background:#278575;animation:wave 1.2s infinite ease-in-out!important}
 .chat-wait i:nth-child(2){animation-delay:.18s!important}
 .chat-wait i:nth-child(3){animation-delay:.36s!important}
-@keyframes wave{0%,60%,100%{transform:translateY(3px);opacity:.35}30%{transform:translateY(-6px);opacity:1}}
+@keyframes wave{0%,60%,100%{transform:translateY(2px);opacity:.35}30%{transform:translateY(-4px);opacity:1}}
 .by-llm{position:relative}
 .by-llm:after{content:"✦";position:absolute;top:-8px;right:-7px;width:18px;height:18px;display:grid;place-items:center;border-radius:50%;border:1px solid #cde3dc;background:#fff;color:#1d8a76;font-size:10px;line-height:1}
 #chat-foot{justify-content:center;gap:8px;min-height:42px;padding:6px 10px;text-align:center;font-size:11px;color:var(--muted)}
