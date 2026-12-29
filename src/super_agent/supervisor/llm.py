@@ -38,6 +38,8 @@ class Llm:
         self.address = config.supervisor_agent_url or ADDRESSES.get(provider, "")
         self.key = config.keys[provider].get_secret_value() if config.work_llm_enabled and provider in config.keys else ""
         self.options = config.supervisor_agent_kwargs
+        # 답의 최대 길이를 정하지 않으면 OpenRouter가 요청마다 큰 금액을 미리 잡아 두어, 잔액이 남아 있어도 거절(402)할 수 있습니다.
+        self.limit = {"max_tokens": 4000} if provider == "openrouter" else {}
         self.sees = True  # 그림을 받지 못하는 모델이면 agent.py가 False로 바꿉니다.
         self.client: httpx.AsyncClient | None = None  # Windows에서는 만드는 데 오래 걸려, 한 번 만들어 계속 씁니다.
 
@@ -47,7 +49,7 @@ class Llm:
 
     async def ask(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
         """LLM의 답 하나. tool_calls가 있으면 부를 도구, 없으면 content가 사용자에게 할 말입니다."""
-        body = {"model": self.model, "messages": messages, "tools": tools, **self.options}
+        body = {"model": self.model, "messages": messages, "tools": tools, **self.limit, **self.options}
         if len(tools) == 1 and self.model not in self.unforced:
             body["tool_choice"] = {"type": "function", "function": {"name": tools[0]["function"]["name"]}}
         try:

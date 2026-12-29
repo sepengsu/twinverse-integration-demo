@@ -47,7 +47,8 @@ def read_wishes(text: str) -> dict[str, Any]:
                 break
     if "slot_count" in found:
         found["slot_count"] = int(found["slot_count"])
-    if way := re.search(r"(가로|좌우|옆으로)|(세로|앞뒤)", text):
+    # "구멍 앞뒤로 하나씩"은 홈의 방향이 아니라 놓을 자리입니다.
+    if way := re.search(r"(?<!구멍 )(?:(가로|좌우|옆으로)|(세로|앞뒤))(?!\S*\s+(?:\S+\s+)?\S*씩)", text):
         found["direction"] = "y" if way.group(1) else "x"
     return found
 
@@ -77,9 +78,9 @@ def next_step(work: Work, text: str) -> tuple[str, dict[str, Any]] | str:
         return f"G-code를 만들지 못했습니다. {made['error']}"
     if made["possible"]:
         return work.summary()
-    fix = made["suggestion"]
+    fix, why = made["suggestion"], made["message"].rstrip(".")
     if not fix:
-        return f"{made['message']}. 조건을 줄여 주세요."
+        return f"{why}. 조건을 줄여 주세요."
     if any(key in work.wishes for key in fix):
-        return f"{made['message']}. 이 값으로 진행할까요?"
+        return f"{why}. 이 값으로 진행할까요?"
     return "make_gcode", {**DEFAULTS, **work.wishes, **fix}

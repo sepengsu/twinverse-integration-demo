@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -13,7 +14,6 @@ from super_agent.supervisor.cau_text import FEED, RPM, STEP, TOOL, decide
 from super_agent.supervisor.llm import Llm, LlmError
 from tests.test_kafka_transport import mixed_site
 from tests.test_path_execution import SMALL, visit
-from tests.test_slots import positions
 from tests.test_work import called, desk, latest, sources, use
 
 
@@ -22,6 +22,16 @@ VALUES = {TOOL: 6, RPM: 4500, FEED: 420, STEP: .25}
 QUOTES = {TOOL: "6 mm", RPM: "4,500 rpm", FEED: "420 mm/min", STEP: "0.25 mm"}
 LLM = {"supervisor_agent_url": "http://127.0.0.1:1", "keys": {"openrouter": "test-key"},
        "work_llm_enabled": True, "supervisor_agent_model": "openrouter:test"}
+
+
+def positions(text: str) -> list[tuple[float, float, float]]:
+    """G-code를 UNIST처럼 읽습니다. 적지 않은 축은 앞의 값을 이어 씁니다."""
+    at, found = {}, []
+    for line in text.splitlines():
+        if line.startswith("G01"):
+            at.update({name: float(value) for name, value in re.findall(r"([XYZ])(-?[\d.]+)", line)})
+            found.append((at["X"], at["Y"], at["Z"]))
+    return found
 
 
 def evidence(key, value=None, quote=None, source="cau"):
@@ -106,6 +116,8 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({k: state["plan"]["input"][k] for k in VALUES}, VALUES)
             self.assertEqual({z for _, _, z in positions(state["plan"]["gcode"]) if z < 0}, {-.25, -.5, -.75, -1})
             self.assertTrue(state["reviewed"])
+            own = [call["function"]["name"] for line in asked[2]["messages"] for call in line.get("tool_calls") or []]
+            self.assertEqual(own, ["ask_cau", "make_gcode"])  # 맡긴 기록이 없으면 모델이 같은 일을 또 시킵니다.
 
     async def test_choice_resumes_locally_and_prevents_parallel_calculation(self):
         raw = "생산성은 6,000 rpm, 500 mm/min이고 품질은 4,500 rpm, 420 mm/min입니다. 6 mm 엔드밀, 회당 0.25 mm."
@@ -174,6 +186,13 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
             job = state["plan"]["input"]
             self.assertEqual((job[TOOL], job[RPM], job[FEED], job[STEP]), (8, 4500, 420, .2))
             self.assertEqual(sources(state)[RPM], "사용자")
+
+    async def test_model_explains_when_skku_cannot_make_it(self):
+        replies = [use("ask_cau", question="추천"), apply(message="길이 120 mm로 부탁드립니다."), {"content": "105 mm까지 됩니다. 바꿀까요?"}]
+        async with desk(replies, cau_ask=lambda **kw: ANSWER) as (work, _):
+            state = await work.say("6 mm 엔드밀로 좌우로 슬롯 1개, 길이 120 mm")
+            self.assertFalse(state["plan"]["possible"])
+            self.assertEqual((state["lines"][-1]["text"], state["lines"][-1]["by"]), ("105 mm까지 됩니다. 바꿀까요?", "LLM"))
 
     async def test_explanation_does_not_start_computation(self):
         replies = [use("ask_cau", question="추천 이유"), use("decide_cau", action="inform")]

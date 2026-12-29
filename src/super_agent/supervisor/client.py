@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_shared.config import UnistSiteConfig
 from agent_shared.process_contracts import ProcessPlanArtifact
 from agent_shared.task_contracts import TaskExecutionRequest, TaskResultArtifact, check_request
-from skku.surface_path import SurfacePathArtifact
+from skku.contracts import SurfacePathArtifact
 from super_agent.supervisor import cau_text
 from super_agent.supervisor.llm import Llm
 from super_agent.supervisor.requests import (

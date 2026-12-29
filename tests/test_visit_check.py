@@ -22,10 +22,8 @@ def metadata(name):
 
 class CheckTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.config = load_config("config/unist_visit.yaml", "site.env.example")
+        self.config = load_config("config/unist_visit.yaml", "site.env.example", site_mode="aws")
         self.config.kafka.bootstrap_servers = "test.invalid:9092"
-        self.config.agents["cau_process"].transport = "kafka"
-        self.config.agents["unist_task"].transport = "kafka"
         self.endpoint = AgentRegistration.from_agent_config("unist_task", self.config.agents["unist_task"]).endpoint
 
     async def test_missing_topic_never_created_or_pinged(self):
@@ -44,10 +42,11 @@ class CheckTests(unittest.IsolatedAsyncioTestCase):
             ping.assert_not_called()
 
     async def test_remote_cau_does_not_need_a_demo_backend(self):
-        topics = [self.config.agents[k].request_topic(k) for k in ("cau_process", "unist_task")]
+        topics = [self.config.agents[k].request_topic(k) for k in ("cau_process", "skku_robot", "unist_task")]
         topics.append(self.config.kafka.reply_topic)
         agents = {
             "cau_process": peer_status("cau_process", {"health": {"status": "ok"}, "latency_ms": 1}),
+            "skku_robot": {"online": True},
             "unist_task": {"online": True, "unity_ready": False},
         }
         with patch("super_agent.site.check.inspect_topics", return_value=[topic_status(t, metadata(t)) for t in topics]), \
@@ -57,6 +56,13 @@ class CheckTests(unittest.IsolatedAsyncioTestCase):
                 report = await check(self.config, True)
                 self.assertTrue(report["round_trip"])
                 self.assertIs(report["unity_ready"], ready)
+
+    def test_skku_ping_verifies_planning_capabilities(self):
+        health = {"status": "ok", "execution_mode": "plan_only", "capabilities": ["slot_milling"]}
+        reply = {"latency_ms": 1, "health": health}
+        self.assertFalse(peer_status("skku_robot", reply)["online"])
+        health["capabilities"].append("surface_path_planning")
+        self.assertTrue(peer_status("skku_robot", reply)["online"])
 
     def test_leader_and_isr_are_required(self):
         self.assertTrue(topic_status("a", metadata("a"))["ready"])

@@ -14,7 +14,7 @@
 
 브라우저에 보이는 [갠트리 모델](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/src/ui/models/README.md)은 G-code를 로컬에서 재생합니다. 이 모델이 움직여도 원격 Unity의 연결 상태나 실행 결과를 알 수 없습니다.
 
-## 2. 세 PC 설정과 실행 순서
+## 2. 네 PC 설정과 실행 순서
 
 ### 메인 PC
 
@@ -27,7 +27,11 @@ SUPERVISOR_MODE=scenario
 
 ### 중앙대 PC
 
-[중앙대 가이드](https://github.com/sepengsu/twinverse-integration-demo/wiki/CAU-Integration)에 따라 기존 Supervisor에 연결한 `cau_connector.py`를 실행합니다. 6단계 대화와 두 기관의 응답 점검에 필요합니다.
+[중앙대 가이드](https://github.com/sepengsu/twinverse-integration-demo/wiki/CAU-Integration)에 따라 기존 Supervisor에 연결한 `cau_connector.py`를 실행합니다. 6단계 대화와 중앙대 응답 점검에 필요합니다.
+
+### 성균관대 PC
+
+[SKKU 가이드](https://github.com/sepengsu/twinverse-integration-demo/wiki/SKKU-Integration)에 따라 별도 저장소에서 `.\demo.cmd aws skku`를 실행합니다. 메인 Supervisor는 `a2a.skku_path.request`로 표면 경로를 요청하고, 응답에서 `targets[]`를 추출해 UNIST에 전달합니다.
 
 ### UNIST PC
 
@@ -54,7 +58,7 @@ SUPERVISOR_MODE=scenario
 .\demo.cmd aws main
 ```
 
-`check`는 브로커와 토픽을 검사합니다. `ping`은 상태만 조회합니다. `round_trip=true`는 양쪽 워커가 응답했다는 뜻이고, `unity_ready=true`는 실제 Unity 실행기가 대기 중임을 나타냅니다.
+`check`는 브로커와 토픽을 검사합니다. `ping`은 상태만 조회합니다. `round_trip=true`는 세 기관의 워커가 응답했다는 뜻이고, `unity_ready=true`는 실제 Unity 실행기가 대기 중임을 나타냅니다.
 
 [대시보드](http://127.0.0.1:9000/dashboard)에서 중앙대 조건 협의 3회, SKKU 표면 경로 계산 2회를 진행합니다. 마지막 요청을 보내면 UNIST 콘솔에서 작업 번호, 원점, 좌표 범위와 조건을 확인하고 시뮬레이션을 승인하거나 거절합니다. 추가 질문이 오면 같은 단계에서 답합니다.
 
@@ -126,7 +130,7 @@ SUPERVISOR_MODE=scenario
 
 ## 4. 현장 체크리스트와 문제 해결
 
-- [ ] `check` 실패 시 세 PC의 브로커 호스트와 포트, 두 요청 토픽과 공통 응답 토픽을 대조합니다.
+- [ ] `check` 실패 시 네 PC의 브로커 호스트와 포트, 세 요청 토픽과 공통 응답 토픽을 대조합니다.
 - [ ] `round_trip=false`이면 어느 워커가 응답하지 않았는지 확인합니다. 기관별로 같은 요청을 받는 워커가 중복 실행 중인지 확인합니다.
 - [ ] `round_trip=true`이고 `unity_ready=false`이면 Unity Play, 실행기 종류, 로컬 TCP 포트와 진행 중인 작업을 확인합니다.
 - [ ] 승인 시험에서 SKKU의 최종 `path_id`가 UNIST 요청과 결과에 이어지는지 확인합니다. 거절 시험에서는 `rejected_by_operator`로 끝나고 성공으로 표시되지 않는지 확인합니다.

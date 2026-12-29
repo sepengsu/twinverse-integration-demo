@@ -21,7 +21,7 @@ from super_agent.supervisor import aarb
 from super_agent.supervisor.work_api import Workshop
 from super_agent.supervisor.client import ClientMessage, ClientSession, STAGES
 from super_agent.supervisor.workflow import SharedTaskState, WorkflowRequest
-from agent_shared.config import AppConfig
+from agent_shared.config import KAFKA_ROLES, AppConfig
 from super_agent.site.check import check as check_visit
 from super_agent.supervisor.registry import CapabilityRegistry
 from super_agent.supervisor.executor import SupervisorWorkflowExecutor
@@ -149,9 +149,9 @@ class Dashboard:
             return JSONResponse({"error": "cross_origin_request"}, status_code=403)
         if self.hub is None or not all(
             role in self.config.agents and self.config.agents[role].transport == "kafka"
-            for role in ("cau_process", "unist_task")
+            for role in KAFKA_ROLES
         ):
-            return JSONResponse({"message": "CAU와 UNIST의 Kafka 설정을 확인하세요."}, status_code=409)
+            return JSONResponse({"message": "CAU, SKKU, UNIST의 Kafka 설정을 확인하세요."}, status_code=409)
         report = await check_visit(self.config, True, self.hub)
         return JSONResponse(report, headers={"Cache-Control": "no-store"})
 

@@ -352,6 +352,7 @@ def _apply_environment_overrides(data: dict[str, Any], environment: Mapping[str,
 
 
 SiteMode = Literal["local", "aws", "configured"]
+KAFKA_ROLES = ("cau_process", "skku_robot", "unist_task")
 
 
 def _apply_site_mode(data: dict[str, Any], mode: str) -> None:
@@ -360,7 +361,7 @@ def _apply_site_mode(data: dict[str, Any], mode: str) -> None:
     if mode not in ("local", "aws"):
         raise ValueError("지원하지 않는 실행 모드입니다.")
     for role, agent in data["agents"].items():
-        remote = mode == "aws" and role in {"cau_process", "unist_task"}
+        remote = mode == "aws" and role in KAFKA_ROLES
         agent["transport"] = "kafka" if remote else "http"
     data.setdefault("unist", {})["allow_machine_run"] = False
     data["kafka_events"] = {"enabled": False}

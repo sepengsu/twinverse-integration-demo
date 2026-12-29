@@ -16,7 +16,7 @@ from agent_shared.process_contracts import (
 )
 from agent_shared.task_contracts import TaskExecutionRequest
 from skku.models import RobotTaskInput, RobotTaskRequest
-from skku.surface_path import SurfacePathArtifact, SurfacePathInput, SurfacePathRequest, SurfaceRegion
+from skku.contracts import SurfacePathArtifact, SurfacePathInput, SurfacePathRequest, SurfaceRegion
 from super_agent.supervisor.workflow import PathExecutionInput, WorkflowRequest
 
 

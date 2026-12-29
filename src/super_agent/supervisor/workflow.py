@@ -9,7 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from agent_shared.task_contracts import ExecutionMode
-from skku.surface_path import Positive, SurfaceRegion
+from skku.contracts import Positive, SurfaceRegion
 
 
 class TaskStatus(StrEnum):

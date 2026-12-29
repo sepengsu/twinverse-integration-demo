@@ -1,4 +1,4 @@
-"""대화로 일하는 Supervisor 시험. 외부 기관·LLM·AARB는 로컬 대역으로, SKKU는 HTTP로 시험합니다."""
+"""대화로 일하는 Supervisor 시험. 외부 기관·LLM·AARB는 로컬 대역으로, SKKU는 Kafka 워커로 시험합니다."""
 
 from __future__ import annotations
 
@@ -82,6 +82,8 @@ async def desk(answers: list[dict[str, Any]] | None = None, cau: dict[str, Any] 
         body = await request.json()
         if blind and pictures(body):
             return JSONResponse({"error": "No endpoints found that support image input"}, status_code=404)
+        if body["messages"][-1]["role"] == "assistant":  # Claude Sonnet 5.6이 이렇게 거절합니다.
+            return JSONResponse({"error": "The conversation must end with a user message."}, status_code=400)
         asked.append({**body, "authorization": request.headers["authorization"]})
         return JSONResponse({"choices": [{"message": {"role": "assistant", **answers.pop(0)}}]}) if answers else JSONResponse({"error": "busy"}, status_code=503)
 
@@ -145,6 +147,9 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
             "절입 깊이 0.2로 하고 슬롯 깊이는 2mm": {"step_down_mm": 0.2, "depth_mm": 2},
             "12,000 rpm에 F480, 슬롯 폭 10mm, 간격 15로": {"spindle_speed_rpm": 12000, "feed_rate_mm_min": 480, "slot_width_mm": 10, "pitch_mm": 15},
             "AL6061 판재에 방열용 홈을 파줘": {},
+            "홈을 앞뒤로 길게 2개": {"slot_count": 2, "direction": "x"},
+            "고정 구멍 앞뒤로 하나씩, 홈 2개": {"slot_count": 2},
+            "구멍을 사이에 두고 앞뒤에 홈을 하나씩": {},
         }.items():
             with self.subTest(text=text):
                 self.assertEqual(read_wishes(text), expected)

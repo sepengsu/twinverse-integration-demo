@@ -33,7 +33,7 @@ from super_agent.supervisor.workflow import (
 )
 from super_agent.supervisor.registry import AgentEndpoint, CapabilityRegistry
 from skku.models import RobotPlanArtifact
-from skku.surface_path import SurfacePathArtifact
+from skku.contracts import SurfacePathArtifact
 from super_agent.supervisor.requests import (
     MachiningConditions,
     ProcessPlanToRobotTaskTransformer,

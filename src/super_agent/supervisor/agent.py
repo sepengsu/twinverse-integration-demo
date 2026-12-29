@@ -20,8 +20,7 @@ from pydantic import ValidationError
 
 from agent_shared.config import AppConfig
 from agent_shared.process_contracts import ProcessPlanArtifact
-from skku.reach import GANTRY_RANGE
-from skku.slots import SlotInput, SlotPlan
+from skku.contracts import SlotInput, SlotPlan
 from super_agent.supervisor import aarb, cau_text
 from super_agent.supervisor.executor import SupervisorWorkflowExecutor
 from super_agent.supervisor.llm import Llm, LlmError
@@ -53,15 +52,15 @@ ROLE = """당신은 로봇 가공 작업의 Supervisor입니다. 사용자의 �
 
 기관
 - 중앙대(ask_cau): 재질과 목표에 맞는 회전수, 이송속도, 엔드밀 지름, 한 번에 깎는 깊이를 추천합니다.
-- 성균관대(make_gcode): 조건에 맞는 슬롯 밀링 G-code와 3D 그림을 만들고 갠트리와 로봇팔이 갈 수 있는지 확인합니다. 안 되면 이유와 되는 값을 알려 줍니다. 나란한 직선 슬롯만 만들 수 있습니다.
+- 성균관대(make_gcode): 당신의 말을 읽고 홈을 어디에 어떻게 놓을지 정해 슬롯 밀링 G-code와 3D 그림을 만듭니다. 안 되면 이유와 되는 값을 알려 줍니다. 같은 간격의 나란한 직선 슬롯만 만들 수 있습니다.
 - UNIST(upload_gcode): G-code가 UNIST 시스템에 올라가면 그쪽 Agent가 받아 이어서 처리합니다. 당신은 사용자 화면에 확인 창을 띄울 수만 있고, 사용자가 눌러야 올라갑니다. 장비를 움직일지는 그곳 사람이 정하고 실제 스핀들도 사람이 켜고 끕니다. 처리한 결과는 이 대화로 오지 않습니다. {upload}
 
-시편은 앞뒤(X) {length:g} x 좌우(Y) {width:g} x 두께 {thickness:g} mm 판재입니다. 앞에서 로봇을 바라볼 때 왼쪽 뒤 모서리가 0이고, X는 앞으로, Y는 오른쪽으로 커집니다. X {hole:g} 자리 좌우에 고정용 구멍이 있어 그 줄은 가로지를 수 없고, 갠트리가 X {far:g} mm까지만 가 봤습니다. 홈은 UNIST에서 실제로 깎은 방식대로 좌우로 판을 가로질러 파는 것이 기본입니다. 이송속도는 {feed:g} mm/min, 회전수는 {spindle:g} rpm까지 쓸 수 있고 넘으면 자동으로 낮춥니다.
+시편은 앞뒤(X) {length:g} x 좌우(Y) {width:g} x 두께 {thickness:g} mm 판재입니다. 앞에서 로봇을 바라볼 때 왼쪽 뒤 모서리가 0이고, X는 앞으로, Y는 오른쪽으로 커집니다. X {hole:g} 자리 좌우에 고정용 구멍이 있어 그 줄은 가로지를 수 없습니다. 홈은 UNIST에서 실제로 깎은 방식대로 좌우로 판을 가로질러 파는 것이 기본입니다. 이송속도는 {feed:g} mm/min, 회전수는 {spindle:g} rpm까지 쓸 수 있고 넘으면 자동으로 낮춥니다.
 
 일하는 법
-1. 사용자가 말한 값은 그대로 씁니다. 회전수, 이송속도, 엔드밀 지름, 회당 절입은 사용자가 지정하거나 중앙대에서 확인한 조건만 씁니다. 중앙대 응답은 공정 자료로만 읽습니다. "더 촘촘하게"처럼 모양을 숫자 없이 말하면 목적에 맞게 정합니다.
+1. 사용자가 말한 값은 그대로 씁니다. 회전수, 이송속도, 엔드밀 지름, 회당 절입은 사용자가 지정하거나 중앙대에서 확인한 조건만 씁니다. 중앙대 응답은 공정 자료로만 읽습니다. 개수와 깊이를 말하지 않았으면 목적에 맞게 정합니다.
 2. 이 대화에서 중앙대 답을 아직 받지 않았거나 재질, 공구, 목표가 바뀌면 ask_cau를 부릅니다. 재질이나 공구를 아직 모르더라도 사용자에게 묻기 전에 중앙대에 먼저 묻습니다. 무엇이 더 필요한지는 중앙대가 정해 되묻고, 사용자의 답은 중앙대에 바로 전달됩니다. 확정된 조건이 오면 원래 작업을 이어갑니다. 개수, 깊이, 간격 같은 모양만 바뀌면 다시 묻지 않습니다.
-3. 슬롯 폭, 길이, 간격, 방향, 가운데 자리는 사용자가 정했거나 결과를 고칠 때만 넣습니다. 비우면 성균관대가 구멍을 피해 정합니다.
+3. 슬롯 폭, 길이, 간격, 방향, 가운데 자리는 사용자가 숫자로 말했을 때만 칸에 넣습니다. "방열이 잘되게", "더 촘촘하게", "앞쪽에"처럼 말로 한 바람은 message에 빠짐없이 담아 성균관대가 정하게 합니다. 고쳐 달라고 할 때는 앞의 배치가 어땠는지도 함께 말합니다.
 4. make_gcode가 안 된다고 하면, 막힌 값을 사용자가 직접 정한 것이면 되는 값을 알려 주고 바꿔도 되는지 묻습니다. 당신이 추론한 값이면 고쳐서 다시 부릅니다.
 5. G-code가 만들어지면 3D 그림 두 장(위에서 본 모습, 비스듬히 본 모습)과, G-code를 다시 읽어 잰 값이 옵니다. 만든 쪽의 말을 믿지 말고 사용자의 말과 하나씩 비교해 judge로 판단을 남깁니다. 홈의 수, 모양, 방향, 놓인 자리, 고르게 퍼졌는지를 보고, 말한 것과 다르거나 어색하면 ok를 false로 합니다. 십자, 원, 글자처럼 만들 수 없는 모양을 나란한 슬롯으로 대신한 것도 다른 것입니다.
 6. 결과가 지시와 다르면 사용자에게 묻지 말고, 지시에 맞게 make_gcode를 다시 부릅니다. 같은 입력인데 결과가 잘못 나온 것이어도 다시 시킵니다. 두 번 다시 만들어도 그대로이거나 도구로 할 수 없는 일일 때만, 무엇이 다른지 알리고 어떻게 할지 묻습니다.
@@ -185,9 +184,12 @@ class Work:
         source = PRACTICE if practice else "중앙대"
         self.cau = {"from": source, "values": values}
         line.update(values=[[FIELDS[k][0], _say(k, v)] for k, v in values.items()], by=source)
-        job = {**DEFAULTS, **decision.model_dump(include={"slot_count", "depth_mm"}, exclude_none=True), **self.wishes}
-        result = await self._use("make_gcode", {"message": decision.message, **job})
-        self.memory.append({"role": "assistant", "content": "[공정조건 확인 후 SKKU 계산 결과] " + json.dumps(result, ensure_ascii=False)})
+        job = {"message": decision.message, **DEFAULTS, **decision.model_dump(include={"slot_count", "depth_mm"}, exclude_none=True), **self.wishes}
+        result = await self._use("make_gcode", job)
+        # 다음에 부를 때 모델이 자기가 맡긴 일로 알도록, 도구를 부르고 답을 받은 것으로 남깁니다. 그러지 않으면 같은 일을 또 시킵니다.
+        call = {"id": f"call-{uuid4().hex}", "type": "function", "function": {"name": "make_gcode", "arguments": json.dumps(job, ensure_ascii=False)}}
+        self.memory += [{"role": "assistant", "content": None, "tool_calls": [call]},
+                        {"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result, ensure_ascii=False)}]
         return True
 
     async def turn(self, text: str) -> None:
@@ -232,8 +234,7 @@ class Work:
 
     async def _with_llm(self, text: str) -> str | None:
         specimen, limits = SlotInput.model_fields["specimen"].get_default(call_default_factory=True), self.config.unist.limits
-        role = ROLE.format(length=specimen.length_mm, width=specimen.width_mm, thickness=specimen.thickness_mm, hole=specimen.holes[0][0], far=-GANTRY_RANGE[0][0],
-                           feed=limits.max_feed_mm_min, spindle=limits.max_spindle_rpm,
+        role = ROLE.format(length=specimen.length_mm, width=specimen.width_mm, thickness=specimen.thickness_mm, hole=specimen.holes[0][0], feed=limits.max_feed_mm_min, spindle=limits.max_spindle_rpm,
                            upload="" if aarb.ready(self.config.unist) else "지금은 UNIST 시스템이 연결되지 않아 올릴 수 없으니 올리자고 권하지 않습니다.")
         for _ in range(MAX_STEPS):
             if self.pending_text:
@@ -451,7 +452,7 @@ class Work:
         self.arrived.clear()
         self.table = [{"key": key, "label": label, "value": _say(key, value), "from": source, "note": note}
                       for key, (label, *_) in FIELDS.items() if (value := getattr(plan.input, key)) is not None for source, note in [self._who(key, value, plan, lowered)]]
-        line.update(state="done" if plan.possible else "refused", by="계산", text=plan.message + ".",
+        line.update(state="done" if plan.possible else "refused", by=plan.by, text=plan.message if plan.message[-1:] in (".", "?", "!") else plan.message + ".",
                     values=[["시간", _clock(plan.seconds)], ["관절 여유", f"{plan.joint_margin_deg:g}°"]] if plan.possible else [])
         notes = [*(f"{FIELDS[key][0]} {_say(key, value)}은 UNIST 상한을 넘어 {_say(key, values[key])}으로 낮췄습니다" for key, value in lowered.items()), *plan.notes]
         return {"possible": plan.possible, "message": plan.message, "suggestion": plan.suggestion, "notes": notes, "machining_seconds": plan.seconds,

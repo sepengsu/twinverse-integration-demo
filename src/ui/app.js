@@ -264,8 +264,9 @@ async function refreshAgents() {
   } catch (exc) { error(`에이전트 상태를 확인하지 못했습니다. ${exc.message}`); }
   finally { $("refresh").disabled = false; }
 }
+const kafkaRoles = ["cau_process", "skku_robot", "unist_task"];
 function updateSiteMode() {
-  const remote = ["cau_process", "unist_task"].every(id =>
+  const remote = kafkaRoles.every(id =>
     agents.some(row => row.id === id && row.transport === "kafka"));
   const others = agents.filter(row => row.id !== "supervisor"), kafka = remote || others.length > 0 && others.every(row => row.transport === "kafka");
   const local = others.every(row =>
@@ -274,7 +275,7 @@ function updateSiteMode() {
   mode.hidden = false;
   mode.textContent = kafka ? "통합 Kafka" : local ? "로컬 HTTP" : "사용자 설정";
   mode.dataset.remote = String(kafka);
-  mode.title = kafka ? `중앙대와 ${remote ? "UNIST" : "성균관대"}는 Kafka로 연결합니다. 종료할 때 모든 역할을 Ctrl+C로 닫으세요.`
+  mode.title = kafka ? "기관별 워커에 Kafka로 연결합니다. 종료할 때 각 PC에서 Ctrl+C로 닫으세요."
                       : local ? "모든 기관이 이 PC의 HTTP 주소를 사용합니다." : "기관별 통신 방식을 확인하세요.";
   $("visit-check").hidden = !remote;
 }
@@ -404,7 +405,7 @@ $("visit-check").onclick = async () => {
   $("utilities").hidePopover();
   const button = $("visit-check"), message = $("visit-message"), results = $("visit-results"), save = $("visit-download");
   button.disabled = save.disabled = true;
-  message.textContent = "토픽과 두 기관의 응답을 확인하고 있습니다.";
+  message.textContent = "Kafka 토픽과 CAU, SKKU, UNIST의 응답을 확인하고 있습니다.";
   results.replaceChildren();
   $("visit-status").showModal();
   const row = (name, detail, ok) => {
@@ -422,7 +423,7 @@ $("visit-check").onclick = async () => {
     if (!report.topics_ready) row("토픽 확인 필요", "서버 주소, 토픽과 리더 상태를 확인하세요.", false);
     if (!Object.values(report.settings).every(Boolean)) row("설정 확인 필요", "기관별 Kafka 및 시뮬레이션 설정을 확인하세요.", false);
     if (report.error) row("조회 오류", report.error, false);
-    for (const id of ["cau_process", "unist_task"]) {
+    for (const id of kafkaRoles) {
       const a = report.agents?.[id];
       row(names[id], !a ? "미검사" : a.online ? `응답 수신 · ${a.latency_ms} ms` : "응답 없음", a?.online);
     }
