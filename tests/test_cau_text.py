@@ -147,7 +147,7 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
             return "어떤 재질인가요?" if len(calls) == 1 else ANSWER
 
         replies = [use("ask_cau", question="추천"), use("decide_cau", action="relay"), apply(), *review()]
-        async with desk(replies, cau_ask=ask) as (work, _):
+        async with desk(replies, cau_ask=ask) as (work, asked):
             first = await work.say("슬롯 3개")
             self.assertTrue(first["lines"][-1]["needs_input"])
             self.assertIsNone(first["plan"])
@@ -157,6 +157,7 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("step_down_mm", calls[0][1])
             self.assertEqual(calls[1][1], "AL6061")
             self.assertEqual(called(final), ["cau_process", "skku_robot"])
+            self.assertIn(ANSWER, json.dumps(asked[-1]["messages"], ensure_ascii=False))  # 두 번째 답도 기억에 남습니다.
 
     async def test_no_model_or_model_failure_does_not_guess_conditions(self):
         for replies in (None, [use("ask_cau", question="추천")],

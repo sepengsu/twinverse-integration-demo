@@ -214,8 +214,8 @@ class Work:
             # "네"처럼 짧은 대답도 다른 도구가 해석하기 전에 같은 중앙대 대화로 보냅니다.
             if self.awaiting_cau:
                 reply = await self._use("ask_cau", {"question": text})
-                if not self.pending_text:
-                    self.memory.append({"role": "user", "content": "[중앙대 응답] " + json.dumps(reply, ensure_ascii=False)})
+                # 이 답이 기억에 없으면 모델이 중앙대와 성균관대에 같은 일을 또 시킵니다.
+                self.memory.append({"role": "user", "content": "[중앙대 응답] " + json.dumps(reply, ensure_ascii=False)})
                 if self.awaiting_cau:
                     return
             answer = await (self._with_llm(text) if self.llm.ready else self._with_rules(text))
