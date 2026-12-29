@@ -211,7 +211,22 @@ export class MillingScene {
     this.gantry = gantry;
     this.detail = detail;
     this.detailCamera = new THREE.PerspectiveCamera(24, 1.55, 3, 3000);
-    if (gantry) this.scene.add(gantry.model);
+    this.root = new THREE.Group();  // 시편을 기준으로 놓은 모든 것. place가 통째로 앞뒤로 옮깁니다.
+    this.root.add(this.detailCamera);
+    this.scene.add(this.root);
+    if (gantry) {
+      // 바닥은 장비 틀에 붙어 있습니다. 모델 안이라 단위가 m입니다.
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), new THREE.ShadowMaterial({opacity: .16}));
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.y = -.774;
+      floor.receiveShadow = true;
+      const grid = new THREE.GridHelper(16, 160, 0x698ba3, 0x698ba3);
+      grid.material.transparent = true;
+      grid.material.opacity = .065;
+      grid.position.y = floor.position.y + .001;
+      gantry.Frame.add(floor, grid);
+      this.root.add(gantry.model);
+    }
     this.camera = new THREE.PerspectiveCamera(24, 1, 3, 20000);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     Object.assign(this.controls, {enableDamping: true, maxPolarAngle: Math.PI * 0.49, minDistance: 80, maxDistance: 13000});
@@ -305,8 +320,9 @@ export class MillingScene {
 
   /** 가공 조건이 바뀌어도 장비는 재사용하고 시편과 경로만 교체합니다. */
   show(specimen, plan) {
+    this.root.position.z = 0;
     if (this.stage) {
-      this.scene.remove(this.stage);
+      this.root.remove(this.stage);
       this.stage.traverse(part => { part.geometry?.dispose(); for (const item of [part.material].flat()) { item?.map?.dispose(); item?.dispose(); } });
     }
     const {length_mm: length, width_mm: width} = specimen;
@@ -315,18 +331,7 @@ export class MillingScene {
     this.plate = new Plate(specimen);
     stage.add(this.plate);
 
-    if (this.gantry) {
-      this.gantry.mount(specimen);
-      const floor = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000), new THREE.ShadowMaterial({opacity: .16}));
-      floor.rotation.x = -Math.PI / 2;
-      floor.position.y = this.gantry.floor;
-      floor.receiveShadow = true;
-      const grid = new THREE.GridHelper(16000, 160, 0x698ba3, 0x698ba3);
-      grid.material.transparent = true;
-      grid.material.opacity = .065;
-      grid.position.y = floor.position.y + 1;
-      stage.add(floor, grid);
-    }
+    this.gantry?.mount(specimen);
     const axes = new THREE.Group();
     stage.add(axes);
     const origin = new THREE.Mesh(new THREE.SphereGeometry(1.7, 24, 16), new THREE.MeshBasicMaterial({color: 0xffa51f, depthTest: false}));
@@ -375,7 +380,7 @@ export class MillingScene {
       }
       stage.add(path, sizes);
     }
-    this.scene.add(stage);
+    this.root.add(stage);
     this.next = 0;
     this.rate = Math.max(1, Math.round(this.duration / 16));
     this.look(this.side);
@@ -393,7 +398,13 @@ export class MillingScene {
     if (leg) this.tool.position.lerpVectors(leg.from, leg.to, leg.takes ? Math.min(1, (this.time - leg.start) / leg.takes) : 1);
     else this.tool.position.copy(at(this.size.length * .20, this.size.width * .5, 12));
     if (this.gantry) this.hasPose = this.gantry.move(this.tool.position);
+    this.place();
     this.onTime(this);
+  }
+
+  /** 장비를 볼 때는 실제처럼 틀이 서 있고 테이블, 바이스, 시편이 함께 앞뒤로 움직입니다. 시편을 가까이 볼 때는 시편을 화면에 붙들어 둡니다. */
+  place() {
+    this.root.position.z = this.gantry && (this.side === "전체" || this.side === "로봇") ? -this.tool.position.z : 0;
   }
 
   /** Supervisor에게 보여 줄 그림 두 장. 다 깎은 뒤의 모습을 위에서와 비스듬히 찍고, 보던 화면으로 되돌립니다. */
@@ -441,6 +452,7 @@ export class MillingScene {
   look(name, whole = false) {
     this.dirty = true;
     this.side = name;
+    this.place();
     const full = name === "전체", robot = name === "로봇";
     const playingArea = this.duration > 0 && !whole;
     if (this.detail) this.detail.hidden = !(playingArea && (full || robot));
