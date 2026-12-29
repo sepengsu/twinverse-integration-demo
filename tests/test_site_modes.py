@@ -29,19 +29,20 @@ class SiteModeTests(unittest.TestCase):
                     patch.object(run_stack, "_start_python_module") as start:
                 start.return_value.process.poll.side_effect = KeyboardInterrupt
                 self.assertEqual(run.main(["main", "--no-browser", *argv]), 0)
-                self.assertEqual([c.args[1] for c in start.call_args_list], ["skku.app", "super_agent.supervisor.app"])
+                modules = [] if mode == "aws" else ["super_agent.site.local_skku"]
+                self.assertEqual([c.args[1] for c in start.call_args_list], [*modules, "super_agent.supervisor.app"])
                 self.assertEqual(check.await_count, int(mode == "aws"))
                 child = start.call_args
                 with patch.dict(os.environ, child.args[2], clear=True):
                     cfg = load_config(**child.kwargs)
                 self.assertFalse(cfg.kafka_events.enabled or cfg.unist.allow_machine_run)
-                self.assertEqual(cfg.agents["skku_robot"].transport, "http")
                 if mode == "aws":
                     self.assertEqual(cfg.kafka.bootstrap_servers, "broker.invalid:9092")
-                    for key in ("cau_process", "unist_task"):
+                    for key in ("cau_process", "skku_robot", "unist_task"):
                         self.assertEqual(cfg.agents[key].transport, "kafka")
                 else:
                     self.assertEqual(set(cfg.agents), {"skku_robot"})
+                    self.assertEqual(cfg.agents["skku_robot"].transport, "http")
                     self.assertEqual(cfg.kafka.bootstrap_servers, "")
 
     def test_missing_broker_or_topics_prevents_start(self):

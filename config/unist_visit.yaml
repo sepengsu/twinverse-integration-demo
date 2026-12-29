@@ -1,4 +1,4 @@
-# 메인 PC의 기관별 A2A 설정입니다. aws main에서는 CAU와 UNIST에 Kafka를 사용합니다.
+# aws main에서는 CAU, SKKU, UNIST 세 워커를 Kafka로 호출합니다.
 environment: development
 
 supervisor:

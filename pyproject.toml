@@ -11,6 +11,7 @@ dependencies = [
     "pydantic>=2.12,<3",
     "python-dotenv>=1.2,<2",
     "pyyaml>=6.0,<7",
+    "skku-alchemist-gcode-generator==0.1.0",
     "uvicorn>=0.30,<1",
 ]
 
@@ -24,5 +25,8 @@ build-backend = "uv_build"
 [tool.uv]
 package = true
 
+[tool.uv.sources]
+skku-alchemist-gcode-generator = { git = "https://github.com/sepengsu/skku-alchemist-gcode-generator.git", rev = "931aa1c4bc4d6461604e49bba16e8ece42805038" }
+
 [tool.uv.build-backend]
-module-name = ["agent_shared", "skku", "ui", "super_agent"]
+module-name = ["agent_shared", "ui", "super_agent"]

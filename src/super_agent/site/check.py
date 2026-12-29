@@ -1,4 +1,4 @@
-"""Kafka 세 토픽과 에이전트 상태만 점검합니다. 작업을 제출하거나 토픽을 수정하지 않습니다."""
+"""Kafka 요청·응답 토픽과 워커 상태를 조회합니다. 작업을 제출하거나 토픽을 수정하지 않습니다."""
 
 from __future__ import annotations
 
@@ -15,12 +15,12 @@ from typing import Any
 
 from aiokafka.admin import AIOKafkaAdminClient
 
-from agent_shared.config import AppConfig, load_config
+from agent_shared.config import KAFKA_ROLES, AppConfig, load_config
 from super_agent.supervisor.kafka_a2a_client import KafkaRequestReply
 from super_agent.supervisor.registry import AgentRegistration
 
 
-ROLES = ("cau_process", "unist_task")
+ROLES = KAFKA_ROLES
 
 
 def topic_status(name: str, metadata: dict[str, Any] | None) -> dict[str, Any]:
@@ -40,7 +40,7 @@ async def inspect_topics(config: AppConfig) -> list[dict[str, Any]]:
     try:
         await admin.start()
         # 이름을 지정한 조회는 일부 브로커에서 없는 토픽을 자동 생성합니다.
-        # 전체 메타데이터에서 세 이름만 선택하고 다른 과제의 정보는 기록하지 않습니다.
+        # 전체 메타데이터에서 필요한 토픽만 선택하고 다른 과제의 정보는 기록하지 않습니다.
         rows = {r["topic"]: r for r in await admin.describe_topics() if r["topic"] in names}
         return [topic_status(name, rows.get(name)) for name in names]
     finally:
@@ -50,7 +50,11 @@ async def inspect_topics(config: AppConfig) -> list[dict[str, Any]]:
 def peer_status(role: str, reply: dict[str, Any]) -> dict[str, Any]:
     h = reply.get("health") or {}
     status = {"online": h.get("status") == "ok", "latency_ms": reply["latency_ms"]}
-    if role == "cau_process":
+    if role == "skku_robot":
+        capabilities = set(h.get("capabilities") or ())
+        ready = h.get("execution_mode") == "plan_only" and {"slot_milling", "surface_path_planning"} <= capabilities
+        return {**status, "online": status["online"] and ready, "capabilities": sorted(capabilities)}
+    if role != "unist_task":
         return status
     unity = h.get("unity") or {}
     pose = unity.get("idle_pose") or {}
@@ -96,7 +100,9 @@ async def check(config: AppConfig, ping: bool, shared: KafkaRequestReply | None 
     try:
         async with asyncio.timeout(25):
             topics = report["topics"] = await inspect_topics(config)
-        report["topics_ready"] = len({t["name"] for t in topics}) == 3 and all(t["ready"] for t in topics)
+        expected = {config.agents[role].request_topic(role) for role in ROLES} | {config.kafka.reply_topic}
+        report["topics_ready"] = (len(expected) == len(ROLES) + 1 and {t["name"] for t in topics} == expected
+                                  and all(t["ready"] for t in topics))
         if ping and report["topics_ready"] and all(report["settings"].values()):
             async with asyncio.timeout(25):
                 agents = report["agents"] = await ping_agents(config, shared)
@@ -112,7 +118,7 @@ def main() -> int:
     parser.add_argument("--aws", action="store_true", required=True, help="이번 점검에 한해 Kafka 접속 허용")
     parser.add_argument("--env-file", default="site.env")
     parser.add_argument("--config", default="config/unist_visit.yaml")
-    parser.add_argument("--ping", action="store_true", help="두 기관에 상태 조회만 전송하고 응답과 Unity 대기를 구분합니다.")
+    parser.add_argument("--ping", action="store_true", help="세 기관에 상태 조회만 전송하고 응답과 Unity 대기를 구분합니다.")
     parser.add_argument("--output", type=Path, help="주소와 세션 정보를 제외한 새 JSON 기록")
     args = parser.parse_args()
     logging.disable(logging.CRITICAL)

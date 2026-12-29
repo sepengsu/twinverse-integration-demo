@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from agent_shared.config import AppConfig
 from agent_shared.process_contracts import ProcessPlanArtifact
-from skku.slots import SlotInput, SlotPlan
+from skku.contracts import SlotInput, SlotPlan
 from super_agent.supervisor import cau_text
 from super_agent.supervisor.executor import SupervisorWorkflowExecutor
 from super_agent.supervisor.llm import Llm, LlmError

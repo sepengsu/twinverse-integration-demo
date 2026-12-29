@@ -1,14 +1,15 @@
 # Twinverse 통합 데모
 
-`jaewon-integration`에서는 **메인 PC에서 Supervisor와 SKKU**를 실행합니다. 중앙대와 UNIST의 에이전트는 각 기관 PC에서 실행하며, 이 브랜치에는 두 기관의 서버가 포함되어 있지 않습니다.
+`jaewon-integration`의 AWS 모드에서는 **메인 PC가 Supervisor, Client, 대시보드를 제공**합니다. CAU, SKKU, UNIST가 각각 별도 PC에서 A2A 워커를 실행하고 같은 AWS Kafka 브로커를 사용합니다.
 
 | 담당 | 통신과 역할 | 안내 |
 | --- | --- | --- |
-| 메인 PC | Supervisor가 대화를 관리하고 로컬 SKKU에 A2A HTTP로 경로와 G-code 생성을 요청합니다. | [실행 방법](#통합-대시보드-시작) · [체크리스트](#업데이트-체크리스트) |
+| 메인 PC | 대화를 관리하고 세 기관에 요청을 보내 결과를 검토합니다. | [실행 방법](#통합-대시보드-시작) · [체크리스트](#업데이트-체크리스트) |
 | 중앙대 | Kafka에서 `process_planning` 요청을 받아 기존 Supervisor의 추가 질문 또는 확정 조건을 돌려줍니다. | [CAU Wiki](https://github.com/sepengsu/twinverse-integration-demo/wiki/CAU-Integration) · [저장소 문서](wiki/CAU-Integration.md) |
+| 성균관대 | `slot_milling` 또는 `surface_path_planning`으로 요청받은 G-code와 경로점을 반환합니다. | [SKKU 저장소](https://github.com/sepengsu/skku-alchemist-gcode-generator) · [SKKU Wiki](https://github.com/sepengsu/twinverse-integration-demo/wiki/SKKU-Integration) · [저장소 문서](wiki/SKKU-Integration.md) |
 | UNIST | Kafka에서 `task_execution` 요청의 경로점을 받아 작업자 승인 후 Unity 시뮬레이션 결과를 돌려줍니다. | [UNIST Wiki](https://github.com/sepengsu/twinverse-integration-demo/wiki/UNIST-Integration) · [저장소 문서](wiki/UNIST-Integration.md) |
 
-**G-code를 어디까지 전달하나요?** 자율 작업실에서 SKKU가 생성한 `.nc`는 대시보드에서 검토·저장하며, 설정에 따라 AARB에 수동 등록할 수 있습니다. 6단계 시나리오에서 UNIST로 전송하는 데이터는 표면 경로점 `targets[]`입니다. 슬롯 G-code의 Kafka 자동 전송은 아직 구현되지 않았습니다.
+**G-code를 어디까지 전달하나요?** 자율 작업실에서 SKKU가 생성한 `.nc`는 대시보드에서 검토·저장하며, 설정에 따라 AARB에 수동 등록할 수 있습니다. 6단계 시나리오에서 UNIST로 전송하는 데이터는 표면 경로점 `targets[]`입니다. 슬롯 G-code는 SKKU에서 메인까지 Kafka로 전달됩니다. UNIST로의 자동 파일 전송은 아직 구현되지 않았습니다.
 
 ## 업데이트 체크리스트
 
@@ -18,13 +19,13 @@
 
 - [x] **대화** — 텍스트·음성 입력, 채팅 이력, 통신 중인 에이전트 강조, 프로젝트에 저장한 [Supervisor 및 기관 아이콘](src/ui/icon/README.md).
 - [x] **중앙대** — 기존 구조화 응답과 일반 문자열을 지원합니다. 메인 Supervisor LLM이 원문과 대화를 읽고, 모호한 조건을 확인하는 동안 SKKU 호출을 보류합니다.
-- [x] **SKKU** — 공정조건과 `step_down_mm`을 반영한 슬롯 경로 생성, 시험용·가공용 G-code 분리.
+- [x] **SKKU** — 독립 저장소에서 실행하는 Kafka 워커, 공정조건과 `step_down_mm`을 반영한 슬롯 경로 생성, 시험용·가공용 G-code 분리.
 - [x] **3D 미리보기** — [UNIST 갠트리 모델](src/ui/models/README.md)로 G-code 재생, 전체·로봇·가공·위·옆 시점 지원.
 - [x] **UNIST 요청** — 6단계 시나리오의 최종 경로를 `task_execution`으로 전달하고 `task_result` 수신.
 
 ### 현장 점검
 
-- [ ] **공통** — 세 PC의 브로커 설정을 맞추고 각 기관 워커를 하나씩 시작합니다. 메인 PC에서 `aws check`와 `aws ping`으로 토픽, `round_trip`, `unity_ready`를 확인합니다.
+- [ ] **공통** — 네 PC의 브로커 설정을 맞추고 각 기관 워커를 하나씩 시작합니다. 메인 PC에서 `aws check`와 `aws ping`으로 토픽, `round_trip`, `unity_ready`를 확인합니다.
 - [ ] **중앙대** — 실제 Supervisor가 추가 질문을 한 뒤 앞선 입력을 유지하는지 확인합니다. 최종 회전수·이송속도·회당 절입을 대시보드의 **가공 조건**과 대조합니다.
 - [ ] **SKKU** — 사용자 지정값과 상한 적용 여부를 확인하고, 최종 절입 깊이를 생성된 G-code의 Z 단계와 비교합니다.
 - [ ] **UNIST** — Unity에서 승인·거절을 각각 시험하고 경로의 `path_id`가 요청과 결과에서 같은지 확인합니다.
@@ -37,11 +38,11 @@
 
 ## 통합 대시보드 시작
 
-Python 3.12와 uv를 준비하고 PowerShell에서 저장소 루트를 엽니다. **메인 PC만으로 확인**하려면 `.\demo.cmd setup` 이후 `.\demo.cmd local`을 실행하고 슬롯 예시를 선택하세요. **세 PC를 AWS Kafka로 연결**할 때는 아래 순서로 진행합니다.
+Git, Python 3.12와 uv를 준비하고 PowerShell에서 저장소 루트를 엽니다. **메인 PC만으로 확인**하려면 `.\demo.cmd setup` 이후 `.\demo.cmd local`을 실행하고 슬롯 예시를 선택하세요. **네 PC를 AWS Kafka로 연결**할 때는 아래 순서로 진행합니다.
 
 1. PowerShell에서 `.\demo.cmd setup`을 실행하고 생성된 `site.env`의 `KAFKA_BOOTSTRAP_SERVERS`에 공통 브로커의 `호스트:포트`를 입력합니다. 중앙대가 문자열을 반환하면 [메인 Supervisor LLM 설정](#메인-supervisor-llm-설정)도 적용합니다.
-2. CAU와 UNIST PC에서 각각 하나의 워커를 실행합니다. 요청 토픽은 `a2a.cau_process.request`, `a2a.unist_task.request`이며 응답은 둘 다 `a2a.supervisor.reply`로 보냅니다. SKKU는 메인 PC에서 HTTP로 연결됩니다.
-3. `.\demo.cmd aws check`로 브로커와 세 토픽을 확인합니다. `.\demo.cmd aws ping`의 `round_trip`은 두 워커의 응답 여부입니다. `unity_ready`는 UNIST가 보고한 트윈의 연결과 대기 상태입니다. CAU의 내부 구현은 검사하지 않습니다.
+2. CAU, [SKKU](https://github.com/sepengsu/skku-alchemist-gcode-generator), UNIST PC에서 각각 워커 하나를 실행합니다. 성균관대는 별도 저장소에서 `.\demo.cmd setup` 후 `site.env`를 설정하고 `.\demo.cmd aws skku`를 실행합니다. 요청 토픽은 `a2a.cau_process.request`, `a2a.skku_path.request`, `a2a.unist_task.request`입니다. 공통 응답 토픽은 `a2a.supervisor.reply`입니다.
+3. `.\demo.cmd aws check`로 브로커와 네 토픽을 확인합니다. `.\demo.cmd aws ping`의 `round_trip`은 세 워커의 응답 여부입니다. `unity_ready`는 UNIST가 보고한 트윈의 연결과 대기 상태입니다. CAU의 내부 구현은 검사하지 않습니다.
 4. `.\demo.cmd aws main`을 실행하면 [통합 대시보드](http://127.0.0.1:9000/dashboard)가 열립니다. 대화 방식은 서버에서 정합니다.
 
 ## 서버에서 대화 방식 지정
@@ -168,22 +169,26 @@ OPENROUTER_API_KEY=<메인 PC의 OpenRouter 키>
 
 | 명령 | 메인 PC에서 시작하는 프로세스 | 접속 화면 |
 | --- | --- | --- |
-| `.\demo.cmd aws main` | Supervisor, SKKU | [통합 대시보드](http://127.0.0.1:9000/dashboard) |
+| `.\demo.cmd aws main` | Supervisor | [통합 대시보드](http://127.0.0.1:9000/dashboard) |
 | `.\demo.cmd local` | Supervisor, SKKU | [로컬 대시보드](http://127.0.0.1:9000/dashboard) |
 
-두 명령 모두 `--no-browser`를 붙일 수 있습니다. 종료할 때는 PowerShell에서 Ctrl+C를 누릅니다. 인자 없는 `.\demo.cmd`는 로컬 모드입니다. 로컬에서 CAU와 UNIST는 실행하지 않으며 6단계 대화에는 두 원격 워커가 필요합니다.
+두 명령 모두 `--no-browser`를 붙일 수 있습니다. 종료할 때는 PowerShell에서 Ctrl+C를 누릅니다. 인자 없는 `.\demo.cmd`는 로컬 모드입니다. 로컬에서 CAU와 UNIST는 실행하지 않으며 6단계 대화에는 세 원격 워커가 필요합니다.
 
-- [분산 구성](config/unist_visit.yaml)에서 원격 워커의 토픽과 장비 작업 범위를 지정합니다. 세 기관이 같은 Kafka 브로커에 연결되어 있어야 합니다. `aws check`와 `aws ping`은 토픽을 생성하거나 작업을 실행하지 않습니다. 종료 코드 1은 설정·브로커·토픽, 2는 원격 응답, 3은 UNIST 트윈 준비 상태를 확인하라는 뜻입니다.
+- [분산 구성](config/unist_visit.yaml)에서 원격 워커의 토픽과 장비 작업 범위를 지정합니다. 메인과 세 기관이 같은 Kafka 브로커에 연결되어 있어야 합니다. `aws check`와 `aws ping`은 토픽을 생성하거나 작업을 실행하지 않습니다. 종료 코드 1은 설정·브로커·토픽, 2는 원격 응답, 3은 UNIST 트윈 준비 상태를 확인하라는 뜻입니다.
 - [로컬 구성](config/agents.yaml)에서 SKKU의 기능과 Twinverse MCP 주소를 설정합니다. `surface_path_planning`과 `slot_milling`은 MCP 없이 계산할 수 있습니다. `robot_path_planning`, `robot_state_query`, `path_validation`에는 Twinverse MCP가 필요합니다.
 - [Supervisor](src/super_agent/README.md)는 요청 ID와 응답을 대조하고 이전 단계의 결과를 다음 기관의 입력으로 변환합니다. A2A 메시지와 작업은 [Kafka 봉투](src/agent_shared/kafka_contracts.py)에 담깁니다. 경로 생성은 SKKU가, 트윈 실행과 승인은 UNIST가 담당합니다.
 - [통합 화면](src/ui/index.html)은 `/dashboard`, `/client`, `/dashboard/work`에서 열 수 있습니다. 세 주소 모두 같은 서버 설정을 사용합니다.
 
-## SKKU Robot A2A 서버 실행
+## SKKU 패키지와 로컬 개발
 
-Supervisor와 SKKU를 따로 실행하려면 저장소 루트에서 두 터미널을 사용합니다. `demo.cmd`로 이미 실행 중인 서버와 포트가 겹치지 않게 하세요.
+[SKKU 계산 코드](https://github.com/sepengsu/skku-alchemist-gcode-generator)는 별도 저장소에서 관리합니다. 메인 PC의 `.\demo.cmd setup`은 `uv.lock`에 지정한 Git 커밋을 설치합니다. 기존 사용자도 분리 버전으로 업데이트한 뒤 한 번 실행하세요. AWS 모드는 입력·결과 모델만 불러오며 SKKU 서버를 시작하지 않습니다. `SKKU_PATH_FILE`은 SKKU 워커가 실행되는 PC에서 지정합니다.
+
+[SKKU 연동 가이드](wiki/SKKU-Integration.md)에 별도 PC에서의 실행 방법과 다른 기관을 호출하지 않는 연동 시험을 정리했습니다.
+
+로컬 개발 시 HTTP로 Supervisor와 SKKU를 따로 실행하려면 저장소 루트에서 두 터미널을 사용합니다. `demo.cmd`로 이미 실행 중인 서버와 포트가 겹치지 않게 하세요.
 
 ```powershell
-.\.venv\Scripts\python.exe -m skku.app --config config/agents.yaml
+.\.venv\Scripts\python.exe -m super_agent.site.local_skku --config config/agents.yaml
 .\.venv\Scripts\python.exe -m super_agent.supervisor.app --config config/agents.yaml
 ```
 
@@ -197,5 +202,7 @@ node --test tests/test_live_flow.cjs
 ```
 
 일반 테스트는 외부 워커나 AWS 연결 없이 실행됩니다. `KAFKA_TEST_BOOTSTRAP`을 테스트 전용 브로커로 지정하면 임시 토픽을 생성하고 정리하는 실제 Kafka 연동 시험도 실행됩니다. 운영 브로커는 사용하지 마세요.
+
+Windows에서 일회용 로컬 Kafka를 쓸 때는 `127.0.0.1:포트`와 함께 `KAFKA_TEST_DISPOSABLE=1`을 지정할 수 있습니다. 실행 중인 브로커에서 파일 잠금으로 토픽 삭제가 실패하는 경우를 위해 테스트 종료 시 토픽을 남깁니다. 브로커를 종료한 뒤 해당 일회용 데이터 디렉터리와 함께 정리합니다.
 
 Chrome이 설치된 PC에서 `uv run --isolated --frozen --with playwright --python 3.12 python -m tools.verify_dashboard_ui`로 두 실행 모드의 대시보드와 Client를 확인할 수 있습니다. 이 테스트는 로컬에서 독립적으로 실행됩니다.

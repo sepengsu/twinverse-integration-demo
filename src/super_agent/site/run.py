@@ -1,4 +1,4 @@
-"""메인 PC에서는 SKKU와 Supervisor만 실행합니다. CAU와 UNIST는 외부 워커입니다."""
+"""AWS에서는 메인 Supervisor만 실행하고 로컬 개발 모드에서는 SKKU도 실행합니다."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from super_agent.supervisor import run_stack
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("role", choices=["main"])
-    parser.add_argument("--aws", action="store_true", help="CAU와 UNIST에 Kafka를 사용합니다.")
+    parser.add_argument("--aws", action="store_true", help="CAU, SKKU, UNIST에 Kafka를 사용합니다.")
     parser.add_argument("--config")
     parser.add_argument("--env-file")
     parser.add_argument("--no-browser", action="store_true")
@@ -34,7 +34,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"설정 파일과 기관별 A2A 설정을 확인하세요. ({type(exc).__name__})")
             return 1
         if not report["topics_ready"] or report.get("error"):
-            print("Kafka 브로커와 토픽 3개의 상태를 확인하세요. .\\demo.cmd aws check")
+            print("Kafka 브로커와 토픽 4개의 상태를 확인하세요. .\\demo.cmd aws check")
             return 1
     flags = ["--config", config_path, "--env-file", env_file]
     if not args.no_browser:

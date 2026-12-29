@@ -1,4 +1,4 @@
-"""로컬 SKKU와 Supervisor를 실행합니다. Twinverse FastMCP도 함께 시작할 수 있습니다."""
+"""Supervisor를 실행하고 HTTP 모드에 한해 로컬 SKKU를 함께 시작합니다."""
 
 from __future__ import annotations
 
@@ -77,16 +77,17 @@ def main(argv: Sequence[str] | None = None, *, site_mode: SiteMode | None = None
 
         skku = config.require_agent("skku_robot")
 
-        processes.append(
-            _start_python_module(
-                "skku",
-                "skku.app",
-                env,
-                config_file=args.config,
-                env_file=args.env_file,
+        if skku.transport == "http":
+            processes.append(
+                _start_python_module(
+                    "skku",
+                    "super_agent.site.local_skku",
+                    env,
+                    config_file=args.config,
+                    env_file=args.env_file,
+                )
             )
-        )
-        _wait_http_ok(f"{skku.a2a.base_url_string()}/health", args.health_timeout_seconds)
+            _wait_http_ok(f"{skku.a2a.base_url_string()}/health", args.health_timeout_seconds)
 
         processes.append(
             _start_python_module(
@@ -101,10 +102,10 @@ def main(argv: Sequence[str] | None = None, *, site_mode: SiteMode | None = None
         _wait_http_ok(f"{supervisor_url}/health", args.health_timeout_seconds)
 
         print("", flush=True)
-        print("[stack] Supervisor and SKKU are running.", flush=True)
         print(f"[stack] Supervisor: {supervisor_url}", flush=True)
         print(f"[stack] Dashboard:  {supervisor_url}/dashboard", flush=True)
-        print(f"[stack] SKKU:       {skku.a2a.base_url_string()}", flush=True)
+        address = f"Kafka {skku.request_topic('skku_robot')}" if skku.transport == "kafka" else skku.a2a.base_url_string()
+        print(f"[stack] SKKU:       {address}", flush=True)
         print("[stack] Press Ctrl+C to stop all child processes.", flush=True)
 
         start_page = f"{supervisor_url}/dashboard"

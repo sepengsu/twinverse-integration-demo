@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -10,7 +11,6 @@ from super_agent.supervisor.cau_text import FEED, RPM, STEP, TOOL, decide
 from super_agent.supervisor.llm import Llm, LlmError
 from tests.test_kafka_transport import mixed_site
 from tests.test_path_execution import SMALL, visit
-from tests.test_slots import positions
 from tests.test_work import called, desk, latest, sources, use
 
 
@@ -19,6 +19,16 @@ VALUES = {TOOL: 6, RPM: 4500, FEED: 420, STEP: .25}
 QUOTES = {TOOL: "6 mm", RPM: "4,500 rpm", FEED: "420 mm/min", STEP: "0.25 mm"}
 LLM = {"supervisor_agent_url": "http://127.0.0.1:1", "keys": {"openrouter": "test-key"},
        "work_llm_enabled": True, "supervisor_agent_model": "openrouter:test"}
+
+
+def positions(text: str) -> list[tuple[float, float, float]]:
+    """G-code를 UNIST처럼 읽습니다. 적지 않은 축은 앞의 값을 이어 씁니다."""
+    at, found = {}, []
+    for line in text.splitlines():
+        if line.startswith("G01"):
+            at.update({name: float(value) for name, value in re.findall(r"([XYZ])(-?[\d.]+)", line)})
+            found.append((at["X"], at["Y"], at["Z"]))
+    return found
 
 
 def evidence(key, value=None, quote=None, source="cau"):

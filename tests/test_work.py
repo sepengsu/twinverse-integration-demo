@@ -1,4 +1,4 @@
-"""대화로 일하는 Supervisor 시험. 외부 기관·LLM·AARB는 로컬 대역으로, SKKU는 HTTP로 시험합니다."""
+"""대화로 일하는 Supervisor 시험. 외부 기관·LLM·AARB는 로컬 대역으로, SKKU는 Kafka 워커로 시험합니다."""
 
 from __future__ import annotations
 

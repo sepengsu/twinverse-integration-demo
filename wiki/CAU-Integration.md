@@ -122,7 +122,7 @@ return {
 | 메인 → 중앙대 | `a2a.cau_process.request`에 A2A `process_planning` 요청을 보냅니다. |
 | 커넥터 → 중앙대 함수 | `thread_id`와 `message`로 호출합니다. 함수는 문자열 또는 기존 사전을 반환합니다. 별도 `progress`는 필요 없습니다. |
 | 중앙대 → 메인 | `a2a.supervisor.reply`에 A2A `process_plan`을 반환합니다. 커넥터가 `request_id`, `global_task_id`, `correlation_id`를 유지합니다. |
-| 메인 → SKKU | 메인에서 확정한 조건으로 로컬 HTTP를 통해 계산을 요청합니다. |
+| 메인 → SKKU | 메인에서 확정한 조건을 `a2a.skku_path.request`로 [SKKU 워커](https://github.com/sepengsu/twinverse-integration-demo/wiki/SKKU-Integration)에 보냅니다. 응답은 `a2a.supervisor.reply`에서 받습니다. |
 
 커넥터가 답변을 `process_plan.cau_report.messages`에 넣습니다. 문자열만 받으면 `operations`는 비어 있습니다. 구조화된 질문은 `cau_report.metadata.needs_input`이 참이고, 확정 조건은 `operations[0].parameters`에 들어갑니다. 중앙대에서 A2A 메시지를 직접 조립하거나 Kafka 토픽을 추가할 필요가 없습니다.
 
@@ -133,4 +133,4 @@ return {
 - [ ] 위의 두 후보 예시로 메인에서 우선순위를 고를 때 중앙대 요청은 한 번이고 선택 후에만 SKKU가 호출되는지 **통신 기록**에서 확인합니다.
 - [ ] **가공 조건**과 G-code를 대조합니다. 전체 깊이 1 mm, 회당 0.25 mm라면 Z 깊이는 −0.25, −0.50, −0.75, −1.00 mm입니다. 홈 폭에 따라 같은 깊이에서 여러 번 지나갈 수 있습니다.
 
-[메인 Supervisor의 원문 해석](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/src/super_agent/supervisor/cau_text.py) · [공정 데이터 형식](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/src/agent_shared/process_contracts.py) · [SKKU 슬롯 계산](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/src/skku/slots.py)
+[메인 Supervisor의 원문 해석](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/src/super_agent/supervisor/cau_text.py) · [공정 데이터 형식](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/src/agent_shared/process_contracts.py) · [SKKU 슬롯 계산](https://github.com/sepengsu/skku-alchemist-gcode-generator/blob/main/src/skku/slots.py)

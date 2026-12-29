@@ -1,4 +1,4 @@
-"""CAU와 UNIST는 A2A/Kafka, SKKU는 실제 로컬 HTTP로 호출합니다."""
+"""세 기관 모두 A2A/Kafka로 호출합니다. SKKU는 배포 패키지의 실행기를 사용합니다."""
 
 import asyncio
 import contextlib
@@ -14,7 +14,9 @@ from agent_shared.config import load_config
 from agent_shared.kafka_contracts import KafkaRequestEnvelope
 from agent_shared.kafka_link import KafkaLink
 from agent_shared.kafka_worker import start_worker
-from skku.app import create_skku_app
+from skku.app import build_handler
+from skku.runtime.kafka_link import KafkaLink as SkkuLink
+from skku.runtime.kafka_worker import start_worker as start_skku
 from super_agent.supervisor.app import create_supervisor_app
 from tests.site_support import contract_handler, free_port, serve, until
 from tests.test_path_execution import SMALL, visit
@@ -31,10 +33,7 @@ async def mixed_site(broker="", *, process=None, cau_ask=None, llm=None, unist=N
     config.supervisor.mode = supervisor_mode
     config.supervisor.record_dir = None
     config.supervisor.port = free_port()
-    skku = config.require_agent("skku_robot")
-    skku.a2a.port = free_port()
-    skku.a2a.base_url = f"http://127.0.0.1:{skku.a2a.port}"
-    roles = ("cau_process", "unist_task")
+    roles = ("cau_process", "skku_robot", "unist_task")
     receivers = {}
     connector = None
 
@@ -66,10 +65,15 @@ async def mixed_site(broker="", *, process=None, cau_ask=None, llm=None, unist=N
             await admin.start()
             stack.push_async_callback(admin.close)
             await admin.create_topics([NewTopic(t, num_partitions=1, replication_factor=1) for t in topics])
-            stack.push_async_callback(admin.delete_topics, topics)
+            # Windows에서 실행 중인 Kafka가 열린 로그 파일을 삭제하다 종료될 수 있습니다.
+            # 폐기할 로컬 테스트 브로커인 경우에만 디렉터리 정리를 종료 후로 미룹니다.
+            disposable = os.getenv("KAFKA_TEST_DISPOSABLE") == "1" and broker.startswith("127.0.0.1:") and "," not in broker
+            if not disposable:
+                stack.push_async_callback(admin.delete_topics, topics)
         else:
-            stack.enter_context(patch.object(KafkaLink, "start", start))
-            stack.enter_context(patch.object(KafkaLink, "send", send))
+            for link in (KafkaLink, SkkuLink):
+                stack.enter_context(patch.object(link, "start", start))
+                stack.enter_context(patch.object(link, "send", send))
 
         for role in roles:
             if role == "cau_process" and cau_ask is not None and not broker:
@@ -77,12 +81,17 @@ async def mixed_site(broker="", *, process=None, cau_ask=None, llm=None, unist=N
                 stack.push_async_callback(connector.close)
                 continue
             agent = config.require_agent(role)
-            card, handler = contract_handler(agent, process)
+            if role == "skku_robot":
+                handler, card, health = build_handler(agent)
+                launch = start_skku
+            else:
+                card, handler = contract_handler(agent, process)
+                health = lambda: {"status": "ok"}
+                launch = start_worker
             stack.push_async_callback(handler.aclose)
-            worker = await start_worker(role, agent, config.kafka, handler, card, lambda: {"status": "ok"})
+            worker = await launch(role, agent, config.kafka, handler, card, health)
             stack.push_async_callback(worker.close)
             await until(lambda: worker.link.connected, timeout=30)
-        await stack.enter_async_context(serve(create_skku_app(skku), skku.a2a.port))
         app = create_supervisor_app(config)
         await stack.enter_async_context(serve(app, config.supervisor.port))
         await until(lambda: app.state.dashboard.hub.link.connected, timeout=30)
@@ -113,13 +122,13 @@ class KafkaTransportTests(unittest.IsolatedAsyncioTestCase):
         events = (await client.get("/dashboard/api/snapshot")).json()["events"]
         requests = [e["data"]["body"] for e in events if e["kind"] == "kafka_request"]
         replies = [e["data"]["body"] for e in events if e["kind"] == "kafka_reply"]
-        self.assertEqual([m["target_agent"] for m in requests], ["cau_process", "unist_task"])
+        self.assertEqual([m["target_agent"] for m in requests], ["cau_process", "skku_robot", "unist_task"])
         self.assertEqual({m["global_task_id"] for m in requests + replies}, {"TASK-K"})
         for req in requests:
             self.assertIn("message", req["task"])
             self.assertTrue(any(r["correlation_id"] == req["correlation_id"] and
                                 r["source_agent"] == req["target_agent"] for r in replies))
-        self.assertEqual({e["target"] for e in events if e["kind"] == "http_request"}, {"skku_robot"})
+        self.assertFalse(any(e["kind"] == "http_request" for e in events))
 
     async def test_question_stops_chained_workflows_before_skku(self):
         async with mixed_site(cau_ask=lambda **kw: {"answer": "재질은요?", "result": None}) as client:
@@ -170,4 +179,4 @@ class KafkaTransportTests(unittest.IsolatedAsyncioTestCase):
             events = (await client.get("/dashboard/api/snapshot")).json()["events"]
             self.assertEqual([e["target"] for e in events if e["kind"] == "delegation_started"],
                              ["cau_process"] * 3 + ["skku_robot"] * 2 + ["unist_task"])
-            self.assertEqual(sum(e["kind"] == "kafka_request" for e in events), 4)
+            self.assertEqual(sum(e["kind"] == "kafka_request" for e in events), 6)

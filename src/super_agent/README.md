@@ -1,6 +1,6 @@
 # Supervisor
 
-메인 PC의 [실행 절차](../../README.md)와 [기관별 설정](../../config/unist_visit.yaml)을 사용합니다. SKKU와 Supervisor는 로컬에서 실행하며 CAU와 UNIST는 원격 A2A 워커로 등록합니다.
+메인 PC의 [실행 절차](../../README.md)와 [기관별 설정](../../config/unist_visit.yaml)을 사용합니다. AWS에서는 메인 Supervisor가 CAU, [SKKU](https://github.com/sepengsu/skku-alchemist-gcode-generator), UNIST를 원격 A2A/Kafka 워커로 호출합니다. `demo.cmd local`에서만 SKKU HTTP 서버를 함께 시작합니다.
 
 | 경로 | 역할 |
 | --- | --- |
