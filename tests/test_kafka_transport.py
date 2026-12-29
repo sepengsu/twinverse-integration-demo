@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import httpx
 from aiokafka.admin import AIOKafkaAdminClient, NewTopic
+from pydantic import SecretStr
 
 from agent_shared.config import load_config
 from agent_shared.kafka_contracts import KafkaRequestEnvelope
@@ -29,16 +30,17 @@ def unist_example(folder, work=None):
     """UNIST에 건넨 README의 예제를 그대로 꺼냅니다. 안내와 실제 메시지가 어긋나면 시험이 실패합니다."""
     example = {"__name__": "receive"}
     exec(Path("unist/README.md").read_text(encoding="utf-8").split("```python\n")[1].split("```")[0], example)
-    example.update({"FOLDER": Path(folder), **({"work": work} if work else {})})
+    example.update({"FOLDER": Path(folder), "TOKEN": "shared-word", **({"work": work} if work else {})})
     return example
 
 
 @contextlib.asynccontextmanager
-async def mixed_site(broker="", *, process=None, cau_ask=None, llm=None, example=None, quiet=None, supervisor_mode="autonomous"):
+async def mixed_site(broker="", *, process=None, cau_ask=None, llm=None, example=None, token="shared-word", quiet=None, supervisor_mode="autonomous"):
     """실제 브로커가 없으면 KafkaLink의 바이트 전송만 메모리에서 대체합니다. example은 UNIST 자리에 둘 README의 예제이고, quiet는 소식이 끊겼다고 볼 시간(초)입니다."""
     config = load_config("config/unist_visit.yaml", "site.env.example", site_mode="aws")
     config.kafka.bootstrap_servers = broker or "test.invalid:9092"
     config.llm = type(config.llm).model_validate(llm or {})
+    config.kafka.unist_token = SecretStr(token)
     config.kafka.idle_reply_timeout_seconds = quiet or config.kafka.idle_reply_timeout_seconds
     config.supervisor.mode = supervisor_mode
     config.supervisor.record_dir = None

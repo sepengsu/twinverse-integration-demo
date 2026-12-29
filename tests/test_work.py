@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import copy
 import json
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from super_agent.supervisor import agent
+from super_agent.supervisor.kafka_a2a_client import _signature
 from super_agent.supervisor.rules import read_wishes
 from tests.site_support import free_port, serve
 from tests.test_kafka_transport import mixed_site, unist_example
@@ -431,7 +433,39 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(shape(body), shape(shown))
         for key in ("target_agent", "source_agent", "capability", "reply_topic"):
             self.assertEqual(body[key], shown[key])
+        self.assertNotIn("shared-word", json.dumps(events))  # 토큰은 메시지에도 기록에도 남지 않습니다.
+        text, data = shown["task"]["message"]["parts"]
+        self.assertEqual(shown["signature"], _signature("example", {"request_id": shown["request_id"], "message": text["text"], "file": data["data"]["file"]}))
         self.assertRegex(body["task"]["message"]["parts"][0]["text"], "스핀들을 6,000 rpm으로 켜고, 첨부한 G-code로 가공한 뒤, 끝나면 스핀들을 꺼 주세요")
+
+    async def test_unist_does_only_what_we_signed_and_only_once(self) -> None:
+        for token in ("", "other-word"):  # 토큰을 안 적었거나 서로 다를 때
+            async with self.site(rules=True, token=token) as (room, _, got):
+                await room.say("시험용을 UNIST에 보내 주세요.")
+                after = await room.click(True)
+                self.assertEqual((after["lines"][-2]["state"], got), ("failed", []))
+                self.assertIn("서명이 맞지 않아", after["lines"][-2]["text"])
+        done, answers = [], []
+
+        async def machine(message: str, file: Path) -> str:
+            done.append(file.name)
+            return "가공했습니다."
+
+        async def send(topic: str, raw: bytes) -> None:
+            answers.append(json.loads(raw)["task"]["status"]["state"])
+
+        async with self.site(rules=True) as (room, _, _):
+            await room.say("시험용을 UNIST에 보내 주세요.")
+            await room.click(True)
+            events = (await room.client.get("/dashboard/api/snapshot")).json()["events"]
+        body = next(e["data"]["body"] for e in events if e["kind"] == "kafka_request" and e["target"] == "unist_task")
+        with tempfile.TemporaryDirectory() as folder:
+            example = unist_example(folder, machine)
+            changed = copy.deepcopy(body)
+            changed["task"]["message"]["parts"][1]["data"]["file"]["content"] = "RzIxCg=="
+            for each in (changed, body, body):  # 파일을 바꿔치기한 것, 맞는 것, 같은 것을 한 번 더
+                await example["receive"](json.dumps(each).encode(), send)
+        self.assertEqual((len(done), answers), (1, ["TASK_STATE_REJECTED", "TASK_STATE_WORKING", "TASK_STATE_COMPLETED"]))
 
     async def test_nothing_is_sent_without_the_click(self) -> None:
         async with self.site(use("send_to_unist", message="시험용입니다.", real=False), {"content": "보내지 않았습니다."}) as (room, asked, got):

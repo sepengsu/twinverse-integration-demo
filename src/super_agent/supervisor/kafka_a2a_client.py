@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import logging
 import time
 import uuid
@@ -100,6 +102,7 @@ class KafkaA2AClient:
         message = Message(message_id=uuid.uuid4().hex, role=Role.ROLE_USER, parts=_parts(payload))
         request = self.hub.request(
             self.endpoint, payload["request_id"], payload["global_task_id"], payload["capability"], task={"message": MessageToDict(message)},
+            signature=_signature(self.hub.config.unist_token.get_secret_value(), payload) if "file" in payload else None,
         )
         with self.hub.replies(request) as queue:
             if observer is not None:
@@ -160,3 +163,9 @@ def _parts(payload: dict[str, Any]) -> list[Part]:
     if "file" in payload:
         return [Part(text=payload["message"]), dict_to_data_part({"file": payload["file"]})]
     return [dict_to_data_part(payload)]
+
+
+def _signature(token: str, payload: dict[str, Any]) -> str | None:
+    """UNIST가 우리가 보낸 것인지, 도중에 바뀌지 않았는지 확인할 서명. 토큰을 정하지 않았으면 서명 없이 보내고, 받을지는 UNIST가 정합니다."""
+    signed = "\n".join([payload["request_id"], payload["message"], payload["file"]["filename"], payload["file"]["content"]])
+    return hmac.new(token.encode(), signed.encode(), hashlib.sha256).hexdigest() if token else None

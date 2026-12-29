@@ -172,6 +172,8 @@ class KafkaTransportConfig(BaseModel):
     first_reply_timeout_seconds: PositiveFloat = 20.0
     # 기관은 일하는 동안에도 10초마다 답합니다. 이 시간 동안 소식이 없으면 끊긴 것으로 봅니다.
     idle_reply_timeout_seconds: PositiveFloat = 25.0
+    # UNIST와 나눠 가진 토큰. 메시지에 싣지 않고 서명을 만드는 데만 씁니다.
+    unist_token: SecretStr = Field(default=SecretStr(""), exclude=True)
 
     def client_options(self) -> dict[str, Any]:
         if not self.bootstrap_servers.strip():
@@ -271,6 +273,7 @@ ENV_ALIASES: dict[str, tuple[str, ...]] = {
     "UNIST_TRANSPORT": ("agents", "unist_task", "transport"),
     "UNIST_ALLOW_MACHINE_RUN": ("unist", "allow_machine_run"),
     "KAFKA_BOOTSTRAP_SERVERS": ("kafka", "bootstrap_servers"),
+    "UNIST_TOKEN": ("kafka", "unist_token"),
 }
 
 ENV_PREFIXES = ("SUPER_AGENT_",)
