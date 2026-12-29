@@ -165,7 +165,7 @@
           <div class="code-bar">
             <select id="file-kind" aria-label="파일 종류"><option value="lifted">시험용 G-code</option><option value="real">가공용 G-code</option></select>
             <button type="button" id="code-copy">복사</button><button type="button" id="code-save">.nc 저장</button>
-            <button type="button" id="upload" hidden>AARB 등록</button>
+            <button type="button" id="upload" hidden>UNIST에 올리기</button>
           </div>
           <p id="file-note"></p><pre id="slot-code" tabindex="0"></pre>
         </div>
@@ -307,8 +307,8 @@
     <form method="dialog"><button value="back">취소</button><button value="reset" class="primary">새 대화</button></form>
   </dialog>
   <dialog id="file-confirm" class="launch-settings">
-    <h2>UNIST AARB에 파일을 등록할까요?</h2><p id="file-summary"></p><p>파일 등록 후 실행은 UNIST 작업자가 별도로 진행합니다.</p>
-    <form method="dialog"><button value="cancel">취소</button><button value="yes" class="primary">선택한 파일 등록</button></form>
+    <h2 id="file-title"></h2><p id="file-summary"></p><p>올라가면 UNIST Agent가 바로 이어서 처리합니다.</p>
+    <form method="dialog"><button value="cancel">취소</button><button value="yes" class="primary">올리기</button></form>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
   <dialog id="visit-status" class="launch-settings" aria-labelledby="visit-title">

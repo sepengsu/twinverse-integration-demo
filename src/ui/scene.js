@@ -51,8 +51,9 @@ function words(text, height, {color = "#1d2a33", back = "", flat = false} = {}) 
 
 /** 시편. cut으로 깎고 heal로 처음 모양으로 되돌립니다. */
 class Plate extends THREE.Group {
-  constructor({length_mm: length, width_mm: width, thickness_mm: thickness}) {
+  constructor({length_mm: length, width_mm: width, thickness_mm: thickness, holes = []}) {
     super();
+    Object.assign(this, {holes, thickness});
     const rows = this.rows = Math.round(length / CELL) + 1, columns = this.columns = Math.round(width / CELL) + 1;
     this.stepX = length / (rows - 1);
     this.stepY = width / (columns - 1);
@@ -77,8 +78,10 @@ class Plate extends THREE.Group {
     // 결 방향으로 아주 옅고 가는 줄을 넣어 금속판처럼 보이게 합니다.
     const grain = Array.from({length: this.columns}, () => 0.43 + 0.065 * Math.random());
     for (let k = 0; k < this.place.count; k++) {
-      const shade = grain[k % this.columns];
-      this.place.setY(k, 0);
+      const x = Math.floor(k / this.columns) * this.stepX, y = k % this.columns * this.stepY;
+      const hole = this.holes.some(([hx, hy, size]) => (x - hx) ** 2 + (y - hy) ** 2 < size * size / 4);
+      const shade = hole ? 0.05 : grain[k % this.columns];
+      this.place.setY(k, hole ? -this.thickness : 0);
       this.tint.setXYZ(k, shade, shade * 1.03, shade * 1.07);
     }
     this.place.needsUpdate = this.tint.needsUpdate = true;
@@ -135,7 +138,7 @@ function tubes(pairs, radius, color, opacity) {
   return mesh;
 }
 
-/** 로봇팔이 닿지 않는 곳을 빗금으로 덮습니다. outline은 Y마다 [Y, 닿기 시작하는 X, 끝나는 X]입니다. */
+/** 갠트리가 가 본 적 없는 곳을 빗금으로 덮습니다. outline은 Y마다 [Y, 닿기 시작하는 X, 끝나는 X]입니다. */
 function outOfReach(outline, {length_mm: length, width_mm: width}) {
   const lines = Array.from({length: 21}, (_, k) => outline.find(row => Math.abs(row[0] - width * k / 20) < 0.1) || [width * k / 20, length, length]);
   const points = [], spots = [], faces = [];
@@ -157,7 +160,7 @@ function outOfReach(outline, {length_mm: length, width_mm: width}) {
   const group = new THREE.Group(), reach = lines[10][2];
   group.add(new THREE.Mesh(shape, new THREE.MeshBasicMaterial({map, transparent: true, depthWrite: false, side: THREE.DoubleSide})));
   if (length - reach > 25) {
-    const note = words("도달 불가", 8, {color: "#8c2f26", flat: true});
+    const note = words("이동 범위 확인 전", 7, {color: "#8c2f26", flat: true});
     note.position.copy(at((reach + length) / 2, width / 2, 0.2));
     group.add(note);
   }

@@ -30,6 +30,7 @@ PATTERNS = {
 }
 MATERIAL = re.compile(r"AL\s*-?\s*\d{4}(?:-T\d+)?|알루미늄(?:\s*\d{4})?|SUS\s*-?\s*\d{3}|스테인리스|티타늄|황동|구리|탄소강|강철|CFRP|탄소\s*섬유", re.I)
 YES = re.compile(r"^\s*(?:네|넵|예|응|어|그래|좋아|ㅇㅇ|ㅇㅋ|오케이|ok|yes|그렇게|이 값으로)", re.I)
+UPLOAD = re.compile(r"UNIST|유니스트|업로드|시험용|가공용", re.I)
 # 아무도 정하지 않았을 때 씁니다. 답할 때 임의로 정했다고 알립니다.
 DEFAULTS = {"slot_count": 3, "depth_mm": 1.0}
 
@@ -53,7 +54,11 @@ def read_wishes(text: str) -> dict[str, Any]:
 
 def next_step(work: Work, text: str) -> tuple[str, dict[str, Any]] | str:
     """다음에 부를 도구와 입력, 또는 사용자에게 할 말."""
-    asked, made = work.done.get("ask_cau"), work.done.get("make_gcode")
+    asked, made, sent = work.done.get("ask_cau"), work.done.get("make_gcode"), work.done.get("upload_gcode")
+    if sent:
+        return sent.get("error") or "확인 창에서 올리기를 누르면 UNIST로 갑니다."
+    if not work.done and work.plan and UPLOAD.search(text) and not read_wishes(text):
+        return "upload_gcode", {"real": "가공용" in text}
     if not work.done and work.plan and not read_wishes(text) and not MATERIAL.search(text) and "중앙대" not in text:
         offered, number = work.plan["suggestion"], re.search(N, text)
         if offered and (number or YES.match(text)):

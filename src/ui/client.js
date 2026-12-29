@@ -17,7 +17,7 @@ const endpoint = () => root() + "/" + session.id;
 const get = key => { try { return sessionStorage.getItem(key); } catch { return null; } };
 const keep = (key, value) => { try { sessionStorage.setItem(key, value); } catch {} };
 const element = chatElement;
-const gallery = createMachiningView(api, alertUser);
+const gallery = createMachiningView(api, alertUser, refresh);
 let lastMessages = "";
 async function api(path, body) {
   const options = {cache: "no-store", signal: AbortSignal.timeout(12000)};

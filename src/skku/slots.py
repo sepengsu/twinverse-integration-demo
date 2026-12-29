@@ -1,38 +1,45 @@
-"""슬롯 밀링 G-code를 만듭니다. 비워 둔 조건은 시편 크기와 로봇팔이 닿는 범위를 보고 정합니다.
+"""슬롯 밀링 G-code를 만듭니다. 2026-12-29에 UNIST에서 실제로 깎은 G-code(O4001)의 방식을 따릅니다.
 
+X는 갠트리가(M62), Y는 로봇팔이(M60), 높이는 언제나 갠트리가 움직이고, 한 번에 한 축만 갑니다.
+좌우로 파는 홈은 길이를 정하지 않으면 판 밖에서 내려가 반대쪽 밖까지 가로지릅니다. 판의 고정용 구멍은 피합니다.
 만들 수 없으면 G-code 대신 이유와, 어떤 값이면 되는지(suggestion)를 돌려줍니다. 바꿀지는 Supervisor와 사용자가 정합니다.
 다 만든 G-code는 measure.py로 다시 읽어 재고, 요청과 다르면 내보내지 않습니다.
-갠트리는 지금 자리에 두고 로봇팔만 움직이므로 M62를 넣지 않습니다. 스핀들은 사람이 켜고 끕니다.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import Field
 
-from skku.gcode import NEAR_Z, PLUNGE_FEED, SAFE_Z, Z_FEED, split, word
-from skku.measure import measure
+from skku.gcode import split
+from skku.measure import hole_gap, measure
 from skku.models import RobotContract
-from skku.reach import Area, Specimen, check_specimen, reach_outline
+from skku.reach import Area, Specimen, axis_area, side_margin
 
 
-WALL = 3.0         # 슬롯 사이와 시편 가장자리에 남기는 최소 두께(mm)
-FLOOR = 1.0        # 슬롯 바닥에 남기는 최소 두께(mm)
-LIFT = 10.0        # 시험용 G-code를 시편 위로 띄우는 높이(mm)
-STEP_DOWN = 0.2    # 한 번에 깎는 깊이를 아무도 정하지 않았을 때(mm)
-USUAL_LENGTH = 60.0
-UNIST_TOOL = 6.0   # UNIST 프로그램의 기본 엔드밀 지름(mm)
-HERE = (0.0, 0.0, 0.0)
+WALL = 3.0           # 슬롯 사이, 시편 가장자리, 구멍 둘레에 남기는 최소 두께(mm)
+FLOOR = 1.0          # 슬롯 바닥에 남기는 최소 두께(mm)
+LIFT = 10.0          # 시험용 G-code를 위로 올리는 높이(mm)
+STEP_DOWN = 0.2      # 한 번에 깎는 깊이를 아무도 정하지 않았을 때(mm)
+USUAL_PITCH = 12.0   # 간격을 아무도 정하지 않았을 때(mm)
+USUAL_LENGTH = 60.0  # 앞뒤로 파는 홈의 길이를 아무도 정하지 않았을 때(mm)
+# O4001의 값입니다. 가로지를 때 판 밖으로 나가는 거리, 시작하고 끝낼 때의 높이, 옮겨 갈 때와 높이를 바꿀 때의 속도(mm/min)
+OUT, SAFE_Z, MOVE_FEED, Z_FEED = 10.0, 10.0, 600.0, 120.0
+CLEAR_Z = 2.0        # 다음 홈으로 옮겨 갈 때의 높이(mm)
+PLUNGE_FEED = 60.0   # 판 안에서 곧장 파고들 때의 속도(mm/min)
 
 Positive = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+Point = tuple[float, float, float, float]  # X, Y, Z와 그 자리까지 가는 속도
 
 
 class SlotInput(RobotContract):
     """슬롯 조건(mm). 비운 칸은 성균관대가 정합니다. 길이는 양 끝의 둥근 부분까지이고, direction은 뻗는 방향으로 x는 앞뒤, y는 좌우입니다.
 
-    center는 슬롯 전체의 가운데를 둘 자리입니다. 비우면 로봇팔이 닿는 곳의 가운데에 둡니다.
+    길이가 판의 폭과 같으면 좌우로 가로지르는 홈입니다. center는 슬롯 전체의 가운데를 둘 자리이고, 비우면 판 가운데에 가장 가까운 곳에 둡니다.
     """
 
     tool_diameter_mm: Annotated[Positive, Field(le=20)]
@@ -73,69 +80,171 @@ class SlotPlan(RobotContract):
     notes: list[str] = Field(default_factory=list)                    # 사람이 확인할 것
     measured: dict[str, float] = Field(default_factory=dict)          # 다 만든 G-code를 다시 읽어 잰 값
     slots: list[list[float]] = Field(default_factory=list)            # 슬롯마다 가운데 선 [X0, Y0, X1, Y1]
-    outline: list[list[float]] = Field(default_factory=list)          # 로봇팔이 닿는 곳. reach_outline과 같습니다
+    outline: list[list[float]] = Field(default_factory=list)          # 공구가 갈 수 있는 곳. Y마다 [Y, 시작하는 X, 끝나는 X]
     seconds: float = 0.0
     joint_margin_deg: float | None = None
     gcode: str = ""
-    lifted_gcode: str = ""                                            # 시편 위로 LIFT만큼 띄운 시험용
+    lifted_gcode: str = ""                                            # 같은 경로를 LIFT만큼 올린 시험용
+    names: dict[str, str] = Field(default_factory=dict)               # 파일 이름. lifted는 시험용, real은 가공용
 
 
 def plan_slots(request: SlotRequest) -> SlotPlan:
     job, specimen = request.input, request.input.specimen
-    tool, width, deepest = job.tool_diameter_mm, job.slot_width_mm or job.tool_diameter_mm, specimen.thickness_mm - FLOOR
-    base = {"request_id": request.request_id, "global_task_id": request.global_task_id, "plan_id": f"SLOT-{request.global_task_id}"}
+    tool, width, deepest, area = job.tool_diameter_mm, job.slot_width_mm or job.tool_diameter_mm, specimen.thickness_mm - FLOOR, axis_area(specimen)
+    base = {"request_id": request.request_id, "global_task_id": request.global_task_id, "plan_id": f"SLOT-{request.global_task_id}",
+            "outline": [[specimen.width_mm * k / 20, max(0, area[0]), min(specimen.length_mm, area[1])] for k in range(21)] if area else []}
 
     def refuse(message: str, **suggestion: float | str) -> SlotPlan:
-        outline = reach_outline(specimen, depth_mm=min(job.depth_mm, deepest), lift_mm=LIFT)
-        return SlotPlan(**base, possible=False, message=message, suggestion=suggestion, input=job, outline=outline)
+        return SlotPlan(**base, possible=False, message=message, suggestion=suggestion, input=job)
 
     if width < tool:
         return refuse(f"폭 최소 {tool:g} mm (엔드밀 지름)", slot_width_mm=tool)
     if job.depth_mm > deepest:
         return refuse(f"깊이 최대 {deepest:g} mm (시편 두께 {specimen.thickness_mm:g} mm)", depth_mm=deepest)
-
-    # 뒤쪽 모서리에 가까울수록 앞으로 더 닿으므로, 시편 전체로 안 되면 왼쪽 일부에서 다시 찾습니다.
-    rooms = [_room(specimen, width, tool, job.depth_mm, share) for share in (1.0, 0.6, 0.3)]
-    places = [(room, way) for room in rooms if room for way in ([job.direction] if job.direction else ["y", "x"])]
-    tries = [(room, _fit(job, width, room, way)) for room, way in places]
-    if not tries:
-        return refuse("시편이 로봇팔 도달 범위 밖")
-    room, layout = next(((room, found) for room, found in tries if isinstance(found, SlotInput)), (None, None))
-    if layout is None:
-        # 한 칸만 바꾸면 정말로 만들 수 있는 제안 중 요청한 값에서 가장 덜 바뀌는 것을 고릅니다.
-        works = [(min(value / getattr(job, key), getattr(job, key) / value), value, key) for key, value in {found for _, found in tries}
-                 if any(isinstance(_fit(job.model_copy(update={key: value}), width, room, way), SlotInput) for room, way in places)]
+    if area is None or area[1] < WALL + width / 2:
+        return refuse("시편이 갠트리와 로봇팔이 갈 수 있는 범위 밖")
+    placed = _place(job, area)
+    if placed is None:
+        # 한 칸만 바꿔서 되는 값 중, 요청한 값에서 가장 덜 바뀌는 것을 제안합니다.
+        works = [(max(value / getattr(job, key), getattr(job, key) / value), key, value) for key, value in _closest_changes(job, area)]
         if not works:
             return refuse("슬롯 수, 길이, 간격을 함께 만족하는 배치 없음")
-        _, value, key = max(works)
-        why = {"length_mm": f"길이 최대 {value:g} mm (로봇팔 도달 한계)",
-               "slot_count": f"슬롯 최대 {value:g}개 (로봇팔 도달 한계)",
-               "pitch_mm": f"간격 {value:g} mm 필요 (슬롯 {job.slot_count}개 기준)",
-               "center_x_mm": f"중심 X 한계 {value:g} mm (가장자리 {WALL:g} mm 여유, 로봇팔 도달 한계)",
-               "center_y_mm": f"중심 Y 한계 {value:g} mm (가장자리 {WALL:g} mm 여유, 로봇팔 도달 한계)"}[key]
-        return refuse(why, **{key: value})
+        _, key, value = min(works)
+        why = {"length_mm": f"길이 {value:g} mm 가능", "slot_count": f"슬롯 최대 {value:g}개", "pitch_mm": f"간격 {value:g} mm 가능",
+               "center_x_mm": f"중심 X {value:g} mm 가능", "center_y_mm": f"중심 Y {value:g} mm 가능"}[key]
+        return refuse(f"{why} (판 크기, 고정용 구멍, 갠트리 이동 범위 기준)", **{key: value})
 
-    slots = _lines(layout, room)
-    levels = split(0.0, layout.depth_mm, layout.step_down_mm)[1:]
-    side = (width - tool) / 2
-    points, marks = _path(slots, layout.direction, [-level for level in levels], split(-side, side, tool / 2) if side else [0.0], layout.feed_rate_mm_min)
-    xs, ys = [point[0] for point in points[1:-1]], [point[1] for point in points[1:-1]]
-    report = check_specimen(specimen, (min(xs), max(max(xs), min(xs) + 0.1), min(ys), max(max(ys), min(ys) + 0.1)), gantry=HERE, depth_mm=layout.depth_mm, lift_mm=LIFT)
-    if report.verdict != "full":
-        return refuse(report.message)
-    title = f"슬롯 {layout.slot_count}개, 엔드밀 {tool:g} mm, 깊이 {layout.depth_mm:g} mm"
-    gcode = _text(title, points, marks, 0.0)
+    layout, lines = placed
+    through = layout.length_mm == specimen.width_mm and layout.direction == "y"
+    points, marks = _path(lines, layout, through)
+    title = f"슬롯 {layout.slot_count} 개, 엔드밀 {tool:g} mm, 깊이 {layout.depth_mm:g} mm"
+    notes = [f"UNIST에 꽂힌 공구가 {tool:g} mm인지 확인"]
+    if through:
+        notes.append(f"공구가 판 좌우 {OUT:g} mm 밖까지 깊이 {layout.depth_mm:g} mm로 지나가니, 바이스 턱이 그보다 낮은지 확인")
+    # UNIST Agent는 파일만 받으므로 확인할 것도 파일에 적습니다. 내용이 똑같으면 새 파일로 치지 않아 만든 시각을 함께 적습니다.
+    now = datetime.now()
+    about, name = [f"{title}, {now:%Y-%m-%d %H:%M:%S}", *notes], f"slot{layout.slot_count}_depth{layout.depth_mm:g}mm_tool{tool:g}mm_{now:%m%d-%H%M%S}"
+    gcode = _text(about, points, marks, 0.0, layout.spindle_speed_rpm)
     measured, wrong = _look_again(gcode, layout)
     if wrong:
         return refuse(f"G-code 실측 불일치: {', '.join(wrong)}")
+    ends = [y for _, y, *_ in points]
     decided = [name for name in SlotInput.model_fields if getattr(job, name) is None and name not in ("specimen", "slot_width_mm", "center_x_mm", "center_y_mm")]
-    notes = [] if tool == UNIST_TOOL else [f"UNIST 공구 설정을 {tool:g} mm로 변경 (기본 {UNIST_TOOL:g} mm)"]
+    half = tool / 2 if through else 0.0
     return SlotPlan(
-        **base, possible=True, message=f"{title}, 관절 여유 {report.joint_margin_deg:g}도",
-        input=layout, decided=decided, notes=notes, measured=measured, slots=slots, outline=reach_outline(specimen, depth_mm=layout.depth_mm, lift_mm=LIFT),
-        seconds=round(sum(math.dist(a[:3], b[:3]) / b[3] * 60 for a, b in zip(points, points[1:])), 1), joint_margin_deg=report.joint_margin_deg,
-        gcode=gcode, lifted_gcode=_text(f"시험용 {LIFT:g} mm 위, {title}", points, marks, LIFT),
+        **base, possible=True, message=title, input=layout, decided=decided, notes=notes, measured=measured,
+        slots=[[x0, half, x1, specimen.width_mm - half] if through else [x0, y0, x1, y1] for x0, y0, x1, y1 in lines],
+        seconds=round(sum(math.dist(a[:3], b[:3]) / b[3] * 60 for a, b in zip(points, points[1:])), 1),
+        joint_margin_deg=round(min(side_margin(specimen, min(ends)), side_margin(specimen, max(ends))), 1),
+        gcode=gcode, lifted_gcode=_text(about, points, marks, LIFT, layout.spindle_speed_rpm), names={"lifted": f"4002_{name}-test.nc", "real": f"4003_{name}.nc"},
     )
+
+
+def _place(job: SlotInput, area: Area) -> tuple[SlotInput, list[Area]] | None:
+    """빈칸을 채운 조건과, 슬롯마다 공구 가운데가 지나는 선. 판, 구멍, 움직일 수 있는 범위에 맞지 않으면 None입니다."""
+    way, tool, width, plate = job.direction or "y", job.tool_diameter_mm, job.slot_width_mm or job.tool_diameter_mm, job.specimen
+    size, edge = {"x": plate.length_mm, "y": plate.width_mm}, WALL + width / 2
+    room = {"x": (max(edge, area[0]), min(size["x"] - edge, area[1])), "y": (max(edge, area[2]), min(size["y"] - edge, area[3]))}
+    wanted, (low, high) = {"x": job.center_x_mm, "y": job.center_y_mm}, room[way]
+    if way == "y" and (job.length_mm or size["y"]) == size["y"] and area[2] <= -OUT and area[3] >= size["y"] + OUT:
+        length, start, end = size["y"], -OUT, size["y"] + OUT
+        if wanted["y"] not in (None, size["y"] / 2):
+            return None
+    else:
+        length = max(tool, job.length_mm or min(USUAL_LENGTH, math.floor(high - low + tool)))
+        middle = wanted[way] or (low + high) / 2
+        start, end = middle - (length - tool) / 2, middle + (length - tool) / 2
+        if start < low - 1e-6 or end > high + 1e-6:
+            return None
+
+    def line(place: float) -> Area:
+        return (place, start, place, end) if way == "y" else (start, place, end, place)
+
+    def free(place: float) -> bool:
+        return first <= place <= last and all(hole_gap(line(place), width, hole) >= WALL - 1e-6 for hole in plate.holes)
+
+    across = "x" if way == "y" else "y"
+    (first, last), closest = room[across], width + WALL
+    usual = max(USUAL_PITCH, 2 * width)
+    for pitch in [job.pitch_mm] if job.pitch_mm else [usual - k / 2 for k in range(int((usual - closest) * 2) + 1)]:
+        if pitch < closest and job.slot_count > 1:
+            continue
+        span = (job.slot_count - 1) * pitch
+        middles = [wanted[across]] if wanted[across] else sorted((k / 2 for k in range(int(size[across] * 2) + 1)), key=lambda at: abs(at - size[across] / 2))
+        for middle in middles:
+            places = [round(middle - span / 2 + index * pitch, 3) for index in range(job.slot_count)]
+            if first <= places[0] and places[-1] <= last and all(map(free, places)):
+                filled = {"direction": way, "slot_width_mm": width, "length_mm": length, "pitch_mm": pitch, "step_down_mm": min(job.step_down_mm or STEP_DOWN, job.depth_mm)}
+                return job.model_copy(update=filled), [line(place) for place in places]
+    return None
+
+
+def _closest_changes(job: SlotInput, area: Area) -> Iterator[tuple[str, float]]:
+    """요청한 칸마다, 그 칸만 바꿔서 만들 수 있는 가장 가까운 값"""
+    plate, width = job.specimen, job.slot_width_mm or job.tool_diameter_mm
+    steps = [k / 2 for k in range(1, int(max(plate.length_mm, plate.width_mm) * 2) + 1)]
+    choices = {
+        "slot_count": range(min(job.slot_count - 1, int(plate.length_mm / (width + WALL)) + 1), 0, -1), "pitch_mm": [step for step in steps if step >= width + WALL],
+        "length_mm": [step for step in steps if step % 1 == 0 and step >= job.tool_diameter_mm], "center_x_mm": steps, "center_y_mm": steps,
+    }
+    for key, values in choices.items():
+        asked = getattr(job, key)
+        if asked and not (key == "slot_count" and asked == 1):
+            for value in sorted(values, key=lambda value: abs(value - asked)):
+                if _place(job.model_copy(update={key: value}), area):
+                    yield key, value
+                    break
+
+
+def _path(lines: list[Area], job: SlotInput, through: bool) -> tuple[list[Point], dict[int, str]]:
+    """모서리 위로 감 → 홈마다 조금씩 내려가며 왕복 → 모서리 위로 돌아옴. 한 번에 한 축만 움직입니다. marks는 G-code에 적을 설명입니다."""
+    at, points, marks = [0.0, 0.0, SAFE_Z], [(0.0, 0.0, SAFE_Z, MOVE_FEED)], {0: "원점 모서리 위로"}
+    along, across = (1, 0) if job.direction == "y" else (0, 1)
+
+    def go(axis: int, value: float, speed: float) -> None:
+        if at[axis] != round(value, 4):
+            at[axis] = round(value, 4)
+            points.append((*at, speed))
+
+    side = (job.slot_width_mm - job.tool_diameter_mm) / 2
+    sides, levels = split(-side, side, job.tool_diameter_mm / 2) if side else [0.0], split(0.0, job.depth_mm, job.step_down_mm)[1:]
+    plunge, near = Z_FEED if through else PLUNGE_FEED, 0  # near: 지금 서 있는 쪽의 끝
+    for number, line in enumerate(lines, start=1):
+        marks[len(points)] = f"슬롯 {number}"
+        for depth, level in enumerate(levels):
+            # 깊이마다 옆으로 옮기는 순서를 뒤집어, 내려갈 때는 언제나 그 자리에서 곧장 내려갑니다.
+            for index, shift in enumerate(sides[::-1] if depth % 2 else sides):
+                go(across, line[across] + shift, job.feed_rate_mm_min if depth or index else MOVE_FEED)
+                go(along, line[along + 2 * near], MOVE_FEED)
+                go(2, -level, plunge)
+                near = 1 - near
+                go(along, line[along + 2 * near], job.feed_rate_mm_min)
+        go(2, CLEAR_Z if number < len(lines) else SAFE_Z, Z_FEED)
+    marks[len(points)] = "원점 모서리 위로"
+    go(1, 0.0, MOVE_FEED)
+    go(0, 0.0, MOVE_FEED)
+    return points, marks
+
+
+def _text(about: list[str], points: list[Point], marks: dict[int, str], lift: float, spindle: float) -> str:
+    """O4001처럼 적습니다. UNIST는 설명 안에서도 글자에 바로 붙은 숫자를 명령으로 읽으므로, 설명에는 언제나 띄어 씁니다."""
+    kind = ["O4002", f"(시험용, 같은 경로를 {lift:g} mm 위로 지나가며 깎지 않음)", "(실제 스핀들은 꺼 둠)"] if lift else ["O4003", "(가공용, 실제로 깎음)", f"(실제 스핀들은 사람이 {spindle:g} rpm으로 켜고 끔)"]
+    lines = ["%", "(TWINVERSE GENERATED ABSOLUTE)", *kind, *(f"({line})" for line in about), "G21", "G90", "G17", "M62"]
+    arm, spinning = False, False
+    for index, (x, y, z, speed) in enumerate(points):
+        last = points[index - 1] if index else (x, y, z, speed)
+        # X가 바뀌면 갠트리(M62), Y가 바뀌면 로봇팔(M60)로 넘깁니다. Z는 어느 쪽이든 갠트리가 움직입니다.
+        turn = True if y != last[1] else False if x != last[0] else arm
+        if turn != arm:
+            lines += ["M63", "M60"] if turn else ["M61", "M62"]
+            arm = turn
+        if index in marks:
+            lines.append(f"({marks[index]})")
+        if z < 0 and not spinning:
+            lines.append(f"S{spindle:g} M03")  # 트윈의 스핀들만 돕니다. 실제 스핀들은 사람이 켜고 끕니다.
+            spinning = True
+        lines.append(f"G01 X{x:g} Y{y:g} Z{round(z + lift, 4):g} F{speed:g}")
+    return "\n".join([*lines, "M05", "M61" if arm else "M63", "M30", "%"])
 
 
 def _look_again(gcode: str, job: SlotInput) -> tuple[dict[str, float], list[str]]:
@@ -145,7 +254,7 @@ def _look_again(gcode: str, job: SlotInput) -> tuple[dict[str, float], list[str]
         return {}, ["깎이는 곳이 없습니다"]
     long, across = ("x", "y") if job.direction == "x" else ("y", "x")
     slots.sort(key=lambda slot: slot[f"{across}_from"])
-    specimen = {"x": job.specimen.length_mm, "y": job.specimen.width_mm}
+    plate = {"x": job.specimen.length_mm, "y": job.specimen.width_mm}
     size = {
         "slot_count": [len(slots)],
         "slot_width_mm": [slot[f"{across}_to"] - slot[f"{across}_from"] for slot in slots],
@@ -157,92 +266,15 @@ def _look_again(gcode: str, job: SlotInput) -> tuple[dict[str, float], list[str]
     for key, values in size.items():
         if off := [value for value in values if abs(value - getattr(job, key)) > 0.05]:
             wrong.append(f"{names[key]} 요청 {getattr(job, key):g}, 실측 {off[0]:g}")
+    # 가로지르는 홈은 양 끝이 판의 가장자리와 만나는 것이 맞으므로, 나란한 쪽의 가장자리만 봅니다.
+    axes = [across] if job.length_mm == plate[long] else ["x", "y"]
     size["thinnest_wall_mm"] = [b[f"{across}_from"] - a[f"{across}_to"] for a, b in zip(slots, slots[1:])]
-    size["nearest_edge_mm"] = [gap for slot in slots for axis, end in specimen.items() for gap in (slot[f"{axis}_from"], end - slot[f"{axis}_to"])]
+    size["nearest_edge_mm"] = [gap for slot in slots for axis in axes for gap in (slot[f"{axis}_from"], plate[axis] - slot[f"{axis}_to"])]
+    size["nearest_hole_mm"] = [slot["hole_gap"] for slot in slots if "hole_gap" in slot]
+    for key, name in (("thinnest_wall_mm", "슬롯 사이"), ("nearest_edge_mm", "가장자리"), ("nearest_hole_mm", "고정용 구멍 둘레")):
+        if size[key] and min(size[key]) < WALL - 0.05:
+            wrong.append(f"{name} 여유 {min(size[key]):g} mm")
     measured = {key: round(min(values), 2) for key, values in size.items() if values}
     for axis in "xy":
         measured[f"center_{axis}_mm"] = round((min(slot[f"{axis}_from"] for slot in slots) + max(slot[f"{axis}_to"] for slot in slots)) / 2, 2)
     return measured, wrong
-
-
-def _room(specimen: Specimen, width: float, tool: float, depth: float, share: float) -> Area | None:
-    """공구 가운데가 다녀도 되는 네모. 로봇팔이 닿고, 시편 가장자리에 WALL만큼 남는 곳입니다."""
-    area = check_specimen(specimen, (0.0, specimen.length_mm, 0.0, specimen.width_mm * share), gantry=HERE, depth_mm=depth, lift_mm=LIFT).area_mm
-    if area is None:
-        return None
-    edge, side = WALL + width / 2, (width - tool) / 2
-    room = (max(edge, area[0] + side), min(specimen.length_mm - edge, area[1] - side), max(edge, area[2] + side), min(specimen.width_mm - edge, area[3] - side))
-    return room if room[0] < room[1] and room[2] < room[3] else None
-
-
-def _fit(job: SlotInput, width: float, room: Area, way: str) -> SlotInput | tuple[str, float]:
-    """네모 안에 들어가면 빈칸을 채운 조건을, 아니면 (바꿀 칸, 되는 값)을 돌려줍니다."""
-    long, across = (room[1] - room[0], room[3] - room[2]) if way == "x" else (room[3] - room[2], room[1] - room[0])
-    longest = math.floor(long + job.tool_diameter_mm)
-    if job.length_mm and job.length_mm > longest:
-        return "length_mm", longest
-    closest, gaps = width + WALL, max(1, job.slot_count - 1)
-    if job.slot_count > 1 and gaps * closest > across:
-        return "slot_count", math.floor(across / closest) + 1
-    if job.pitch_mm and job.slot_count > 1 and not closest <= job.pitch_mm <= across / gaps:
-        return "pitch_mm", closest if job.pitch_mm < closest else math.floor(across / gaps * 2) / 2
-    pitch = job.pitch_mm or math.floor(min(max(2 * width, closest), across / gaps) * 2) / 2
-    length = max(job.length_mm or min(USUAL_LENGTH, longest), job.tool_diameter_mm)
-    # 가운데 자리를 정해 주면, 슬롯 전체가 네모 안에 남는지 봅니다.
-    spread = {way: length - job.tool_diameter_mm, "y" if way == "x" else "x": (job.slot_count - 1) * pitch}
-    for axis, low, high in (("x", room[0], room[1]), ("y", room[2], room[3])):
-        wanted, first, last = getattr(job, f"center_{axis}_mm"), low + spread[axis] / 2, high - spread[axis] / 2
-        if wanted is not None and not first - 1e-6 <= wanted <= last + 1e-6:
-            return f"center_{axis}_mm", math.ceil(first * 2) / 2 if wanted < first else math.floor(last * 2) / 2
-    return job.model_copy(update={
-        "direction": way, "slot_width_mm": width, "step_down_mm": min(job.step_down_mm or STEP_DOWN, job.depth_mm),
-        "length_mm": length, "pitch_mm": pitch,
-    })
-
-
-def _lines(job: SlotInput, room: Area) -> list[list[float]]:
-    """슬롯을 정해 준 자리나 네모 한가운데에 나란히 놓습니다."""
-    x, y = job.center_x_mm or (room[0] + room[1]) / 2, job.center_y_mm or (room[2] + room[3]) / 2
-    offsets = [(index - (job.slot_count - 1) / 2) * job.pitch_mm for index in range(job.slot_count)]
-    half = (job.length_mm - job.tool_diameter_mm) / 2
-    lines = [(x - half, y + at, x + half, y + at) if job.direction == "x" else (x + at, y - half, x + at, y + half) for at in offsets]
-    return [[round(value, 2) for value in line] for line in lines]
-
-
-def _path(slots: list[list[float]], way: str, levels: list[float], sides: list[float], feed: float) -> tuple[list[list[float]], dict[int, str]]:
-    """모서리 위로 곧장 올라감 → 슬롯마다 조금씩 내려가며 왕복 → 모서리 위로 돌아옴. marks는 G-code에 적을 설명입니다."""
-    points, marks = [[0.0, 0.0, SAFE_Z, Z_FEED]], {0: "지금 자리에서 위로"}
-
-    def go(x: float, y: float, z: float, speed: float) -> None:
-        points.append([round(x, 4), round(y, 4), round(z, 4), speed])
-
-    for number, (x0, y0, x1, y1) in enumerate(slots, start=1):
-        marks[len(points)] = f"슬롯 {number}"
-        ends, at_end, last = ((x0, y0), (x1, y1)), 0, None
-        for depth, z in enumerate(levels):
-            # 깊이마다 옆으로 옮기는 순서를 뒤집어, 내려갈 때는 언제나 그 자리에서 곧장 내려갑니다.
-            for side in sides[::-1] if depth % 2 else sides:
-                (ax, ay), (bx, by) = ((x + (0 if way == "x" else side), y + (side if way == "x" else 0)) for x, y in (ends[at_end], ends[1 - at_end]))
-                if last is None:
-                    go(ax, ay, SAFE_Z, feed)
-                    go(ax, ay, NEAR_Z, Z_FEED)
-                go(ax, ay, z, feed if z == last else PLUNGE_FEED)
-                go(bx, by, z, feed)
-                at_end, last = 1 - at_end, z
-        go(points[-1][0], points[-1][1], SAFE_Z, Z_FEED)
-    marks[len(points)] = "처음 자리 위로"
-    go(0.0, 0.0, SAFE_Z, feed)
-    return points, marks
-
-
-def _text(title: str, points: list[list[float]], marks: dict[int, str], lift: float) -> str:
-    """UNIST 예시처럼 바뀐 축만 적습니다."""
-    lines, last = ["%", "G21 G90 G94 G17", f"({title})"], [None, None, None]
-    for index, (x, y, z, feed) in enumerate(points):
-        if index in marks:
-            lines.append(f"({marks[index]})")
-        axes = [f"{name}{word(value)}" for name, value, before in zip("XYZ", (x, y, z + lift), last) if value != before]
-        last = [x, y, z + lift]
-        if axes:
-            lines.append(" ".join(["G01", *axes, f"F{word(feed)}"]))
-    return "\n".join([*lines, "M30", "%"])

@@ -76,6 +76,13 @@ class ReachTests(unittest.TestCase):
             self.assertEqual(report.verdict, "none")
             self.assertIn("밖으로", report.message)
 
+    def test_gantry_for_x_and_arm_for_y_covers_what_was_really_cut(self) -> None:
+        # 2026-12-29의 O4001은 X 0~112.5 mm, Y -10~115 mm를 다녔습니다.
+        x_from, x_to, y_from, y_to = reach.axis_area(Specimen())
+        self.assertTrue(x_from <= 0 and x_to >= 112.5 and y_from <= -10 and y_to >= 115)
+        self.assertGreater(reach.side_margin(Specimen(), 0), reach.side_margin(Specimen(), 115))
+        self.assertIsNone(reach.axis_area(Specimen(y_mm=900)))
+
     def test_places_out_of_reach(self) -> None:
         far = check_specimen(Specimen(x_mm=1200), SMALL)
         self.assertEqual((far.verdict, far.coverage, far.area_mm), ("none", 0, None))
@@ -85,11 +92,11 @@ class ReachTests(unittest.TestCase):
         self.assertEqual(check_specimen(Specimen(x_mm=810), SMALL, gantry=HERE).verdict, "none")
 
     def test_m62_moves_the_gantry_only_within_the_allowed_range(self) -> None:
-        part, full = check_specimen(area=SMALL, moved_by="gantry"), check_specimen(area=(0, 30, 0, 30), moved_by="gantry", lift_mm=10)
-        self.assertEqual((part.verdict, part.area_mm, part.blocked_by), ("partial", [0, 30, 0, 30], "갠트리 X"))
-        self.assertEqual((part.gantry_mm, part.coverage), ([[-60, 0], [0, 30], [0, 5]], 0.5))
+        part, full = check_specimen(area=(0, 60, 0, 60), moved_by="gantry"), check_specimen(area=(0, 30, 0, 30), moved_by="gantry", lift_mm=10)
+        self.assertEqual((part.verdict, part.area_mm, part.blocked_by), ("partial", [0, 60, 0, 30], "갠트리 Y"))
+        self.assertEqual((part.gantry_mm, part.coverage), ([[-60, 0], [0, 60], [0, 5]], 0.5))
         self.assertEqual((full.verdict, full.gantry_mm), ("full", [[-30, 0], [0, 30], [0, 15]]))
-        self.assertEqual(check_specimen(area=(40, 60, 0, 30), moved_by="gantry").verdict, "none")
+        self.assertEqual(check_specimen(area=(120, 150, 0, 30), moved_by="gantry").verdict, "none")
         with patch.object(reach, "GANTRY_RANGE", ((-200, 200), (-200, 200), (0, 30))):
             self.assertEqual(check_specimen(moved_by="gantry").verdict, "full")
 

@@ -17,6 +17,7 @@ from starlette.responses import HTMLResponse, JSONResponse, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from super_agent.supervisor import aarb
 from super_agent.supervisor.work_api import Workshop
 from super_agent.supervisor.client import ClientMessage, ClientSession, STAGES
 from super_agent.supervisor.workflow import SharedTaskState, WorkflowRequest
@@ -95,7 +96,16 @@ class Dashboard:
             }
             if not registration.enabled:
                 return row
-            endpoint = registration.endpoint
+            endpoint, started = registration.endpoint, time.monotonic()
+            if registration.agent_id == "unist_task" and self.config.supervisor.mode == "autonomous" and aarb.ready(self.config.unist):
+                # 작업실은 UNIST에 G-code를 올리기만 하므로, 워커 대신 UNIST 시스템에 접속되는지 봅니다.
+                row["via"] = "시스템"
+                try:
+                    await aarb.check(self.config.unist)
+                    row.update(status="online", latency_ms=round((time.monotonic() - started) * 1000))
+                except aarb.UploadError as exc:
+                    row.update(status="offline", error=str(exc))
+                return row
             if endpoint.transport == "kafka" and self.hub is not None:
                 # 기관 PC에는 들어가는 포트가 없으므로 Kafka로 물어봅니다.
                 row["url"] = endpoint.request_topic
@@ -105,7 +115,6 @@ class Dashboard:
                 except Exception as exc:
                     row.update(status="offline", error=str(exc) or type(exc).__name__)
                 return row
-            started = time.monotonic()
             try:
                 # Client construction loads the system trust store on Windows.
                 # Keep the event loop responsive during client construction.

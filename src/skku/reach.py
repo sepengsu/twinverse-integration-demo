@@ -2,7 +2,8 @@
 
 좌표는 G-code와 같습니다. 앞에서 로봇을 바라볼 때 시편 윗면의 왼쪽 위 모서리가 0이고, X는 앞으로(보는 사람 쪽),
 Y는 오른쪽으로, Z는 위로 커집니다. 움직이는 방법도 G-code가 정합니다. M62가 있으면 로봇팔은 멈추고 갠트리만,
-M 코드가 없으면 갠트리는 멈추고 로봇팔만 움직입니다. 시편을 잡은 바이스와 부딪히는지는 보지 않습니다.
+M60이 있으면 X와 Y는 로봇팔이 Z는 갠트리가, M 코드가 없으면 갠트리는 멈추고 로봇팔만 움직입니다.
+시편을 잡은 바이스와 부딪히는지는 보지 않습니다.
 
     python -m skku.reach                     시편 윗면 전체
     python -m skku.reach --area 0 60 0 30    그중 60 x 30 mm
@@ -37,8 +38,9 @@ HOME: Point = (769.4, 0.0, -496.447)  # 관절이 모두 0도일 때의 공구 �
 TOOLS: dict[str, tuple[float, Point]] = {"mill": (0.0, (-0.5, -1.0, -5.8)), "grind": (10.0, (-0.5, -44.1, -14.7))}
 
 # ---- UNIST 코드에 없어 보수적으로 잡은 값. 실제 값을 받으면 바꿉니다. ----
-# 갠트리 X, Y, Z가 갈 수 있는 [시작, 끝] (mm). UNIST 예시 G-code처럼 30 mm까지만 인정하고, 공구가 시편에 박히지 않게 Z는 내리지 않습니다.
-GANTRY_RANGE = ((-30.0, 30.0), (-30.0, 30.0), (0.0, 30.0))
+# 갠트리 X, Y, Z가 갈 수 있는 [시작, 끝] (mm). X는 2026-12-29 실제 가공(O4001)에서 판의 112.5 mm 자리까지 갔고,
+# 나머지는 UNIST 예시 G-code의 30 mm까지만 인정합니다. 공구가 시편에 박히지 않게 Z는 내리지 않습니다.
+GANTRY_RANGE = ((-112.5, 30.0), (-30.0, 30.0), (0.0, 30.0))
 
 
 class Specimen(RobotContract):
@@ -50,6 +52,8 @@ class Specimen(RobotContract):
     length_mm: float = Field(default=150.0, gt=0, le=1000)  # X 방향
     width_mm: float = Field(default=105.0, gt=0, le=1000)   # Y 방향
     thickness_mm: float = Field(default=10.0, gt=0, le=1000)
+    # 고정용 구멍마다 [X, Y, 지름]. UNIST 판재를 찍은 사진에서 쟀습니다.
+    holes: list[list[float]] = [[75.0, 10.0, 11.0], [75.0, 95.0, 11.0]]
 
 
 class ReachReport(RobotContract):
@@ -78,6 +82,18 @@ def check_specimen(
     if moved_by == "gantry":
         return _by_gantry(specimen, area, tool, heights, enough_mm)
     return _by_arm(specimen, area, tool, gantry, heights, margin_deg, enough_mm)
+
+
+def side_margin(specimen: Specimen, y: float) -> float:
+    """X와 Z는 갠트리가 맡고 로봇팔은 좌우로만 갈 때, 시편의 Y 자리에서 관절 한계까지 남는 각도"""
+    return joint_margin(HOME[0], specimen.y_mm + y - TOOLS["mill"][1][1], HOME[2])[0]
+
+
+def axis_area(specimen: Specimen, margin_deg: float = 1.0) -> Area | None:
+    """X는 갠트리, Y는 로봇팔이 움직일 때 공구 끝이 갈 수 있는 네모(시편 좌표). UNIST가 실제로 깎은 방식입니다."""
+    zero, (low, high) = _gantry_at(specimen, 0, 0, 0, "mill")[0], GANTRY_RANGE[0]
+    sides = [y for y in range(-100, math.ceil(specimen.width_mm) + 101) if side_margin(specimen, y) >= margin_deg]
+    return (round(zero - high, 1), round(zero - low, 1), min(sides), max(sides)) if sides else None
 
 
 def reach_outline(specimen: Specimen, *, gantry: Point = (0.0, 0.0, 0.0), depth_mm: float = 0.0, lift_mm: float = 0.0, margin_deg: float = 1.0) -> list[list[float]]:

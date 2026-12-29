@@ -106,6 +106,33 @@ async def desk(answers: list[dict[str, Any]] | None = None, cau: dict[str, Any] 
             yield work, asked
 
 
+CAU = {"spindle_speed_rpm": 6000, "feed_rate_mm_min": 480, "tool_diameter_mm": 6}
+
+
+@contextlib.asynccontextmanager
+async def unist_system() -> AsyncIterator[tuple[dict[str, str], list[bytes], list[dict[str, Any]]]]:
+    """UNIST 시스템 대역. 접속 정보, 올라온 내용, 등록된 항목을 돌려줍니다."""
+    stored: list[bytes] = []
+    listed: list[dict[str, Any]] = []
+
+    async def put(request: Request) -> Response:
+        stored.append(await request.body())
+        return JSONResponse({})
+
+    async def register(request: Request) -> Response:
+        listed.append(await request.json())
+        return JSONResponse({"programId": "Program_1"})
+
+    def programs(request: Request) -> Response:
+        return JSONResponse({"programs": []}, 200 if request.headers["authorization"] == "Bearer secret-word" else 401)
+
+    port = free_port()
+    server = Starlette(routes=[Route("/api/twin/blobs", put, methods=["POST"]), Route("/api/twin/gcode", register, methods=["POST"]), Route("/api/twin/gcode", programs),
+                               Route("/api/twin/blobs/{sha}", lambda request: Response(stored[-1]))])
+    async with serve(server, port):
+        yield {"aarb_url": f"http://127.0.0.1:{port}", "aarb_token": "secret-word"}, stored, listed
+
+
 def use(name: str, **given: Any) -> dict[str, Any]:
     return {"content": None, "tool_calls": [{"id": f"call-{name}", "type": "function", "function": {"name": name, "arguments": json.dumps(given)}}]}
 
@@ -201,7 +228,7 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((job["tool_diameter_mm"], job["spindle_speed_rpm"], job["feed_rate_mm_min"], job["step_down_mm"]), (8, 9000, 480, 0.4))
         self.assertEqual({who[key] for key in ("tool_diameter_mm", "spindle_speed_rpm", "feed_rate_mm_min", "step_down_mm")}, {"중앙대"})
         self.assertNotIn("연습용", state["lines"][-1]["text"])
-        self.assertIn("공구 설정을 8 mm로", state["lines"][-1]["text"])
+        self.assertIn("공구가 8 mm인지 확인", state["lines"][-1]["text"])
 
     def test_connector_uses_only_one_selected_row_and_checks_units(self):
         packet = {"request_id": "r", "global_task_id": "t"}
@@ -231,10 +258,10 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
         async with desk() as (work, _):
             long = await work.say("슬롯 3개, 길이 120 mm, 깊이 1 mm")
             self.assertFalse(long["plan"]["possible"])
-            self.assertIn("99 mm", long["lines"][-1]["text"])
+            self.assertIn("105 mm", long["lines"][-1]["text"])
             self.assertTrue(long["lines"][-1]["text"].endswith("진행할까요?"))
             agreed = await work.say("이 값으로 진행")
-            self.assertEqual((agreed["plan"]["possible"], agreed["plan"]["input"]["length_mm"]), (True, 99))
+            self.assertEqual((agreed["plan"]["possible"], agreed["plan"]["input"]["length_mm"]), (True, 105))
             again = await work.say("길이 200")
             self.assertFalse(again["plan"]["possible"])
             other = await work.say("그럼 90으로 해줘")
@@ -284,13 +311,14 @@ class LlmTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(state["reviewed"])
 
     async def test_llm_chooses_agents_and_corrects_itself(self) -> None:
-        answers = [use("ask_cau", question="AL6061 방열용 홈", material="AL6061"), use("make_gcode", slot_count=20, depth_mm=2, direction="y"),
-                   use("make_gcode", slot_count=5, depth_mm=2, direction="y"), use("judge", ok=True, seen="홈 5개가 고르게 놓임"), {"content": "방열용 홈 5개를 만들었습니다."}]
+        answers = [use("ask_cau", question="AL6061 방열용 홈", material="AL6061"), use("make_gcode", slot_count=20, depth_mm=2, direction="y", step_down_mm=1.5),
+                   use("make_gcode", slot_count=5, depth_mm=2, direction="y", step_down_mm=1.5), use("judge", ok=True, seen="홈 5개가 고르게 놓임"), {"content": "방열용 홈 5개를 만들었습니다."}]
         async with desk(answers) as (work, asked):
             state = await work.say("AL6061 판재에 방열용 홈을 파줘. 깊이는 2 mm")
         self.assertEqual(called(state), ["cau_process", "skku_robot", "skku_robot"])
         self.assertEqual([line["state"] for line in latest(state)], ["done", "refused", "done", "done"])
         self.assertEqual((state["lines"][-1]["text"], len(state["plan"]["slots"])), ("방열용 홈 5개를 만들었습니다.", 5))
+        self.assertEqual(state["plan"]["input"]["step_down_mm"], 0.2)  # LLM이 지어낸 1.5 mm는 쓰지 않습니다.
         # 개수는 LLM이 추론했고 깊이는 사용자가 말했습니다.
         self.assertEqual((sources(state)["slot_count"], sources(state)["depth_mm"]), ("Supervisor", "사용자"))
         # LLM은 중앙대 답과, 왜 안 되는지를 보고 다시 골랐습니다.
@@ -361,21 +389,7 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await work.client.post(work.path + "/upload", json=body)).status_code, 409)
 
     async def test_a_person_uploads_the_lifted_file_first(self) -> None:
-        stored: list[bytes] = []
-        listed: list[dict[str, Any]] = []
-
-        async def put(request: Request) -> Response:
-            stored.append(await request.body())
-            return JSONResponse({})
-
-        async def register(request: Request) -> Response:
-            listed.append(await request.json())
-            return JSONResponse({"programId": "Program_1"})
-
-        port = free_port()
-        server = Starlette(routes=[Route("/api/twin/blobs", put, methods=["POST"]), Route("/api/twin/gcode", register, methods=["POST"]),
-                                   Route("/api/twin/blobs/{sha}", lambda request: Response(stored[-1]))])
-        async with serve(server, port), desk(cau={"spindle_speed_rpm": 6000, "feed_rate_mm_min": 480, "tool_diameter_mm": 6}, aarb_url=f"http://127.0.0.1:{port}", aarb_token="secret-word") as (work, _):
+        async with unist_system() as (access, stored, listed), desk(cau=CAU, **access) as (work, _):
             self.assertEqual((await work.client.post(work.path + "/upload", json={})).status_code, 400)
             state = await work.say("슬롯 2개, 깊이 1 mm")
             self.assertEqual(listed, [])  # 말만으로는 올라가지 않습니다.
@@ -388,8 +402,48 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(item["lifted"], item["plan_id"]) for item in after["uploads"]], [(True, state["plan_id"]), (False, state["plan_id"])])
         self.assertEqual((listed[0]["process"], listed[0]["file"]["name"].endswith("-test.nc")), ("milling", True))
         self.assertNotIn(b"Z-", stored[0])
-        self.assertIn(b"Z-1.", stored[1])
+        self.assertIn(b"Z-1 ", stored[1])
         self.assertNotIn("secret-word", json.dumps(after))
+
+    async def test_asked_in_words_it_waits_for_a_click(self) -> None:
+        answers = [use("ask_cau", question="조건"), use("make_gcode", slot_count=2, depth_mm=1), use("judge", ok=True, seen="홈 2개"), {"content": "만들었습니다."},
+                   use("upload_gcode", real=False), {"content": "확인 창에서 눌러 주세요."}, {"content": "네, 올라갔습니다."}]
+        for given in (answers, None):  # LLM이 있을 때와 규칙으로만 움직일 때
+            with self.subTest(llm=bool(given)):
+                async with unist_system() as (access, stored, listed), desk(given, cau=CAU, **access) as (work, asked):
+                    self.assertIsNone((await work.say("슬롯 2개, 깊이 1 mm"))["offer"])
+                    state = await work.say("좋아요. UNIST에 올려 주세요.")
+                    # 검토한 결과는 그대로 유효하고, 화면은 이 값으로 확인 창을 띄웁니다. 아직 올라간 것은 없습니다.
+                    self.assertEqual((state["offer"], state["reviewed"], listed), ("lifted", True, []))
+                    done = await work.client.post(work.path + "/upload", json={"plan_id": state["plan_id"], "lifted": True, "confirm": True})
+                    after = (await work.client.get(work.path)).json()
+                    self.assertEqual((done.status_code, after["offer"], listed[0]["file"]["name"]), (200, None, state["plan"]["names"]["lifted"]))
+                    # UNIST Agent는 답하지 않으므로 UNIST의 말이나 LLM의 말로 보이면 안 됩니다.
+                    self.assertEqual((after["lines"][-1]["who"], after["lines"][-1]["by"]), ("supervisor", "규칙"))
+                    self.assertIn("시험용 G-code를 UNIST 시스템에 올렸습니다", after["lines"][-1]["text"])
+                    if given is not None:
+                        await work.say("올라갔어?")
+                        self.assertIn("시험용 G-code를 UNIST에 올렸고", json.dumps(asked[-1]["messages"], ensure_ascii=False))
+
+    async def test_connection_is_checked_without_uploading(self) -> None:
+        async with unist_system() as (access, stored, _):
+            for token, expected in (("secret-word", "online"), ("old-word", "offline")):
+                async with desk(cau=CAU, **{**access, "aarb_token": token}) as (work, _):
+                    rows = (await work.client.get("/dashboard/api/agents")).json()["agents"]
+                    row = next(item for item in rows if item["id"] == "unist_task")
+                    self.assertEqual((row["via"], row["status"], "401" in (row["error"] or "")), ("시스템", expected, expected == "offline"))
+                    self.assertNotIn(token, json.dumps(rows))
+            self.assertEqual(stored, [])
+
+    async def test_says_why_it_cannot_be_uploaded(self) -> None:
+        async with unist_system() as (access, _, listed), desk(**access) as (work, _):  # 중앙대가 연습용 조건을 줌
+            await work.say("슬롯 2개, 깊이 1 mm")
+            state = await work.say("UNIST에 올려 주세요.")
+            self.assertEqual((state["offer"], listed), (None, []))
+            self.assertIn("연습용", state["lines"][-1]["text"])
+        async with desk(cau=CAU) as (work, _):  # 주소와 토큰이 없음
+            await work.say("슬롯 2개, 깊이 1 mm")
+            self.assertIn("설정되지 않았습니다", (await work.say("UNIST에 올려 주세요."))["lines"][-1]["text"])
 
 
 if __name__ == "__main__":

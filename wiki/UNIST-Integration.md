@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 6단계 시나리오에서 트윈 실행 | 메인 PC의 `SUPERVISOR_MODE=scenario` | SKKU 표면 경로의 `targets[]`, 좌표계, 이송속도와 회전수를 Kafka로 전달합니다. |
 | 자율 작업실에서 슬롯 G-code 확인 | 메인 PC의 `SUPERVISOR_MODE=autonomous` | 대시보드에서 `.nc`를 검토·저장합니다. UNIST 워커를 자동 호출하지 않습니다. |
-| G-code를 AARB에 등록 | 별도 서버 설정 후 사용자가 파일을 선택해 등록 | AARB에 HTTP로 등록합니다. Unity 실행은 시작되지 않습니다. |
+| 작업실의 G-code를 UNIST에 올리기 | `AARB_URL`과 `AARB_TOKEN` 설정 후 대화에서 시키고 확인 창에서 누름 | `.nc`가 UNIST 시스템(AARB)에 HTTP로 올라가고 UNIST Agent가 받아 이어서 처리합니다. Kafka 워커는 필요 없습니다. |
 
 브라우저에 보이는 [갠트리 모델](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/src/ui/models/README.md)은 G-code를 로컬에서 재생합니다. 이 모델이 움직여도 원격 Unity의 연결 상태나 실행 결과를 알 수 없습니다.
 
@@ -134,6 +134,6 @@ SUPERVISOR_MODE=scenario
 
 ## 5. G-code 파일 전달 범위
 
-현재 작업실에서는 **G-code** 탭에서 시험용 또는 가공용 파일을 선택해 다운로드합니다. 메인 PC에 `AARB_URL`과 `AARB_TOKEN`이 설정되어 있으면 검토 완료 후 수동 등록도 가능합니다. [AARB 클라이언트](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/src/super_agent/supervisor/aarb.py)는 파일과 메타데이터를 등록한 뒤 다시 읽어 원본과 비교합니다.
+작업실에서 만든 G-code는 Kafka가 아니라 UNIST 시스템(AARB)에 올려 전달합니다(2026-12-29 결정). 메인 PC에 `AARB_URL`과 `AARB_TOKEN`을 설정하고, 검토가 끝난 뒤 대화에서 “UNIST에 올려 줘”라고 하거나 **G-code** 탭의 버튼을 누릅니다. [AARB 클라이언트](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/src/super_agent/supervisor/aarb.py)는 파일을 등록한 뒤 다시 읽어 원본과 비교합니다.
 
-**후속 개발 항목**으로 같은 `a2a.unist_task.request` 토픽에서 `gcode_transfer`를 처리하는 방안을 검토할 수 있습니다. 이 기능은 현재 양쪽 코드에 구현되어 있지 않습니다. 파일명, 바이트 수, SHA-256, 중복 요청 처리, 수신 확인 응답을 먼저 합의해야 합니다. 파일 수신 확인은 시뮬레이션 승인이나 실행 결과와 분리합니다.
+UNIST Agent는 올라온 파일만 보고 처리합니다. 그래서 시험용(`O4002`, `-test.nc`)인지 가공용(`O4003`)인지, 공구 지름, 스핀들, 바이스 확인 사항을 파일 앞부분에 적습니다. 내용이 같은 파일은 새로 올라온 것으로 치지 않아 만든 시각도 함께 적습니다. UNIST가 처리한 결과는 작업실로 돌아오지 않습니다.
