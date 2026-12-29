@@ -171,7 +171,7 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
     async def test_explicit_result_takes_priority_without_model(self):
         reply = {"answer": "예전 조건은 3000 또는 3200 rpm이었습니다.", "result": VALUES}
         async with desk(cau_ask=lambda **kw: reply) as (work, _):
-            state = await work.say("슬롯 3개")
+            state = await work.say("슬롯 3개, 깊이 1 mm")
             self.assertEqual({k: state["plan"]["input"][k] for k in VALUES}, VALUES)
 
     async def test_user_answer_and_explicit_tool_have_priority_over_defaults(self):

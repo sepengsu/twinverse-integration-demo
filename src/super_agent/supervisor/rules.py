@@ -32,7 +32,7 @@ MATERIAL = re.compile(r"AL\s*-?\s*\d{4}(?:-T\d+)?|알루미늄(?:\s*\d{4})?|SUS\
 YES = re.compile(r"^\s*(?:네|넵|예|응|어|그래|좋아|ㅇㅇ|ㅇㅋ|오케이|ok|yes|그렇게|이 값으로)", re.I)
 SEND = re.compile(r"UNIST|유니스트|시험용|가공용|보내", re.I)
 # 아무도 정하지 않았을 때 씁니다. 답할 때 임의로 정했다고 알립니다.
-DEFAULTS = {"slot_count": 3, "depth_mm": 1.0}
+DEFAULTS = {"slot_count": 3, "depth_mm": 0.1}  # UNIST에서 실제로 깎은 O4001과 같습니다.
 
 
 def read_wishes(text: str) -> dict[str, Any]:
