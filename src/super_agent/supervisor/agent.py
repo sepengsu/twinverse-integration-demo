@@ -249,8 +249,8 @@ class Work:
                 return await self._with_rules(text)
             self.memory.append(message)
             if not message.get("tool_calls"):
-                if self.checked and message.get("content"):
-                    return message["content"]
+                if self.checked and (said := (message.get("content") or "").strip()):
+                    return said
                 if self.checked:
                     return await self._with_rules(text)
                 # 만들고 나서 확인을 건너뛰면 한 번 되돌려 보냅니다.
