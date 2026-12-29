@@ -24,6 +24,7 @@ class KafkaRequestEnvelope(BaseModel):
     capability: str
     # 다른 과제와 함께 쓰는 서버라 답장은 a2a.….reply 칸에만 넣습니다.
     reply_topic: str = Field(pattern=r"^a2a\.[a-zA-Z0-9_.-]+\.reply$")
+    signature: str | None = None  # UNIST에 가공을 맡길 때만 넣습니다. 만드는 법은 unist/README.md에 있습니다.
     task: dict[str, Any] = Field(default_factory=dict)
 
     def encode(self) -> bytes:

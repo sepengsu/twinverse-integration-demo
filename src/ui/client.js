@@ -18,7 +18,7 @@ const endpoint = () => root() + "/" + session.id;
 const get = key => { try { return sessionStorage.getItem(key); } catch { return null; } };
 const keep = (key, value) => { try { sessionStorage.setItem(key, value); } catch {} };
 const element = chatElement;
-const gallery = createMachiningView(api, alertUser, refresh, controls);
+const gallery = createMachiningView(api, alertUser, refresh);
 let lastMessages = "";
 async function api(path, body, timeout = 12000) {
   const options = {cache: "no-store", signal: AbortSignal.timeout(timeout)};
@@ -60,7 +60,7 @@ function plot(points) {
 function controls() {
   const current = auto() ? null : session?.stages?.[session.completed];
   const busy = !!session?.busy, listening = !!recognition;
-  const locked = !session || busy || session.uploading || submitting || offline || (!auto() && (!session.configured || !current));
+  const locked = !session || busy || submitting || offline || (!auto() && (!session.configured || !current));
   draft.disabled = locked;
   draft.readOnly = listening;
   $("send").disabled = locked || listening || !draft.value.trim();
@@ -74,7 +74,7 @@ function controls() {
   $("mic").setAttribute("aria-pressed",String(listening));
   $("mic").querySelector("span").textContent = listening ? "인식 종료" : "음성 입력";
   $("listen").textContent = listening ? "듣는 중…" : "";
-  $("new").disabled = submitting || busy || !!session?.uploading || listening;
+  $("new").disabled = submitting || busy || listening;
   $("another").disabled = submitting;
   $("path-fields").disabled = locked || listening || $("path-fields").hidden;
   document.querySelectorAll(".examples button, .retry").forEach(button => button.disabled = locked || listening);
@@ -147,8 +147,10 @@ function workLine(line) {
   const caption = line.state === "working" ? "" : line.state === "failed" ? "요청 실패" :
     line.state === "refused" ? "조건 확인 필요" : line.title === "검토" ? "검토 완료" : completed[who] || "완료";
   const metrics = (line.values || []).map(([k,v]) => k+" "+v);
+  if (line.file) metrics.push("📎 " + line.file);
   if (line.title === "검토" && line.state === "done" && line.text && !line.order) metrics.unshift("검토 완료");
-  const status = line.state === "working" ? "working" : ["failed","refused"].includes(line.state) ? "failed" : "completed";
+  const status = ["working", "input_required"].includes(line.state) ? line.state :
+    ["failed","refused"].includes(line.state) ? "failed" : "completed";
   const reply = chatReply({agent:who, status, text:line.text || caption, metrics, by:who === "supervisor" && line.by});
   if (line.task_id) {
     const trace = marker("", line.task_id);
@@ -247,10 +249,11 @@ function render(data) {
   }));
   const rows = data.lines || data.turns;
   const last = rows.at(-1);
-  draft.placeholder = last?.needs_input ? (last.who === "supervisor" ? "Supervisor 질문에 답해 주세요" : "중앙대 질문에 답해 주세요") :
+  draft.placeholder = last?.needs_input && last.agent === "unist_task" ? "UNIST와 조건을 확인한 뒤 새 계획을 요청하세요" :
+    last?.needs_input ? (last.who === "supervisor" ? "Supervisor 질문에 답해 주세요" : "중앙대 질문에 답해 주세요") :
     isWork ? "메시지를 입력하세요" : prompts[data.completed] || "";
   // Supervisor가 생각하는 동안에는 Supervisor의 말풍선에서 기다립니다.
-  const thinking = isWork && data.busy && last?.state !== "working";
+  const thinking = isWork && data.busy && !data.offer && last?.state !== "working";
   messages(thinking ? [...rows, {who:"supervisor", state:"working"}] : rows);
   controls();
 }
@@ -269,7 +272,7 @@ async function refresh() {
     if (data.revision > session.revision) draft.value = "";
     offline = false;
     render(data);
-    if (data.busy || data.uploading) schedule();
+    if (data.busy) schedule();
     else scheduleSnapshot();
   } catch (error) {
     if (session?.id !== sid) return;
@@ -305,7 +308,7 @@ async function openSession(reset=false) {
     data ||= await api(root(), {});
     keep(storageKey(),data.id);
     render(data);
-    if (data.busy || data.uploading) schedule();
+    if (data.busy) schedule();
     $("conversation").scrollTop = $("conversation").scrollHeight;
   } catch (error) {
     alertUser("대화를 열지 못했습니다. " + error.message + " 새 대화로 다시 시도하세요.");

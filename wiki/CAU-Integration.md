@@ -81,13 +81,13 @@ with suppress(asyncio.CancelledError):
 
 Windows PowerShell에서 `jaewon-integration` 저장소를 엽니다. 처음 설치할 때 `.\demo.cmd setup`을 실행하고 저장소 루트의 `site.env`에 공통 브로커 주소를 입력합니다.
 
-중앙대가 문자열로 답하면 메인 Supervisor에서 모델 설정을 활성화합니다. 다음은 OpenRouter 사용 예시입니다. 키는 메인 PC에만 보관합니다.
+중앙대가 문자열로 답하면 메인 Supervisor에서 모델 설정을 활성화합니다. 기본 모델은 OpenRouter의 Claude Sonnet 5.6입니다. 기존 `site.env`에 모델을 적어 두었다면 그 값이 우선합니다. 키는 메인 PC에만 보관합니다.
 
 ```dotenv
 SUPERVISOR_MODE=scenario
 WORK_LLM_ENABLED=true
-SUPERVISOR_AGENT_MODEL=openrouter:google/gemini-3-flash-preview
-SUPERVISOR_AGENT_KWARGS={}
+SUPERVISOR_AGENT_MODEL=openrouter:anthropic/claude-sonnet-5.6
+SUPERVISOR_AGENT_KWARGS={"reasoning_effort":"low"}
 OPENROUTER_API_KEY=<메인 PC의 OpenRouter 키>
 ```
 

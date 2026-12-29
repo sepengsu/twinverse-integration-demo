@@ -1,9 +1,10 @@
 """웹 브라우저에서 단일 화면, 서버별 대화 방식, 통신 기록, 3D, 모바일을 확인합니다.
 
-CAU 및 UNIST는 메모리에서 응답합니다. 외부 모델, AWS, AARB를 호출하지 않습니다.
+CAU 및 UNIST는 메모리에서 응답합니다. 외부 모델과 AWS를 호출하지 않습니다.
 """
 
 import asyncio
+import tempfile
 from pathlib import Path
 
 from playwright.async_api import Page, async_playwright
@@ -13,7 +14,8 @@ from skku.app import create_skku_app
 from super_agent.supervisor.app import create_supervisor_app
 from tests.site_support import free_port, serve
 from tests.test_kafka_transport import mixed_site
-from tests.test_work import CAU, unist_system
+from tests.test_work import CAU
+from unist.receive import Receiver
 
 
 async def send(page: Page, text: str) -> None:
@@ -141,7 +143,7 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         assert "Z-" not in await page.inner_text("#slot-code")
         await page.select_option("#file-kind", "real")
         assert "Z-" in await page.inner_text("#slot-code")
-        assert not await page.is_visible("#upload")
+        assert await page.is_disabled("#send-file")
         await send(page, "두 개로 바꿔줘")
         await page.wait_for_function("document.getElementById('mill-heading').textContent.includes('슬롯 2개')")
         await page.wait_for_function("!document.getElementById('draft').disabled")
@@ -175,38 +177,47 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         await page.goto("about:blank")
 
 
-async def verify_upload(page: Page) -> None:
+async def verify_transfer(page: Page) -> None:
     def answer(**kwargs):
         return {"answer": "조건 확정", "result": CAU}
 
-    async with unist_system() as (access, stored, listed), mixed_site(cau_ask=answer, unist=access) as client:
-        await page.goto(str(client.base_url).rstrip("/") + "/dashboard")
-        await page.wait_for_selector("#workspace-nav")
-        await send(page, "슬롯 2개, 깊이 1 mm")
-        await page.wait_for_function("document.getElementById('review-state').innerText === '검토 완료'")
-        await send(page, "UNIST에 올려 줘")
-        await page.wait_for_selector("#file-confirm[open]")
-        await page.wait_for_function("document.getElementById('agent-health').textContent.includes('UNIST 파일 등록 (AARB)')")
-        assert "-test.nc" in await page.inner_text("#file-summary")
-        assert "슬롯 2개" in await page.inner_text("#file-summary")
-        await page.click('#file-confirm [value="cancel"]')
-        await page.wait_for_selector("#file-confirm", state="hidden")
-        await page.reload()
-        await page.wait_for_function("document.getElementById('review-state').innerText === '검토 완료'")
-        await page.wait_for_selector('#site-mode[data-remote=true]', state="attached")
-        await page.wait_for_selector("#player")
-        assert not await page.is_visible("#file-confirm")
-        assert not stored and not listed
-        await send(page, "시험용 올려 줘")
-        await page.wait_for_selector("#file-confirm[open]")
-        original = await page.text_content("#slot-code")
-        assert not stored and not listed and "Z-" not in original
-        await page.click('#file-confirm [value="yes"]')
-        await page.wait_for_selector('#edge-unist[data-direction="response"]', state="attached")
-        await page.wait_for_function("document.getElementById('upload').textContent === '올리기 완료'")
-        assert stored == [original.encode()] and len(listed) == 1
-        assert await page.is_disabled("#upload")
-        await page.goto("about:blank")
+    with tempfile.TemporaryDirectory() as tmp:
+        receiver = Receiver("ui-test", Path(tmp))
+        async with mixed_site(cau_ask=answer, receiver=receiver, token="ui-test") as client:
+            await page.goto(str(client.base_url).rstrip("/") + "/dashboard")
+            await page.wait_for_selector("#workspace-nav")
+            await send(page, "슬롯 2개, 깊이 1 mm")
+            await page.wait_for_function("document.getElementById('review-state').innerText === '검토 완료'")
+            await send(page, "UNIST에 보내 줘")
+            await page.wait_for_selector("#file-confirm[open]")
+            assert "-test.nc" in await page.inner_text("#file-summary")
+            assert "슬롯 2개" in await page.inner_text("#file-summary")
+            assert "현장 작업자" in await page.inner_text("#file-message")
+            await page.click('#file-confirm [value="cancel"]')
+            await page.wait_for_function("!document.getElementById('draft').disabled")
+            await page.reload()
+            await page.wait_for_function("document.getElementById('review-state').innerText === '검토 완료'")
+            await page.click('[data-view="code"]')
+            assert not await page.is_visible("#file-confirm")
+            assert not list(receiver.folder.rglob("*.nc"))
+            await page.click("#send-file")
+            await page.wait_for_selector("#file-confirm[open]")
+            original = await page.text_content("#slot-code")
+            assert not list(receiver.folder.rglob("*.nc")) and "Z-" not in original
+            await page.click('#file-confirm [value="yes"]')
+            await page.wait_for_function("document.getElementById('messages').textContent.includes('장비는 실행하지 않았습니다')")
+            file, = receiver.folder.rglob("*.nc")
+            assert file.read_bytes() == original.encode()
+            assert await page.is_disabled("#send-file")
+            await page.select_option("#file-kind", "real")
+            await page.click("#send-file")
+            await page.wait_for_selector("#file-confirm[open]")
+            assert "가공용" in await page.inner_text("#file-title")
+            assert "6,000 rpm" in await page.inner_text("#file-message")
+            await page.click('#file-confirm [value="cancel"]')
+            await page.wait_for_function("!document.getElementById('draft').disabled")
+            assert len(list(receiver.folder.rglob("*.nc"))) == 1
+            await page.goto("about:blank")
 
 
 async def verify_local_view(page: Page) -> None:
@@ -247,7 +258,7 @@ async def main(screenshots: Path | None = None) -> None:
                 stop(){ this.onend() }
             }""")
             await verify_remote_view(page, screenshots)
-            await verify_upload(page)
+            await verify_transfer(page)
             await verify_local_view(page)
             assert not errors, errors
             print("OK: unified workspace, speech input, 6 steps, slot milling, 3D, G-code, chat, mobile, UNIST confirmation, local SKKU")

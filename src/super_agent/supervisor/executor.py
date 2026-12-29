@@ -51,7 +51,7 @@ from super_agent.supervisor.telemetry import TraceStore
 A2AClientFactory = Callable[[AgentEndpoint], Any]
 INCOMING_KINDS = {"http_response", "kafka_reply", "task_progress"}
 # Twinverse 장면을 쓰지 않는 기능입니다.
-SCENE_FREE_CAPABILITIES = {"surface_path_planning", "slot_milling", "task_execution"}
+SCENE_FREE_CAPABILITIES = {"surface_path_planning", "slot_milling", "task_execution", "gcode_machining"}
 
 
 def _check_execution_ids(payload: dict[str, Any], data: dict[str, Any]) -> None:
@@ -68,6 +68,10 @@ def _matched_cancel_result(client: Any, payload: dict[str, Any]) -> A2ATaskResul
         except ValueError:
             return None
     return result
+
+
+class ConfirmedGcodeRequest(WorkflowRequest):
+    """작업실의 일회성 확인을 마친 요청입니다. 외부 JSON은 WorkflowRequest로만 읽습니다."""
 
 
 class SupervisorWorkflowExecutor:
@@ -173,6 +177,11 @@ class SupervisorWorkflowExecutor:
             state.tasks = _clone_tasks(graph)
             state = await self._update_state(state)
 
+            if node.capability == "gcode_machining" and not (
+                isinstance(request, ConfirmedGcodeRequest) and request.workflow_mode == "direct"
+                and endpoint.agent_id == "unist_task" and endpoint.transport == "kafka"
+            ):
+                raise ValueError("G-code는 작업실에서 검토한 파일을 확인한 뒤에만 UNIST로 보낼 수 있습니다.")
             payload = self._payload_for_node(request, state, node)
             self.trace_store.emit(request.global_task_id, "delegation_started", source="supervisor", target=endpoint.agent_id,
                                   task_node_id=node.task_node_id, capability=node.capability, data=payload)
@@ -386,7 +395,7 @@ class SupervisorWorkflowExecutor:
     ) -> None:
         state = await self._keep_task_result(state, result)
         message = "작업을 취소했습니다."
-        if node.capability == "task_execution":
+        if node.capability in ("task_execution", "gcode_machining"):
             kept = state.artifacts.get("task_result")
             message = _error_message(kept) if kept else "취소를 요청했지만 UNIST의 정지 확인을 받지 못했습니다. 현장에서 실제 상태를 확인하세요."
         graph.mark_failed(node.task_node_id, message, a2a_task_id=result.task_id if result is not None else None)

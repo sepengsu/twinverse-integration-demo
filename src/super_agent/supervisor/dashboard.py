@@ -17,7 +17,6 @@ from starlette.responses import HTMLResponse, JSONResponse, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from super_agent.supervisor import aarb
 from super_agent.supervisor.work_api import Workshop
 from super_agent.supervisor.client import ClientMessage, ClientSession, STAGES
 from super_agent.supervisor.workflow import SharedTaskState, WorkflowRequest
@@ -96,7 +95,7 @@ class Dashboard:
             }
             if not registration.enabled:
                 return row
-            endpoint = registration.endpoint
+            endpoint, started = registration.endpoint, time.monotonic()
             if endpoint.transport == "kafka" and self.hub is not None:
                 # 기관 PC에는 들어가는 포트가 없으므로 Kafka로 물어봅니다.
                 row["url"] = endpoint.request_topic
@@ -106,7 +105,6 @@ class Dashboard:
                 except Exception as exc:
                     row.update(status="offline", error=str(exc) or type(exc).__name__)
                 return row
-            started = time.monotonic()
             try:
                 # Client construction loads the system trust store on Windows.
                 # Keep the event loop responsive during client construction.
@@ -123,18 +121,7 @@ class Dashboard:
                 row.update(status="offline", error=str(exc) or type(exc).__name__)
             return row
 
-        async def probe_aarb() -> dict[str, Any] | None:
-            # 파일 등록 서버는 UNIST의 Kafka 워커와 독립적으로 점검합니다.
-            if self.config.supervisor.mode != "autonomous" or not aarb.ready(self.config.unist):
-                return None
-            started = time.monotonic()
-            try:
-                await aarb.check(self.config.unist)
-            except aarb.UploadError as exc:
-                return {"status": "offline", "error": str(exc)}
-            return {"status": "online", "latency_ms": round((time.monotonic() - started) * 1000)}
-
-        aarb_status, *rows = await asyncio.gather(probe_aarb(), *(probe(item) for item in self.registry.registrations()))
+        rows = await asyncio.gather(*(probe(item) for item in self.registry.registrations()))
         rows.insert(0, {
             "id": "supervisor", "name": self.config.supervisor.name,
             "url": str(request.base_url).rstrip("/"), "capabilities": ["direct_agent_task", "manufacturing_pilot_workflow"],
@@ -144,7 +131,7 @@ class Dashboard:
         site = None
         if "unist_task" in self.config.agents:
             site = self.config.unist.model_dump(mode="json", include={"limits", "robot_id", "scene_id", "allow_machine_run"})
-        return JSONResponse({"agents": rows, "site": site, "aarb": aarb_status}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"agents": rows, "site": site}, headers={"Cache-Control": "no-store"})
 
     async def preflight(self, request: Request) -> JSONResponse:
         origin = request.headers.get("origin")

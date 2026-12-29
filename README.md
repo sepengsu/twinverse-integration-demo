@@ -7,9 +7,9 @@
 | 메인 PC | 대화를 관리하고 세 기관에 요청을 보내 결과를 검토합니다. | [실행 방법](#통합-대시보드-시작) · [체크리스트](#업데이트-체크리스트) |
 | 중앙대 | Kafka에서 `process_planning` 요청을 받아 기존 Supervisor의 추가 질문 또는 확정 조건을 돌려줍니다. | [CAU Wiki](https://github.com/sepengsu/twinverse-integration-demo/wiki/CAU-Integration) · [저장소 문서](wiki/CAU-Integration.md) |
 | 성균관대 | `slot_milling` 또는 `surface_path_planning`으로 요청받은 G-code와 경로점을 반환합니다. | [SKKU 저장소](https://github.com/sepengsu/skku-alchemist-gcode-generator) · [SKKU Wiki](https://github.com/sepengsu/twinverse-integration-demo/wiki/SKKU-Integration) · [저장소 문서](wiki/SKKU-Integration.md) |
-| UNIST | Kafka에서 `task_execution` 요청의 경로점을 받아 작업자 승인 후 Unity 시뮬레이션 결과를 돌려줍니다. | [UNIST Wiki](https://github.com/sepengsu/twinverse-integration-demo/wiki/UNIST-Integration) · [저장소 문서](wiki/UNIST-Integration.md) |
+| UNIST | Unity 경로 실행(`task_execution`)과 승인된 G-code 전송(`gcode_machining`)을 구분합니다. | [UNIST Wiki](https://github.com/sepengsu/twinverse-integration-demo/wiki/UNIST-Integration) · [저장소 문서](wiki/UNIST-Integration.md) |
 
-**G-code를 어디까지 전달하나요?** 자율 작업실에서 SKKU가 생성한 슬롯 G-code는 Kafka로 메인 PC에 도착합니다. 대시보드에서 `.nc` 파일을 검토·저장하고 사용자가 확인한 파일만 UNIST의 AARB에 올립니다. 6단계 시나리오에서 UNIST로 전송하는 데이터는 표면 경로점 `targets[]`입니다.
+**G-code를 어디까지 전달하나요?** 자율 작업실에서 SKKU가 생성한 슬롯 G-code는 Kafka로 메인 PC에 도착합니다. 대시보드에서 `.nc` 파일을 검토·저장하고 사용자가 확인한 파일만 UNIST에 서명된 A2A 메시지로 보냅니다. [수신 전용 프로그램](unist/README.md)은 파일만 저장합니다. 6단계 시나리오에서 UNIST로 전송하는 데이터는 표면 경로점 `targets[]`입니다.
 
 ## 업데이트 체크리스트
 
@@ -29,7 +29,7 @@
 - [ ] **중앙대** — 실제 Supervisor가 추가 질문을 한 뒤 앞선 입력을 유지하는지 확인합니다. 최종 회전수·이송속도·회당 절입을 대시보드의 **가공 조건**과 대조합니다.
 - [ ] **SKKU** — 사용자 지정값과 상한 적용 여부를 확인하고, 최종 절입 깊이를 생성된 G-code의 Z 단계와 비교합니다.
 - [ ] **UNIST** — Unity에서 승인·거절을 각각 시험하고 경로의 `path_id`가 요청과 결과에서 같은지 확인합니다.
-- [ ] **AARB 사용 시** — 검토한 파일을 직접 등록하고 등록 결과와 파일 일치 여부를 확인합니다.
+- [ ] **UNIST 파일 전송 시험** — 양쪽에서 `UNIST_TOKEN`을 설정하고 시험용 파일의 확인·취소, 저장 결과와 원본 일치를 확인합니다.
 
 ### 후속 개발
 
@@ -85,12 +85,12 @@ SKKU는 화면에 보이는 줄 간격과 접근 높이를 사용합니다. 예�
 
 - AWS 모드에서 “6 mm 엔드밀로 슬롯 3개, 깊이 1 mm”를 보내면 CAU에 공정조건을 묻고 SKKU에 슬롯 가공 계획을 요청합니다. CAU가 추가 질문을 하면 같은 대화에서 답합니다. 공구 지름을 사용자와 CAU 모두 지정하지 않으면 입력을 요청합니다.
 - 로컬에서는 외부 워커 연결이 없어도 화면의 예시를 눌러 SKKU 계획을 확인할 수 있습니다. 공구 지름, 회전수, 이송속도를 포함하세요. 화면 예시는 소프트웨어 테스트에 쓰는 값입니다.
-- **3D 미리보기**는 브라우저에서 생성된 G-code를 읽어 갠트리 로봇, 판재와 공구 경로를 그립니다. 기존 SKKU 파일은 갠트리가 고정됩니다. 150 × 105 mm 판재의 **UNIST 예시**를 켜면 갠트리 이동과 고정 구멍을 볼 수 있습니다. 예시는 경로 계산, 검토용 이미지, 저장·등록 파일에 영향을 주지 않습니다. 이 화면은 UNIST Unity나 실장비와 실시간으로 동기화되지 않습니다.
+- **3D 미리보기**는 브라우저에서 생성된 G-code를 읽어 갠트리 로봇, 판재와 공구 경로를 그립니다. 기존 SKKU 파일은 갠트리가 고정됩니다. 150 × 105 mm 판재의 **UNIST 예시**를 켜면 갠트리 이동과 고정 구멍을 볼 수 있습니다. 예시는 경로 계산, 검토용 이미지, 저장·전송 파일에 영향을 주지 않습니다. 이 화면은 UNIST Unity나 실장비와 실시간으로 동기화되지 않습니다.
 - **가공 조건**은 각 수치의 출처와 상한 적용 내역을 보여 줍니다. **통신 기록**에서 실행별 A2A 데이터를 확인하세요.
 - **G-code**에서 시험용과 가공용 파일을 구분해 검토하고 저장합니다. 작업실은 판재 모서리를 기준으로 슬롯을 계산합니다. 6단계의 작업 원점과 경로점 검증은 별도로 유지됩니다. 작업실은 UNIST 시뮬레이션을 자동으로 호출하지 않습니다.
-- **AARB 등록**은 `AARB_URL`과 `AARB_TOKEN`이 설정돼 있으면 사용할 수 있습니다. 대시보드에서 AARB의 HTTP 연결 상태와 UNIST Kafka 워커 상태를 따로 확인할 수 있습니다.
-- 검토 후 **UNIST에 올리기**를 누르거나 대화에 “UNIST에 올려 줘”라고 입력하세요. 대화에서는 시험용이 기본입니다. 가공용은 “가공용을 UNIST에 올려 줘”라고 명시하세요. 확인창에서 파일명과 가공 조건을 확인하고 **올리기**를 눌러야 전송됩니다. 연습용 조건은 등록할 수 없습니다.
-- 업로드 후에는 AARB에서 파일을 다시 읽어 원본과 대조합니다. 장비 실행 여부와 이후 처리 결과는 UNIST에서 확인하세요.
+- **UNIST에 보내기**는 AWS 자율 작업실에서 사용합니다. 메인 PC `site.env`와 UNIST PC 환경에 동일한 `UNIST_TOKEN`을 설정하세요. 값이 비어 있으면 전송을 차단합니다. 기존 AARB 업로드는 사용하지 않습니다.
+- 검토를 마치고 G-code 탭에서 파일을 선택하거나 대화에 “시험용을 UNIST에 보내 줘”라고 입력하세요. 기본은 시험용입니다. 가공용은 “가공용을 UNIST에 보내 줘”처럼 종류를 명시합니다. 요청문과 파일명을 확인하고 5분 안에 **보내기**를 눌러야 전송합니다. 연습용 조건, 검토 실패, 중복 요청은 차단합니다.
+- 메인 PC는 요청문과 파일을 묶어 서명하고, Kafka에서 진행 상태와 최종 답변을 받습니다. 파일 수신은 현장 가공 승인을 의미하지 않습니다. [UNIST 수신기 실행과 통신 규격](unist/README.md)을 참고하세요.
 
 ### 중앙대가 텍스트로만 답하는 경우
 
@@ -154,12 +154,12 @@ kafka_task = asyncio.create_task(serve_run_agent(run_agent, supervisor))
 
 ### 메인 Supervisor LLM 설정
 
-중앙대의 자유 형식 답변을 해석하려면 메인 PC에서 모델을 켭니다. AWS 모드는 `site.env`, 로컬 모드는 `.env`에 설정하고 Supervisor를 다시 시작합니다. `SUPERVISOR_MODE`는 `autonomous` 또는 `scenario`로 두세요. OpenRouter로 Gemini 3 Flash Preview를 사용하는 예입니다.
+중앙대의 자유 형식 답변을 해석하려면 메인 PC에서 모델을 켭니다. AWS 모드는 `site.env`, 로컬 모드는 `.env`에 설정하고 Supervisor를 다시 시작합니다. `SUPERVISOR_MODE`는 `autonomous` 또는 `scenario`로 두세요. 기본 모델은 OpenRouter의 Claude Sonnet 5.6입니다. 기존 환경 파일에 다른 모델이 명시되어 있으면 해당 값이 우선합니다.
 
 ```dotenv
 WORK_LLM_ENABLED=true
-SUPERVISOR_AGENT_MODEL=openrouter:google/gemini-3-flash-preview
-SUPERVISOR_AGENT_KWARGS={}
+SUPERVISOR_AGENT_MODEL=openrouter:anthropic/claude-sonnet-5.6
+SUPERVISOR_AGENT_KWARGS={"reasoning_effort":"low"}
 OPENROUTER_API_KEY=<메인 PC의 OpenRouter 키>
 ```
 

@@ -8,6 +8,7 @@ import uuid
 from unittest.mock import patch
 
 import httpx
+from pydantic import SecretStr
 from aiokafka.admin import AIOKafkaAdminClient, NewTopic
 
 from agent_shared.config import load_config
@@ -24,12 +25,15 @@ from tools import cau_connector
 
 
 @contextlib.asynccontextmanager
-async def mixed_site(broker="", *, process=None, cau_ask=None, llm=None, unist=None, supervisor_mode="autonomous"):
+async def mixed_site(broker="", *, process=None, cau_ask=None, llm=None, unist=None, receiver=None, token="", quiet=None, supervisor_mode="autonomous"):
     """실제 브로커가 없으면 KafkaLink의 바이트 전송만 메모리에서 대체합니다."""
     config = load_config("config/unist_visit.yaml", "site.env.example", site_mode="aws")
     config.kafka.bootstrap_servers = broker or "test.invalid:9092"
     config.llm = type(config.llm).model_validate(llm or {})
     config.unist = type(config.unist).model_validate(unist or {})
+    config.kafka.unist_token = SecretStr(token)
+    if quiet:
+        config.kafka.idle_reply_timeout_seconds = quiet
     config.supervisor.mode = supervisor_mode
     config.supervisor.record_dir = None
     config.supervisor.port = free_port()
@@ -81,6 +85,26 @@ async def mixed_site(broker="", *, process=None, cau_ask=None, llm=None, unist=N
                 stack.push_async_callback(connector.close)
                 continue
             agent = config.require_agent(role)
+            if role == "unist_task" and receiver:
+                receiver.reply_topic = config.kafka.reply_topic
+                topic = agent.request_topic(role)
+                if broker:
+                    ready = asyncio.Event()
+                    service = asyncio.create_task(receiver.serve(broker, topic, ready))
+
+                    async def stop_receiver():
+                        service.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await service
+
+                    stack.push_async_callback(stop_receiver)
+                    await asyncio.wait_for(ready.wait(), timeout=30)
+                else:
+                    async def answer(topic, raw):
+                        receivers[topic](raw)
+
+                    receivers[topic] = lambda raw: asyncio.create_task(receiver.receive(raw, answer))
+                continue
             if role == "skku_robot":
                 handler, card, health = build_handler(agent)
                 launch = start_skku

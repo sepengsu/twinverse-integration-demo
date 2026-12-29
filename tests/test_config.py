@@ -43,6 +43,17 @@ agents:
 
 
 class ConfigTests(unittest.TestCase):
+    def test_sonnet_default_and_unist_secret(self):
+        env = self.root / "demo.env"
+        env.write_text("UNIST_TOKEN=00001111\n", encoding="utf-8")
+        with patch.dict(os.environ, {}, clear=True):
+            for filename in (self.yaml_file, "config/agents.yaml", "config/unist_visit.yaml"):
+                config = load_config(filename, env)
+                self.assertEqual(config.llm.supervisor_agent_model, "openrouter:anthropic/claude-sonnet-5.6")
+                self.assertEqual(config.llm.supervisor_agent_kwargs, {"reasoning_effort": "low"})
+                self.assertEqual(config.kafka.unist_token.get_secret_value(), "00001111")
+                self.assertNotIn("00001111", config.model_dump_json())
+
     def test_supervisor_mode_is_selected_on_the_server(self):
         from pydantic import ValidationError
         env = self.root / "server.env"

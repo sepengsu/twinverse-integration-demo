@@ -1,12 +1,12 @@
 "use strict";
 
 // 3D를 사용할 수 없는 환경에서도 조건·통신 기록·G-code를 조회할 수 있습니다.
-function createMachiningView(request, alertUser, refresh, controls) {
+function createMachiningView(request, alertUser, refresh) {
   const plate = {length_mm:150,width_mm:105,thickness_mm:10};
   const exampleHoles = [[75,10,11],[75,95,11]];
   const reference = $("unist-reference");
   const clock = seconds => String(Math.floor(seconds / 60)).padStart(2,"0") + ":" + String(Math.floor(seconds % 60)).padStart(2,"0");
-  let active = false, state, plan, scene, loading, pending, pictured, offered, selected = "preview";
+  let active = false, state, plan, scene, loading, pictured, offered, selected = "preview";
   function view(name) {
     selected = name;
     const show = active && name !== "events";
@@ -95,17 +95,17 @@ function createMachiningView(request, alertUser, refresh, controls) {
   }
   function lifted() { return $("file-kind").value === "lifted"; }
   function showFile() {
-    const ready = !!plan?.possible && state.reviewed && !state.busy;
-    const sent = state.uploads.some(row => row.plan_id === plan?.plan_id && row.lifted === lifted());
+    const ready = !!plan?.possible && state.reviewed;
+    const kind = $("file-kind").value, sent = state.dispatched.includes(kind);
     $("slot-code").textContent = plan?.possible ? plan[lifted() ? "lifted_gcode" : "gcode"] : "";
     $("code-save").disabled = $("code-copy").disabled = !ready;
-    $("upload").hidden = !state.aarb;
-    $("upload").disabled = !ready || state.practice || sent || !!pending || state.uploading;
-    $("upload").textContent = sent ? "올리기 완료" : pending || state.uploading ? "올리는 중" : "UNIST에 올리기";
+    $("send-file").hidden = !state.has_unist;
+    $("send-file").disabled = !ready || !state.can_send || state.busy || state.practice || sent;
+    $("send-file").textContent = sent ? "전송 요청함" : "UNIST에 보내기";
     $("file-note").textContent = !plan ? "슬롯 계획을 생성하면 이곳에서 파일을 확인할 수 있습니다." :
-      !plan.possible ? plan.message : !ready ? "현재 지시의 검토를 통과한 결과만 저장하고 올릴 수 있습니다." :
-      state.practice ? "연습용 조건으로 생성한 계획은 UNIST에 올릴 수 없습니다." :
-      plan.names[$("file-kind").value] + (state.aarb ? "" : " · UNIST 업로드 연결 미설정");
+      !plan.possible ? plan.message : !ready ? "현재 지시의 검토를 통과한 결과만 저장하고 보낼 수 있습니다." :
+      state.practice ? "연습용 조건으로 생성한 계획은 UNIST에 보낼 수 없습니다." :
+      plan.names[kind] + (state.has_unist && !state.can_send ? " · UNIST_TOKEN 설정 필요" : "");
   }
   function update(data, next) {
     const first = !state, changed = first || plan?.plan_id !== next?.plan_id;
@@ -121,15 +121,32 @@ function createMachiningView(request, alertUser, refresh, controls) {
     $("review-state").textContent = state.busy ? "처리 중" : !plan ? "계획 대기" :
       !plan.possible ? "조건 확인 필요" : state.reviewed ? state.practice ? "연습용 · 검토 완료" : "검토 완료" : "재검토 필요";
     showFile();
-    // 대화에서 올리라고 하면 확인 창을 한 번 띄웁니다. 새로고침한 화면에서는 다시 띄우지 않습니다.
-    if (first && !state.busy) offered = state.revision;
-    if (state.offer && state.reviewed && !state.busy && offered !== state.revision) {
-      offered = state.revision;
-      $("file-kind").value = state.offer;
-      showFile();
-      view("code");
-      $("upload").click();
-    }
+    if (offered !== state.offer?.id) ask(state.offer);
+  }
+  // UNIST에 보내기 전의 확인 창입니다. Supervisor는 이 대답을 기다립니다. 기다리기를 그만두면 창도 닫습니다.
+  function ask(offer) {
+    const dialog = $("file-confirm"), path = "/dashboard/api/work/" + state.id + "/confirm";
+    offered = offer?.id;
+    dialog.onclose = null;
+    dialog.close();
+    if (!offer) return;
+    $("file-kind").value = offer.lifted ? "lifted" : "real";
+    showFile();
+    view("code");
+    $("file-title").textContent = offer.lifted ? "시험용 G-code를 UNIST에 보낼까요?" : "실제로 깎는 가공용 G-code를 UNIST에 보낼까요?";
+    $("file-message").textContent = offer.message;
+    $("file-summary").textContent = "공구 " + plan.input.tool_diameter_mm + " mm · 슬롯 " + plan.slots.length + "개 · 깊이 " + plan.input.depth_mm + " mm\n📎 " + offer.filename;
+    dialog.returnValue = "";
+    dialog.showModal();
+    dialog.onclose = async () => {
+      try {
+        await request(path, {id:offer.id, yes:dialog.returnValue === "yes"});
+      } catch (error) {
+        offered = null;
+        alertUser(error.message);
+      }
+      await refresh();
+    };
   }
   document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => view(b.dataset.view));
   document.addEventListener("workspace:trace",() => view("events"));
@@ -179,32 +196,11 @@ function createMachiningView(request, alertUser, refresh, controls) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href),1000);
   };
-  $("upload").onclick = async () => {
-    const dialog = $("file-confirm");
-    const data = {plan_id:plan.plan_id,lifted:lifted(),confirm:true}, session = state;
-    $("file-title").textContent = data.lifted ? "시험용을 UNIST에 올릴까요?" : "실제로 깎는 가공용을 UNIST에 올릴까요?";
-    $("file-summary").textContent = plan.names[$("file-kind").value] + " · 공구 " +
-      plan.input.tool_diameter_mm + " mm · 슬롯 " + plan.slots.length + "개 · 깊이 " + plan.input.depth_mm + " mm";
-    dialog.returnValue = "";
-    dialog.showModal();
-    dialog.onclose = async () => {
-      if (dialog.returnValue !== "yes" || session !== state || pending) return;
-      const signal = direction => document.dispatchEvent(new CustomEvent("upload", {detail:direction}));
-      pending = session.uploading = true;
-      controls();
-      alertUser();
-      showFile();
-      signal("request");
-      try {
-        // 등록과 원본 대조까지 세 번의 AARB 요청을 기다립니다.
-        await request("/dashboard/api/work/"+session.id+"/upload",data,100000);
-        signal("response");
-      } catch (error) { signal("error"); alertUser(error.message); }
-      finally {
-        pending = session.uploading = false;
-        await refresh();
-      }
-    };
+  $("send-file").onclick = () => {
+    if (!state || state.busy || $("send-file").disabled) return;
+    $("draft").value = (lifted() ? "시험용" : "가공용") + " G-code를 UNIST에 보내 주세요.";
+    $("draft").dispatchEvent(new Event("input"));
+    $("composer").requestSubmit();
   };
   return {view,mode,update};
 }

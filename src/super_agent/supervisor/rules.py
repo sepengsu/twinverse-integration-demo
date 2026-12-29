@@ -33,10 +33,10 @@ PATTERNS = {
 MATERIAL = re.compile(r"AL\s*-?\s*\d{4}(?:-T\d+)?|알루미늄(?:\s*\d{4})?|SUS\s*-?\s*\d{3}|스테인리스|티타늄|황동|구리|탄소강|강철|CFRP|탄소\s*섬유", re.I)
 YES = re.compile(r"^\s*(?:네|넵|예|응|어|그래|좋아|ㅇㅇ|ㅇㅋ|오케이|ok|yes|그렇게|이 값으로)", re.I)
 # 직전 검토를 유지할 수 있는 단독 파일 전송 요청만 받습니다. 변경·취소·조회는 제외합니다.
-UPLOAD = re.compile(
+SEND = re.compile(
     r"(?:(?:네|예|좋아(?:요)?|그래|그럼|오케이|ok|응)[.,!]*)*"
     r"(?:(?:이제|바로|먼저|지금|방금|그대로|마지막|이|그|현재|검토한|만든)|"
-    r"(?:UNIST|유니스트|시스템|서버|AARB|파일|결과|G-?code|지코드|시험용|테스트용|가공용)(?:으로|로|에|을|를|도|부터|만)?)*"
+    r"(?:UNIST|유니스트|시스템|서버|파일|결과|G-?code|지코드|시험용|테스트용|가공용)(?:으로|로|에|을|를|도|부터|만)?)*"
     r"(?:올려|보내|넘겨|(?:업로드|전송|등록)(?:해)?)"
     r"(?:줘|줘요|주세요|주십시오|주실래요|줄래|주라|부탁해요|부탁합니다)?[.!?]*",
     re.I,
@@ -46,9 +46,9 @@ UPLOAD = re.compile(
 DEFAULTS = {"slot_count": 3, "depth_mm": 1.0}
 
 
-def upload_kind(text: str) -> str | None:
+def send_kind(text: str) -> str | None:
     text = re.sub(r"\s+", "", text)
-    if not UPLOAD.fullmatch(text) or re.search(r"(?:등록|업로드|전송|올려|보내|넘겨)\?+$", text):
+    if not SEND.fullmatch(text) or re.search(r"(?:등록|업로드|전송|올려|보내|넘겨)\?+$", text):
         return None
     if "가공용" in text:
         return None if "시험용" in text or "테스트용" in text else "real"
@@ -75,11 +75,7 @@ def read_wishes(text: str) -> dict[str, Any]:
 
 def next_step(work: Work, text: str) -> tuple[str, dict[str, Any]] | str:
     """다음에 부를 도구와 입력, 또는 사용자에게 할 말."""
-    asked, made, sent = work.done.get("ask_cau"), work.done.get("make_gcode"), work.done.get("upload_gcode")
-    if sent:
-        return sent.get("error") or "확인 창에서 올리기를 누르면 UNIST로 갑니다."
-    if not work.done and work.requested_upload:
-        return "upload_gcode", {"real": work.requested_upload == "real"}
+    asked, made = work.done.get("ask_cau"), work.done.get("make_gcode")
     if not work.done and work.plan and not read_wishes(text) and not MATERIAL.search(text) and "중앙대" not in text:
         offered, number = work.plan["suggestion"], re.search(N, text)
         if offered and (number or YES.match(text)):

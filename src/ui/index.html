@@ -168,7 +168,7 @@
           <div class="code-bar">
             <select id="file-kind" aria-label="파일 종류"><option value="lifted">시험용 G-code</option><option value="real">가공용 G-code</option></select>
             <button type="button" id="code-copy">복사</button><button type="button" id="code-save">.nc 저장</button>
-            <button type="button" id="upload" hidden>UNIST에 올리기</button>
+            <button type="button" id="send-file" hidden>UNIST에 보내기</button>
           </div>
           <p id="file-note"></p><pre id="slot-code" tabindex="0"></pre>
         </div>
@@ -309,9 +309,9 @@
     <h2>새 대화를 시작할까요?</h2><p>이전 대화는 통신별 내역에서 확인할 수 있습니다.</p>
     <form method="dialog"><button value="back">취소</button><button value="reset" class="primary">새 대화</button></form>
   </dialog>
-  <dialog id="file-confirm" class="launch-settings" aria-labelledby="file-title" aria-describedby="file-summary file-warning">
-    <h2 id="file-title"></h2><p id="file-summary"></p><p id="file-warning">업로드 후 UNIST Agent가 파일을 처리할 수 있습니다. 파일 종류와 가공 조건을 확인해 주세요.</p>
-    <form method="dialog"><button value="cancel" autofocus>취소</button><button value="yes" class="primary">올리기</button></form>
+  <dialog id="file-confirm" class="launch-settings" aria-labelledby="file-title" aria-describedby="file-message file-summary">
+    <h2 id="file-title"></h2><p id="file-message"></p><p id="file-summary"></p>
+    <form method="dialog"><button value="cancel" autofocus>취소</button><button value="yes" class="primary">보내기</button></form>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
   <dialog id="visit-status" class="launch-settings" aria-labelledby="visit-title">

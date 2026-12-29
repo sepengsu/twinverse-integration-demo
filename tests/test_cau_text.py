@@ -85,6 +85,19 @@ class DecisionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(LlmError):
             await self.interpret(apply(tool, tool, evidence(RPM), evidence(FEED)), confirmed={TOOL: 2})
 
+    async def test_default_sonnet_uses_decide_without_forced_tool_on_first_call(self):
+        def answer(request):
+            body = json.loads(request.content)
+            self.assertNotIn("tool_choice", body)
+            self.assertEqual(body["model"], "anthropic/claude-sonnet-5.6")
+            self.assertEqual(body["reasoning_effort"], "low")
+            self.assertEqual(body["tools"][0]["function"]["name"], "decide_cau")
+            return httpx.Response(200, json={"choices": [{"message": use("decide_cau", action="inform")}]})
+
+        llm = Llm(LlmConfig(work_llm_enabled=True, keys={"openrouter": "test-key"}))
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as llm.client:
+            self.assertEqual((await decide(llm, mode="slots", cau=ANSWER, history=[])).action, "inform")
+
     async def test_a_model_that_refuses_a_forced_tool_is_asked_freely(self):
         forced = []
 

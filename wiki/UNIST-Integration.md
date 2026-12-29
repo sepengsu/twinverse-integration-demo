@@ -1,6 +1,6 @@
-# UNIST Unity 시뮬레이션을 AWS Kafka에 연결하기
+# AWS Kafka로 UNIST에 G-code 전송하기 및 Unity 연결하기
 
-메인 PC는 `jaewon-integration`을 사용합니다. UNIST PC는 별도의 Python 워커, 작업자 콘솔, TCP 클라이언트가 포함된 Unity 환경을 사용합니다. 아래 실행 명령은 [UNIST 워커가 있는 unist-gcode 버전](https://github.com/sepengsu/twinverse-integration-demo/tree/bc7ac4fde22fc6c9231e6dae0985e5b5ac177257/src/unist)을 기준으로 확인했습니다.
+메인 PC는 `jaewon-integration`을 사용합니다. **시험용 파일만 전송하려면 아래 5절**을 보세요. Unity 시연을 위한 UNIST PC는 별도의 Python 워커, 작업자 콘솔, TCP 클라이언트가 포함된 Unity 환경을 사용합니다. 아래 실행 명령은 [UNIST 워커가 있는 unist-gcode 버전](https://github.com/sepengsu/twinverse-integration-demo/tree/bc7ac4fde22fc6c9231e6dae0985e5b5ac177257/src/unist)을 기준으로 확인했습니다.
 
 [메인 PC 실행 안내](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/README.md) · [UNIST 워커 실행 안내](https://github.com/sepengsu/twinverse-integration-demo/blob/bc7ac4fde22fc6c9231e6dae0985e5b5ac177257/src/unist/README.md) · [중앙대 연동](https://github.com/sepengsu/twinverse-integration-demo/wiki/CAU-Integration)
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 6단계 시나리오에서 트윈 실행 | 메인 PC의 `SUPERVISOR_MODE=scenario` | SKKU 표면 경로의 `targets[]`, 좌표계, 이송속도와 회전수를 Kafka로 전달합니다. |
 | 자율 작업실에서 슬롯 G-code 확인 | 메인 PC의 `SUPERVISOR_MODE=autonomous` | 대시보드에서 `.nc`를 검토·저장합니다. UNIST 워커를 자동 호출하지 않습니다. |
-| G-code를 AARB에 등록 | 별도 서버 설정 후 사용자가 파일을 선택해 등록 | AARB에 HTTP로 등록합니다. Unity 실행은 시작되지 않습니다. |
+| UNIST로 G-code 전송 | 자율 작업실에서 검토 후 사용자가 전송 확인 | `gcode_machining`으로 요청문과 서명된 .nc 파일을 보냅니다. 수신 예제는 파일만 저장합니다. |
 
 브라우저에 보이는 [갠트리 모델](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/src/ui/models/README.md)은 G-code를 로컬에서 재생합니다. 이 모델이 움직여도 원격 Unity의 연결 상태나 실행 결과를 알 수 없습니다.
 
@@ -136,8 +136,14 @@ SUPERVISOR_MODE=scenario
 - [ ] 승인 시험에서 SKKU의 최종 `path_id`가 UNIST 요청과 결과에 이어지는지 확인합니다. 거절 시험에서는 `rejected_by_operator`로 끝나고 성공으로 표시되지 않는지 확인합니다.
 - [ ] G-code만 보인다면 메인 PC의 서버 모드와 작업 종류를 확인합니다. 슬롯 계산과 표면 경로 시나리오는 따로 동작합니다.
 
-## 5. G-code 파일 전달 범위
+## 5. G-code 전송과 인증
 
-현재 작업실에서는 **G-code** 탭에서 시험용 또는 가공용 파일을 선택해 다운로드합니다. 메인 PC에 `AARB_URL`과 `AARB_TOKEN`이 설정되어 있으면 검토 완료 후 수동 등록도 가능합니다. [AARB 클라이언트](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/src/super_agent/supervisor/aarb.py)는 파일과 메타데이터를 등록한 뒤 다시 읽어 원본과 비교합니다.
+[UNIST 수신기 및 메시지 규격](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/unist/README.md) · [수신 전용 Python 파일](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/unist/receive.py)
 
-**후속 개발 항목**으로 같은 `a2a.unist_task.request` 토픽에서 `gcode_transfer`를 처리하는 방안을 검토할 수 있습니다. 이 기능은 현재 양쪽 코드에 구현되어 있지 않습니다. 파일명, 바이트 수, SHA-256, 중복 요청 처리, 수신 확인 응답을 먼저 합의해야 합니다. 파일 수신 확인은 시뮬레이션 승인이나 실행 결과와 분리합니다.
+1. 메인 PC에서 `site.env`에 `SUPERVISOR_MODE=autonomous`, 공통 `KAFKA_BOOTSTRAP_SERVERS`, `UNIST_TOKEN`을 설정한 뒤 `.\demo.cmd aws main`을 실행합니다. 토큰은 양쪽 PC에서 동일해야 합니다. 실제 값은 별도로 전달하고 기록이나 Git에 올리지 마세요.
+2. UNIST PC에서는 브로커와 토큰을 같은 이름의 환경 변수로 설정합니다. Python 3.11 이상에서 `python -m pip install aiokafka` 후 `python receive.py`를 실행합니다. 기존 Unity 워커가 동일 토픽에서 실행 중이면 수신기를 따로 띄우지 마세요. 두 작업을 함께 처리하려면 기존 워커에서 기능별로 분기합니다.
+3. 검토한 파일을 **G-code → 시험용 → UNIST에 보내기**로 선택합니다. 대화에서는 “시험용을 UNIST에 보내 줘”라고 말합니다. 가공용 파일은 명시적으로 선택하세요. 확인창의 파일명과 요청문을 검토하고 5분 안에 승인해야 전송됩니다. AARB 설정은 필요 없습니다.
+4. Supervisor가 `request_id`, 요청문, 파일명, Base64 본문을 순서대로 줄바꿈 하나씩으로 연결하고 HMAC-SHA256으로 서명합니다. 토큰이 없으면 보내지 않고, 수신기는 서명 불일치나 처리한 요청을 거절합니다.
+5. `a2a.unist_task.request`로 요청을 보내고 `a2a.supervisor.reply`에서 첫 응답을 20초, 전체 작업을 최대 30분 기다립니다. 메인 채팅에서 수신 결과를 확인합니다. 전송 결과가 불확실하면 재요청하기 전에 UNIST 측 기록을 확인하세요.
+
+파일 수신 프로그램은 장비를 제어하지 않습니다. 장비를 움직이려면 현장 확인과 별도 승인이 필요합니다. 취소 응답만으로 장비 정지를 판단하지 마세요. 6단계 Unity 실행은 기존의 `task_execution`과 현장 승인 절차를 그대로 따릅니다.

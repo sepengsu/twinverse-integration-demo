@@ -30,6 +30,9 @@ def _redact(value: Any) -> Any:
     # 대시보드와 Kafka 이벤트로 나가기 전 중첩 데이터의 민감 키를 가립니다.
     if isinstance(value, dict):
         sensitive = {"authorization", "password", "api_key", "apikey", "secret", "token", "access_token", "refresh_token"}
+        sensitive.update({"unist_token", "signature"})
+        if "filename" in value:
+            sensitive.add("content")
         return {
             key: "[redacted]" if str(key).lower().replace("-", "_") in sensitive else _redact(item)
             for key, item in value.items()

@@ -79,7 +79,8 @@ function chatReply({agent, at, status, text, metrics, by}) {
   byline.append(chatElement("strong", "", chatName(agent)));
   if (at) byline.append(chatTime(at));
   const bubble = chatElement("div", by === "LLM" ? "chat-bubble by-llm" : "chat-bubble");
-  if (by) bubble.title = by === "LLM" ? "LLM이 쓴 말입니다." : "프로그램이 정해진 문장으로 알립니다.";
+  bubble.title = {LLM:"LLM이 쓴 말입니다.", 규칙:"프로그램이 정해진 문장으로 알립니다.", 계산:"프로그램이 계산 결과로 만든 문장입니다."}[by] || "";
+  bubble.append(document.createTextNode(text));
   if (status === "working") {
     const wait = chatElement("span", "chat-wait");
     wait.append(...Array.from({length:3}, () => document.createElement("i")));
@@ -90,7 +91,6 @@ function chatReply({agent, at, status, text, metrics, by}) {
     reply.classList.add("chat-error");
     byline.append(chatElement("strong", "", statusLabel[status] || "확인 필요"));
   }
-  bubble.append(document.createTextNode(text));
   if (metrics?.length) {
     const values = chatElement("div", "chat-metrics");
     for (const metric of metrics) values.append(chatElement("span", "", metric));

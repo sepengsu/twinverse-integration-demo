@@ -212,16 +212,6 @@ function setupLinks() {
     layout();
   }
 
-  // UNIST에 올리는 일은 A2A 통신 기록에 없으므로 작업실이 알려 줄 때 선을 밝힙니다.
-  document.addEventListener("upload", ({detail}) => {
-    clearTimeout(timer);
-    draw(pulse = {id:"unist_task", direction:detail});
-    if (detail !== "request") timer = setTimeout(() => {
-      pulse = null;
-      draw(latest && liveTransfer(latest, cursor));
-    }, 1500);
-  });
-
   const observer = new ResizeObserver(layout);
   observer.observe(svg);
   for (const id of Object.keys(routes)) observer.observe($("agent-" + id));

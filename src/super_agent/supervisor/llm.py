@@ -32,7 +32,8 @@ class LlmError(Exception):
 
 class Llm:
     # 같은 모델이라도 접속하는 서버에 따라 도구 지정 지원 여부가 다릅니다.
-    unforced: set[tuple[str, str]] = set()
+    # OpenRouter의 Sonnet 5.6은 도구를 강제하면 400을 반환합니다. 명시적인 사용자 옵션은 그대로 둡니다.
+    unforced: set[tuple[str, str]] = {(ADDRESSES["openrouter"], "anthropic/claude-sonnet-5.6")}
 
     def __init__(self, config: LlmConfig) -> None:
         provider, _, self.model = config.supervisor_agent_model.partition(":")

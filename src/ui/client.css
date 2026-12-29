@@ -139,6 +139,8 @@
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #restart,#file-confirm{width:min(440px,92vw);color:#183a44}
 #restart p,#file-confirm p{margin:12px 0;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+#file-confirm #file-summary{white-space:pre-line}
+#file-confirm #file-message{padding:12px 14px;border-radius:12px;background:#eef7f4}
 #restart form,#file-confirm form{display:flex;justify-content:end;gap:10px;margin:16px 0 0}
 /* Workbench */
 #workspace{display:flex;order:3;flex:1;flex-direction:column;min-height:365px;min-width:0}
@@ -217,7 +219,7 @@ body:not(.work-visible) #workspace-nav{border:1px solid var(--line);border-radiu
 .code-bar{flex-wrap:wrap;gap:7px}
 .code-bar button,.code-bar select{padding:7px 10px;font-size:12px}
 .code-bar select{border:1px solid #cfdce0;border-radius:7px;color:#254f5e;height:34px}
-#upload{margin-left:auto;color:#fff;background:#145f53}
+#send-file{margin-left:auto;color:#fff;background:#145f53}
 #slot-code{flex:1;overflow:auto;padding:16px 19px;background:#132e3e;color:#abebdc;border-radius:10px;font:13px/1.65 var(--mono)}
 
 @media(min-width:960px){

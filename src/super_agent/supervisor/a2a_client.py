@@ -197,7 +197,7 @@ class A2AAgentClient:
             pass
 
 
-def task_result(task: Task) -> A2ATaskResult:
+def task_result(task: Task, *, allow_text: bool = False) -> A2ATaskResult:
     """A2A Task에서 각 Artifact의 DataPart를 꺼내 실행 루프가 검증할 수 있게 합니다."""
     artifacts: list[A2AArtifact] = []
     for artifact in task.artifacts:
@@ -206,6 +206,8 @@ def task_result(task: Task) -> A2ATaskResult:
             if data is not None:
                 artifacts.append(A2AArtifact(name=artifact.name, artifact_id=artifact.artifact_id or None, data=data))
                 break
+    if allow_text and not artifacts and (said := task_progress(task)["message"]):
+        artifacts.append(A2AArtifact(name="answer", data={"message": said}))  # UNIST처럼 글로만 답한 경우
     return A2ATaskResult(task_id=task.id, state=_task_state_name(task.status.state), artifacts=artifacts)
 
 

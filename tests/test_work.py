@@ -1,4 +1,4 @@
-"""대화로 일하는 Supervisor 시험. 외부 기관·LLM·AARB는 로컬 대역으로, SKKU는 Kafka 워커로 시험합니다."""
+"""대화로 일하는 Supervisor 시험. 외부 기관과 LLM은 로컬 대역으로, SKKU는 Kafka 워커로 시험합니다."""
 
 from __future__ import annotations
 
@@ -6,6 +6,9 @@ import asyncio
 import base64
 import contextlib
 import json
+import os
+import tempfile
+from pathlib import Path
 import unittest
 from collections.abc import AsyncIterator
 from typing import Any
@@ -18,7 +21,10 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from super_agent.supervisor import agent
-from super_agent.supervisor.rules import read_wishes, upload_kind
+from super_agent.supervisor.rules import read_wishes, send_kind
+from super_agent.supervisor.kafka_a2a_client import _signature
+from super_agent.supervisor.a2a_client import A2AClientError
+from unist.receive import Receiver
 from tests.site_support import free_port, serve
 from tests.test_kafka_transport import mixed_site
 from tools.cau_connector import InvalidAnswer, make_plan
@@ -41,6 +47,19 @@ class Desk:
         revision = (await self.client.get(self.path)).json()["revision"]
         response = await self.client.post(self.path + "/say", json={"text": text, "revision": revision})
         assert response.status_code == 202, response.text
+        return await self.settle()
+
+    async def click(self, yes: bool, wait: float | None = None) -> dict[str, Any]:
+        """UNIST에 보낼지 묻는 확인 창에서 고릅니다. wait를 주면 끝나기를 기다리지 않고 그 시간 뒤의 화면을 봅니다."""
+        offer = (await self.client.get(self.path)).json()["offer"]
+        (await self.client.post(self.path + "/confirm", json={"id": offer["id"], "yes": yes})).raise_for_status()
+        if wait is None:
+            return await self.settle()
+        await asyncio.sleep(wait)
+        return (await self.client.get(self.path)).json()
+
+    async def settle(self) -> dict[str, Any]:
+        """일이 끝나거나 확인 창이 뜰 때까지 기다립니다."""
         async with asyncio.timeout(50):
             while True:
                 state = (await self.client.get(self.path)).json()
@@ -48,7 +67,7 @@ class Desk:
                     self.seen = state["plan_id"]
                     await self.client.post(self.path + "/picture", json={"plan_id": "SLOT-OLD", "images": [PICTURE]})
                     await self.client.post(self.path + "/picture", json={"plan_id": self.seen, "images": [PICTURE, PICTURE]})
-                if not state["busy"]:
+                if not state["busy"] or state["offer"]:
                     return state
                 await asyncio.sleep(0.04)
 
@@ -74,7 +93,7 @@ def sources(state: dict[str, Any]) -> dict[str, str]:
 
 
 @contextlib.asynccontextmanager
-async def desk(answers: list[dict[str, Any]] | None = None, cau: dict[str, Any] | None = None, camera: bool = True, blind: bool = False, *, cau_ask=None, **unist: Any) -> AsyncIterator[tuple[Desk, list[dict[str, Any]]]]:
+async def desk(answers: list[dict[str, Any]] | None = None, cau: dict[str, Any] | None = None, camera: bool = True, blind: bool = False, *, cau_ask=None, **options: Any) -> AsyncIterator[tuple[Desk, list[dict[str, Any]]]]:
     """answers를 주면 LLM 대역이 차례로 그 답을 합니다. 없으면 LLM 없이 규칙으로 움직입니다. cau는 중앙대 Agent가 할 답이고, blind는 그림을 못 읽는 LLM입니다."""
     asked: list[dict[str, Any]] = []
 
@@ -99,7 +118,7 @@ async def desk(answers: list[dict[str, Any]] | None = None, cau: dict[str, Any] 
     llm = {"supervisor_agent_url": f"http://127.0.0.1:{port}", "keys": {"openrouter": "test-key"},
            "work_llm_enabled": answers is not None, "supervisor_agent_model": "openrouter:test-model"}
     helpers = Starlette(routes=[Route("/chat/completions", complete, methods=["POST"])])
-    async with serve(helpers, port), mixed_site(process=process, cau_ask=cau_ask, llm=llm, unist=unist) as client:
+    async with serve(helpers, port), mixed_site(process=process, cau_ask=cau_ask, llm=llm, **options) as client:
         with patch.object(agent, "PICTURE_WAIT", 5.0 if camera else 0.1):
             work = Desk(client, camera)
             await work.create()
@@ -107,30 +126,6 @@ async def desk(answers: list[dict[str, Any]] | None = None, cau: dict[str, Any] 
 
 
 CAU = {"spindle_speed_rpm": 6000, "feed_rate_mm_min": 480, "tool_diameter_mm": 6}
-
-
-@contextlib.asynccontextmanager
-async def unist_system() -> AsyncIterator[tuple[dict[str, str], list[bytes], list[dict[str, Any]]]]:
-    """UNIST 시스템 대역. 접속 정보, 올라온 내용, 등록된 항목을 돌려줍니다."""
-    stored: list[bytes] = []
-    listed: list[dict[str, Any]] = []
-
-    async def put(request: Request) -> Response:
-        stored.append(await request.body())
-        return JSONResponse({})
-
-    async def register(request: Request) -> Response:
-        listed.append(await request.json())
-        return JSONResponse({"programId": "Program_1"})
-
-    def programs(request: Request) -> Response:
-        return JSONResponse({"programs": []}, 200 if request.headers["authorization"] == "Bearer secret-word" else 401)
-
-    port = free_port()
-    server = Starlette(routes=[Route("/api/twin/blobs", put, methods=["POST"]), Route("/api/twin/gcode", register, methods=["POST"]), Route("/api/twin/gcode", programs),
-                               Route("/api/twin/blobs/{sha}", lambda request: Response(stored[-1]))])
-    async with serve(server, port):
-        yield {"aarb_url": f"http://127.0.0.1:{port}", "aarb_token": "secret-word"}, stored, listed
 
 
 def use(name: str, **given: Any) -> dict[str, Any]:
@@ -396,111 +391,183 @@ class LlmTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("엔드밀", errors[2])
 
 
-class UploadTests(unittest.IsolatedAsyncioTestCase):
-    def test_only_explicit_upload_requests_select_a_file(self):
+class SendTests(unittest.IsolatedAsyncioTestCase):
+    def test_only_explicit_send_requests_select_a_file(self):
         for text in ("UNIST에 올리지 마", "가공용도 올리지 말아 줘", "UNIST에 올라갔어?", "UNIST 업로드?", "시험용과 가공용 차이가 뭐야?",
                      "공구를 8 mm로 바꿔서 올려 줘", "UNIST", "파일 등록 취소", "시험용과 가공용을 올려 줘"):
-            self.assertIsNone(upload_kind(text), text)
-        self.assertEqual(upload_kind("UNIST에 올려 줘"), "lifted")
-        self.assertEqual(upload_kind("시험용부터 보내 주세요."), "lifted")
-        self.assertEqual(upload_kind("가공용도 올려 줘"), "real")
-        self.assertEqual(upload_kind("가공 용 파일을 UNIST에 올려 줘"), "real")
+            self.assertIsNone(send_kind(text), text)
+        self.assertEqual(send_kind("UNIST에 올려 줘"), "lifted")
+        self.assertEqual(send_kind("시험용부터 보내 주세요."), "lifted")
+        self.assertEqual(send_kind("가공용도 올려 줘"), "real")
+        self.assertEqual(send_kind("가공 용 파일을 UNIST에 올려 줘"), "real")
+
+    @contextlib.asynccontextmanager
+    async def site(self, *, token="test-secret", work=None, **options):
+        with tempfile.TemporaryDirectory() as folder:
+            receiver = Receiver("test-secret", Path(folder), **({"work": work} if work else {}))
+            async with desk(**{"cau": CAU, **options}, token=token, receiver=receiver) as (room, asked):
+                await room.say("슬롯 2개, 깊이 1 mm")
+                yield room, receiver
+
+    async def test_confirmed_trial_arrives_once_and_logs_are_redacted(self):
+        async with self.site() as (room, receiver):
+            waiting = await room.say("시험용 G-code를 UNIST에 보내 주세요.")
+            self.assertTrue(waiting["busy"])
+            offer = waiting["offer"]
+            self.assertTrue(offer["filename"].endswith("-test.nc"))
+            self.assertIn("스핀들을 켜지 마세요", offer["message"])
+            self.assertFalse(list(receiver.folder.iterdir()))
+            confirm = {"id": offer["id"], "yes": True}
+            for bad in ({**confirm, "id": "old"}, {**confirm, "yes": 1}, {**confirm, "filename": "other.nc"}):
+                self.assertEqual((await room.client.post(room.path + "/confirm", json=bad)).status_code, 409)
+            final = await room.click(True)
+            self.assertEqual((await room.client.post(room.path + "/confirm", json=confirm)).status_code, 409)
+            self.assertEqual(called(final), ["unist_task"])
+            self.assertIn("장비는 실행하지 않았습니다", final["lines"][-1]["text"])
+            file, = receiver.folder.rglob("*.nc")
+            self.assertEqual(file.read_bytes(), waiting["plan"]["lifted_gcode"].encode())
+            self.assertIsNone((await room.say("UNIST에 보내 줘"))["offer"])
+            snap = (await room.client.get("/dashboard/api/snapshot")).json()
+            body, = [e["data"]["body"] for e in snap["events"] if e["kind"] == "kafka_request" and e["target"] == "unist_task"]
+            self.assertEqual((body["capability"], body["signature"]), ("gcode_machining", "[redacted]"))
+            words, data = body["task"]["message"]["parts"]
+            self.assertEqual((words["text"], data["data"]["file"]["content"]), (offer["message"], "[redacted]"))
+            self.assertNotIn("test-secret", json.dumps(snap))
+            self.assertNotIn(base64.b64encode(file.read_bytes()).decode(), json.dumps(snap))
+
+    async def test_decline_expire_and_explicit_real_selection(self):
+        async with self.site() as (room, receiver):
+            await room.say("UNIST에 올려 줘")
+            await room.click(False)
+            self.assertFalse(list(receiver.folder.iterdir()))
+            with patch.object(agent, "CLICK_WAIT", .08):
+                await room.say("시험용을 보내 주세요.")
+                await asyncio.sleep(.12)
+                self.assertIsNone((await room.settle())["offer"])
+            self.assertFalse(list(receiver.folder.iterdir()))
+            state = await room.say("가공용을 UNIST에 보내 주세요.")
+            self.assertFalse(state["offer"]["lifted"])
+            self.assertIn("6,000 rpm", state["offer"]["message"])
+            await room.click(True)
+            file, = receiver.folder.rglob("*.nc")
+            self.assertEqual(file.read_bytes(), state["plan"]["gcode"].encode())
+
+    async def test_missing_token_blocks_before_sending_and_bad_token_is_rejected(self):
+        with self.assertRaises(A2AClientError):
+            _signature("", {})
+        async with self.site(token="") as (room, receiver):
+            state = await room.say("UNIST에 보내 줘")
+            self.assertEqual((state["offer"], called(state), state["can_send"]), (None, [], False))
+            self.assertIn("UNIST_TOKEN", state["lines"][-1]["text"])
+            self.assertTrue(state["reviewed"])  # 전송이 꺼져 있어도 로컬 저장은 가능해야 합니다.
+        async with self.site(token="wrong-token") as (room, receiver):
+            await room.say("UNIST에 보내 줘")
+            state = await room.click(True)
+            self.assertEqual(state["lines"][-1]["state"], "failed")
+            self.assertIn("서명", state["lines"][-1]["text"])
+            self.assertFalse(list(receiver.folder.iterdir()))
+
+    async def test_guide_signature_and_receiver_deduplication_survive_restart(self):
+        sample = Path("unist/README.md").read_text(encoding="utf-8").split("```json\n")[1].split("```")[0]
+        body = json.loads(sample)
+        text, data = body["task"]["message"]["parts"]
+        signature = _signature("example", {"request_id": body["request_id"], "message": text["text"], "file": data["data"]["file"]})
+        self.assertEqual(body["signature"], signature)
+        replies = []
+
+        async def send(topic, raw):
+            self.assertEqual(topic, body["reply_topic"])
+            replies.append(json.loads(raw)["task"]["status"]["state"])
+
+        with tempfile.TemporaryDirectory() as folder:
+            receiver = Receiver("example", Path(folder))
+            for field, name in ((body, "signature"), (text, "text"), (data["data"]["file"], "content"),
+                                (data["data"]["file"], "filename"), (body, "request_id")):
+                original = field[name]
+                field[name] = "unknown"
+                await receiver.receive(json.dumps(body).encode(), send)
+                field[name] = original
+            self.assertEqual(replies, ["TASK_STATE_REJECTED"] * 5)
+            self.assertFalse(list(Path(folder).iterdir()))
+            raw = json.dumps(body).encode()
+            await receiver.receive(raw, send)
+            await Receiver("example", Path(folder)).receive(raw, send)
+            self.assertEqual(replies[-3:], ["TASK_STATE_WORKING", "TASK_STATE_COMPLETED", "TASK_STATE_REJECTED"])
+            self.assertEqual(len(list(Path(folder).rglob("*.nc"))), 1)
+
+    async def test_direct_call_is_not_a_confirmation(self):
+        async with self.site() as (room, receiver):
+            payload = {"global_task_id": "UNCONFIRMED", "capability": "gcode_machining", "agent_id": "unist_task",
+                       "goal": "시험", "input": {"file": {"filename": "a.nc", "content": "RzIxCg=="}, "message": "시험"}}
+            state = (await room.client.post("/workflow", json=payload)).raise_for_status().json()
+            self.assertEqual(state["status"], "failed")
+            self.assertIn("작업실", state["errors"][0]["error"])
+            self.assertFalse(list(receiver.folder.iterdir()))
 
     async def test_changed_conditions_cannot_revive_an_old_review(self):
         replies = iter([{"answer": "조건 확정", "result": CAU}, {"answer": "조건 확인 실패", "result": {}}])
-        async with unist_system() as (access, stored, listed), desk(cau_ask=lambda **kw: next(replies), **access) as (work, _):
-            first = await work.say("슬롯 2개, 깊이 1 mm")
-            self.assertTrue(first["reviewed"])
-            changed = await work.say("AL6061 소재 8 mm 엔드밀로 바꿔줘")
-            self.assertEqual(latest(changed)[0]["state"], "failed")
+        async with self.site(cau_ask=lambda **kw: next(replies)) as (room, receiver):
+            changed = await room.say("AL6061 소재 8 mm 엔드밀로 바꿔줘")
             self.assertFalse(changed["reviewed"])
-            state = await work.say("UNIST에 올려 줘")
+            state = await room.say("UNIST에 보내 줘")
             self.assertEqual((state["offer"], state["reviewed"]), (None, False))
-            data = {"plan_id": first["plan_id"], "lifted": True, "confirm": True}
-            self.assertEqual((await work.client.post(work.path + "/upload", json=data)).status_code, 409)
-            self.assertEqual((stored, listed), ([], []))
+            self.assertFalse(list(receiver.folder.iterdir()))
 
-    async def test_model_cannot_select_real_or_offer_on_negation(self):
-        answers = [use("ask_cau", question="조건"), use("make_gcode", slot_count=2, depth_mm=1),
-                   use("judge", ok=True, seen="홈 2개"), {"content": "  검토 완료  "},
-                   use("upload_gcode", real=True), {"content": "종류 확인"},
-                   use("upload_gcode", real=False), {"content": "취소"}]
-        async with unist_system() as (access, stored, listed), desk(answers, cau=CAU, **access) as (work, _):
-            first = await work.say("슬롯 2개")
-            self.assertEqual(first["lines"][-1]["text"], "검토 완료")
-            self.assertIsNone((await work.say("UNIST에 올려 줘"))["offer"])
-            self.assertIsNone((await work.say("UNIST에 올리지 마"))["offer"])
-            self.assertEqual((stored, listed), ([], []))
+    async def test_neither_model_nor_practice_can_authorize_a_send(self):
+        actions = [use("ask_cau", question="조건"), use("make_gcode", slot_count=2, depth_mm=1),
+                   use("judge", ok=True, seen="홈 2개"), {"content": "검토 완료"},
+                   use("send_to_unist", real=True), {"content": "중지"}]
+        async with self.site(answers=actions) as (room, receiver):
+            state = await room.say("UNIST에 보내지 마")
+            self.assertEqual((called(state), state["offer"]), ([], None))
+            self.assertFalse(list(receiver.folder.iterdir()))
+        async with self.site(cau=None) as (room, _):
+            self.assertIn("연습용", (await room.say("UNIST에 보내 줘"))["lines"][-1]["text"])
 
-    async def test_rejected_judgement_cannot_be_registered(self):
-        answers = [use("ask_cau", question="조건"), use("make_gcode", slot_count=2, depth_mm=1),
-                   use("judge", ok=False, seen="지시와 불일치"), {"content": "재검토 필요"}]
-        async with desk(answers, cau={"spindle_speed_rpm": 6000, "feed_rate_mm_min": 480, "tool_diameter_mm": 6},
-                        aarb_url="http://127.0.0.1:1", aarb_token="test-only") as (work, _):
-            result = await work.say("슬롯 3개")
-            self.assertFalse(result["reviewed"])
-            body = {"plan_id": result["plan_id"], "lifted": True, "confirm": True}
-            self.assertEqual((await work.client.post(work.path + "/upload", json=body)).status_code, 409)
+    async def test_unist_question_pauses_both_file_kinds_until_new_review(self):
+        async def ask(raw, send):
+            request = json.loads(raw)
+            reply = {key: request[key] for key in ("request_id", "global_task_id", "correlation_id")}
+            message = {"role": "ROLE_AGENT", "messageId": "ask", "parts": [{"text": "현장 원점을 확인하셨나요?"}]}
+            reply.update(source_agent="unist_task", task={"id": "question", "status": {
+                "state": "TASK_STATE_INPUT_REQUIRED", "message": message}})
+            await send(request["reply_topic"], json.dumps(reply).encode())
 
-    async def test_a_person_uploads_the_lifted_file_first(self) -> None:
-        async with unist_system() as (access, stored, listed), desk(cau=CAU, **access) as (work, _):
-            self.assertEqual((await work.client.post(work.path + "/upload", json={})).status_code, 400)
-            state = await work.say("슬롯 2개, 깊이 1 mm")
-            self.assertEqual(listed, [])  # 말만으로는 올라가지 않습니다.
-            info = {"confirm": True, "plan_id": state["plan_id"], "lifted": True}
-            self.assertEqual((await work.client.post(work.path + "/upload", json={**info, "plan_id": "old"})).status_code, 409)
-            self.assertEqual((await work.client.post(work.path + "/upload", json={**info, "confirm": False})).status_code, 400)
-            for given in (info, {**info, "lifted": False}):
-                self.assertEqual((await work.client.post(work.path + "/upload", json=given)).status_code, 200)
-            after = (await work.client.get(work.path)).json()
-        self.assertEqual([(item["lifted"], item["plan_id"]) for item in after["uploads"]], [(True, state["plan_id"]), (False, state["plan_id"])])
-        self.assertEqual((listed[0]["process"], listed[0]["file"]["name"].endswith("-test.nc")), ("milling", True))
-        self.assertNotIn(b"Z-", stored[0])
-        self.assertIn(b"Z-1.", stored[1])
-        self.assertNotIn("secret-word", json.dumps(after))
+        async with self.site() as (room, receiver):
+            with patch.object(receiver, "receive", ask):
+                await room.say("시험용을 UNIST에 보내 줘")
+                state = await room.click(True)
+            line = state["lines"][-1]
+            self.assertEqual((line["state"], line["text"]), ("input_required", "현장 원점을 확인하셨나요?"))
+            self.assertTrue(line["needs_input"])
+            self.assertFalse(state["reviewed"])
+            self.assertIsNone((await room.say("가공용을 UNIST에 보내 줘"))["offer"])
 
-    async def test_asked_in_words_it_waits_for_a_click(self) -> None:
-        answers = [use("ask_cau", question="조건"), use("make_gcode", slot_count=2, depth_mm=1), use("judge", ok=True, seen="홈 2개"), {"content": "만들었습니다."},
-                   use("upload_gcode", real=False), {"content": "확인 창에서 눌러 주세요."}, {"content": "네, 올라갔습니다."}]
-        for given in (answers, None):  # LLM이 있을 때와 규칙으로만 움직일 때
-            with self.subTest(llm=bool(given)):
-                async with unist_system() as (access, stored, listed), desk(given, cau=CAU, **access) as (work, asked):
-                    self.assertIsNone((await work.say("슬롯 2개, 깊이 1 mm"))["offer"])
-                    state = await work.say("좋아요. UNIST에 올려 주세요.")
-                    # 검토한 결과는 그대로 유효하고, 화면은 이 값으로 확인 창을 띄웁니다. 아직 올라간 것은 없습니다.
-                    self.assertEqual((state["offer"], state["reviewed"], listed), ("lifted", True, []))
-                    done = await work.client.post(work.path + "/upload", json={"plan_id": state["plan_id"], "lifted": True, "confirm": True})
-                    after = (await work.client.get(work.path)).json()
-                    self.assertEqual((done.status_code, after["offer"], listed[0]["file"]["name"]), (200, None, state["plan"]["names"]["lifted"]))
-                    # UNIST Agent는 답하지 않으므로 UNIST의 말이나 LLM의 말로 보이면 안 됩니다.
-                    self.assertEqual((after["lines"][-1]["who"], after["lines"][-1]["by"]), ("supervisor", "규칙"))
-                    self.assertIn("시험용 G-code를 UNIST 시스템에 올렸고", after["lines"][-1]["text"])
-                    if given is not None:
-                        await work.say("올라갔어?")
-                        self.assertIn("시험용 G-code를 UNIST 시스템에 올렸고", json.dumps(asked[-1]["messages"], ensure_ascii=False))
+    async def test_progress_and_cancel_do_not_claim_machine_stop(self):
+        canceled = asyncio.Event()
 
-    async def test_connection_is_checked_without_uploading(self) -> None:
-        async with unist_system() as (access, stored, _):
-            for token, expected in (("secret-word", "online"), ("old-word", "offline")):
-                async with desk(cau=CAU, **{**access, "aarb_token": token}) as (work, _):
-                    listing = (await work.client.get("/dashboard/api/agents")).json()
-                    worker = next(item for item in listing["agents"] if item["id"] == "unist_task")
-                    self.assertEqual((worker["transport"], worker["status"]), ("kafka", "online"))
-                    self.assertEqual(listing["aarb"]["status"], expected)
-                    self.assertEqual("401" in listing["aarb"].get("error", ""), expected == "offline")
-                    self.assertNotIn(token, json.dumps(listing))
-            self.assertEqual(stored, [])
+        async def wait(message, path):
+            try:
+                await asyncio.sleep(60)
+            finally:
+                canceled.set()
 
-    async def test_says_why_it_cannot_be_uploaded(self) -> None:
-        async with unist_system() as (access, _, listed), desk(**access) as (work, _):  # 중앙대가 연습용 조건을 줌
-            await work.say("슬롯 2개, 깊이 1 mm")
-            state = await work.say("UNIST에 올려 주세요.")
-            self.assertEqual((state["offer"], listed), (None, []))
-            self.assertIn("연습용", state["lines"][-1]["text"])
-        async with desk(cau=CAU) as (work, _):  # 주소와 토큰이 없음
-            await work.say("슬롯 2개, 깊이 1 mm")
-            self.assertIn("설정되지 않았습니다", (await work.say("UNIST에 올려 주세요."))["lines"][-1]["text"])
+        async with self.site(quiet=.25, work=wait) as (room, _):
+            await room.say("시험용을 보내 줘")
+            during = await room.click(True, wait=.65)
+            self.assertTrue(during["busy"])
+            self.assertIn("파일을 받았습니다", during["lines"][-1]["text"])
+            await room.client.post(room.path + "/cancel", json={})
+            final = await room.settle()
+            await asyncio.wait_for(canceled.wait(), 2)
+            self.assertIn("정지는 확인되지 않았습니다", final["lines"][-1]["text"])
 
-
-if __name__ == "__main__":
-    unittest.main()
+    @unittest.skipUnless(os.getenv("KAFKA_TEST_BOOTSTRAP"), "테스트용 Kafka 브로커가 필요합니다.")
+    async def test_signed_transfer_on_real_broker(self):
+        async with self.site(broker=os.environ["KAFKA_TEST_BOOTSTRAP"]) as (room, receiver):
+            state = await room.say("UNIST에 보내 줘")
+            self.assertTrue(state["offer"]["lifted"])
+            final = await room.click(True)
+            self.assertEqual(final["lines"][-1]["state"], "done", final["lines"][-1])
+            file, = receiver.folder.rglob("*.nc")
+            self.assertEqual(file.read_bytes(), state["plan"]["lifted_gcode"].encode())
