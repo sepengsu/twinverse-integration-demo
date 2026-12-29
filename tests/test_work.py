@@ -15,12 +15,15 @@ from typing import Any
 from unittest.mock import patch
 
 import httpx
+from pydantic import SecretStr
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from agent_shared.config import load_config
 from super_agent.supervisor import agent
+from super_agent.supervisor.app import create_supervisor_app
 from super_agent.supervisor.rules import read_wishes, send_kind
 from super_agent.supervisor.kafka_a2a_client import _signature
 from super_agent.supervisor.a2a_client import A2AClientError
@@ -259,6 +262,7 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(state["plan_id"])
                 self.assertFalse(state["reviewed"])
                 self.assertTrue(state["lines"][-1]["needs_input"])
+                self.assertEqual(state["lines"][-2]["text"], question)
                 self.assertEqual(state["lines"][-1]["text"], question)
             aside = await work.say("SKKU 불러서 G코드 만들어 줘")
             self.assertEqual((called(aside), len(calls), aside["plan"]), ([], 2, None))
@@ -393,24 +397,25 @@ class LlmTests(unittest.IsolatedAsyncioTestCase):
         }}])
         combined = use("make_gcode", slot_count=3, depth_mm=1)
         combined["tool_calls"].extend(use("ask_cau", question="공정조건")["tool_calls"])
-        answers = [combined, {"content": "재질을 알려 주시겠어요?"}, use("ask_cau", question="AL6061입니다."), use("make_gcode", message="슬롯 3개를 부탁드립니다.", slot_count=3, depth_mm=1),
+        answers = [combined, use("ask_cau", question="AL6061입니다."), use("make_gcode", message="슬롯 3개를 부탁드립니다.", slot_count=3, depth_mm=1),
                    use("judge", ok=True, seen="슬롯 세 개"), {"content": "완료"}]
         async with desk(answers, cau_ask=lambda **kwargs: next(replies)) as (work, asked):
             state = await work.say("6 mm 엔드밀, 4500 rpm, 이송 420 mm/min, 절입 0.2 mm로 좌우 슬롯 3개")
-            self.assertEqual((called(state), len(asked)), (["cau_process"], 2))
-            self.assertEqual((state["lines"][-2]["text"], state["lines"][-1]["text"]), ("재질은요?", "재질을 알려 주시겠어요?"))
+            self.assertEqual((called(state), len(asked)), (["cau_process"], 1))
+            self.assertEqual((state["lines"][-2]["text"], state["lines"][-1]["text"]), ("재질은요?", "재질은요?"))
             state = await work.say("AL6061")
             self.assertEqual(called(state), ["cau_process", "skku_robot"])
             tools = [m for m in asked[1]["messages"] if m["role"] == "tool"]
             self.assertEqual([m["tool_call_id"] for m in tools], ["call-ask_cau", "call-make_gcode"])
             self.assertIn("skipped", json.loads(tools[-1]["content"]))
             self.assertTrue(state["reviewed"])
-        # Supervisor가 누구에게 한 말인지 남습니다. 사용자의 답도 Supervisor가 자기 말로 전합니다.
+        # 중앙대에는 질문과 답을 그대로 전하고 성균관대에는 별도 계산 요청을 남깁니다.
         self.assertEqual([(line["who"], line.get("agent") or line.get("to")) for line in state["lines"]], [
             ("user", None), ("supervisor", "cau_process"), ("agent", "cau_process"), ("supervisor", None),
             ("user", None), ("supervisor", "cau_process"), ("agent", "cau_process"),
             ("supervisor", "skku_robot"), ("agent", "skku_robot"), ("agent", "supervisor"), ("supervisor", None)])
-        self.assertEqual([state["lines"][n]["text"] for n in (1, 5, 7)], ["공정조건", "AL6061입니다.", "슬롯 3개를 부탁드립니다."])
+        self.assertEqual([state["lines"][n]["text"] for n in (1, 5, 7)],
+                         [state["lines"][0]["text"], "AL6061", "슬롯 3개를 부탁드립니다."])
         self.assertIn("슬롯 3개", state["lines"][8]["text"])
         self.assertEqual(state["lines"][8]["via"], "Kafka")
 
@@ -485,6 +490,86 @@ class LlmTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("엔드밀", errors[2])
 
 
+class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
+    """검토된 계획으로 시작합니다. 서버나 기관 워커를 띄우지 않고 Kafka 송수신만 대체합니다."""
+
+    async def asyncSetUp(self):
+        config = load_config("config/unist_visit.yaml", "site.env.example", site_mode="aws")
+        config.supervisor.mode, config.supervisor.record_dir = "autonomous", None
+        config.llm.work_llm_enabled = False
+        config.kafka.bootstrap_servers = "test.invalid:9092"
+        config.kafka.unist_token = SecretStr("test-only")
+        app = create_supervisor_app(config)
+        dashboard = app.state.dashboard
+        self.hub = dashboard.hub
+        self.enterContext(patch.object(self.hub, "send", self.send))
+        client = await self.enterAsyncContext(httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test"))
+        self.addAsyncCleanup(dashboard.workshop.close)
+        self.room = Desk(client)
+        await self.room.create()
+        work = next(iter(dashboard.workshop.sessions.values()))
+        work.plan = {"plan_id": "sample", "possible": True, "names": {"real": "sample.nc", "lifted": "sample-test.nc"},
+                     "gcode": "sample", "lifted_gcode": "trial", "input": {"tool_diameter_mm": 3, "spindle_speed_rpm": 4500},
+                     "notes": ["바이스 상태 확인"]}
+        work.reviewed, work.plan_revision = "sample", work.revision
+        self.sent = []
+        self.reply = ("COMPLETED", "가공을 마쳤고 스핀들도 껐습니다.")
+
+    async def send(self, endpoint, request):
+        self.assertEqual(request.target_agent, "unist_task")
+        self.sent.append(request)
+        state, text = self.reply
+        task = {"id": "UNIST-1", "status": {"state": "TASK_STATE_" + state, "message": {
+            "messageId": state, "role": "ROLE_AGENT", "parts": [{"text": text}]}},
+            "artifacts": [{"name": "machine_state", "artifactId": "machine_state", "parts": [
+                {"data": {"available": True, "message": "Actual axis values.", "machining_ended": None}}]}]}
+        reply = {key: getattr(request, key) for key in ("correlation_id", "global_task_id", "request_id")}
+        self.hub._deliver(json.dumps({**reply, "source_agent": "unist_task", "task": task}).encode())
+
+    async def test_approved_instructions_and_answer_with_machine_state(self):
+        waiting = await self.room.say("가공용을 UNIST에 보내 주세요.")
+        self.assertFalse(self.sent)
+        state = await self.room.click(True)
+        request, = self.sent
+        message, data = request.task["message"]["parts"]
+        self.assertEqual(message["text"], waiting["offer"]["message"])
+        self.assertEqual(message["text"], "3 mm 엔드밀용 G-code입니다. 스핀들을 4,500 rpm으로 켜고, 첨부한 G-code로 가공한 뒤, 끝나면 스핀들을 꺼 주세요.")
+        self.assertEqual(data["data"]["file"]["filename"], "sample.nc")
+        line = state["lines"][-1]
+        self.assertEqual((line["state"], line["text"]), ("done", self.reply[1]))
+        saved = (await self.room.client.get("/workflow/" + line["task_id"])).json()["artifacts"]
+        self.assertEqual(saved["machine_state"]["message"], "Actual axis values.")
+        self.assertEqual(saved["answer"]["message"], self.reply[1])
+
+    async def test_failure_shows_unist_reason_not_telemetry(self):
+        self.reply = ("FAILED", "12번째 줄에서 현장 정지됐습니다.")
+        waiting = await self.room.say("UNIST에 보내 줘")
+        self.assertTrue(waiting["offer"]["lifted"])
+        state = await self.room.click(True)
+        self.assertEqual(self.sent[0].task["message"]["parts"][0]["text"], "스핀들은 켜지 말고, 첨부한 시험용 G-code를 그대로 돌려 주세요.")
+        line = state["lines"][-1]
+        self.assertEqual((line["state"], line["text"]), ("failed", self.reply[1]))
+
+    async def test_question_with_machine_state_still_pauses_the_job(self):
+        self.reply = ("INPUT_REQUIRED", "3 mm 공구가 맞나요?")
+        await self.room.say("시험용을 보내 줘")
+        state = await self.room.click(True)
+        line = state["lines"][-1]
+        self.assertEqual((line["state"], line["text"]), ("input_required", self.reply[1]))
+        self.assertTrue(line["needs_input"])
+        self.assertFalse(state["reviewed"])
+
+    async def test_cancel_shows_unist_response_with_machine_state(self):
+        self.reply = ("WORKING", "파일을 받았습니다.")
+        await self.room.say("시험용을 보내 줘")
+        await self.room.click(True, wait=.1)
+        self.reply = ("CANCELED", "가공을 멈추고 스핀들을 껐습니다.")
+        await self.room.client.post(self.room.path + "/cancel", json={})
+        state = await self.room.settle()
+        self.assertEqual(self.sent[-1].operation, "cancel")
+        self.assertEqual(state["lines"][-2]["text"], self.reply[1])
+
+
 class SendTests(unittest.IsolatedAsyncioTestCase):
     def test_only_explicit_send_requests_select_a_file(self):
         for text in ("UNIST에 올리지 마", "가공용도 올리지 말아 줘", "UNIST에 올라갔어?", "UNIST 업로드?", "시험용과 가공용 차이가 뭐야?",
@@ -509,7 +594,8 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(waiting["busy"])
             offer = waiting["offer"]
             self.assertTrue(offer["filename"].endswith("-test.nc"))
-            self.assertIn("스핀들을 켜지 마세요", offer["message"])
+            self.assertIn("스핀들은 켜지 말고, 첨부한 시험용 G-code", offer["message"])
+            self.assertNotIn("승인", offer["message"])
             self.assertFalse(list(receiver.folder.iterdir()))
             confirm = {"id": offer["id"], "yes": True}
             for bad in ({**confirm, "id": "old"}, {**confirm, "yes": 1}, {**confirm, "filename": "other.nc"}):
@@ -541,7 +627,7 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(list(receiver.folder.iterdir()))
             state = await room.say("가공용을 UNIST에 보내 주세요.")
             self.assertFalse(state["offer"]["lifted"])
-            self.assertIn("6,000 rpm", state["offer"]["message"])
+            self.assertEqual(state["offer"]["message"], "6 mm 엔드밀용 G-code입니다. 스핀들을 6,000 rpm으로 켜고, 첨부한 G-code로 가공한 뒤, 끝나면 스핀들을 꺼 주세요.")
             await room.click(True)
             file, = receiver.folder.rglob("*.nc")
             self.assertEqual(file.read_bytes(), state["plan"]["gcode"].encode())

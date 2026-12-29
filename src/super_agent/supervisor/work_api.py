@@ -39,11 +39,16 @@ class Workshop:
         result = {}
         for work in self.sessions.values():
             number, text = 0, ""
-            for line in work.lines:
+            for index, line in enumerate(work.lines):
                 if line["who"] == "user":
                     number, text = number + 1, line["text"]
                 elif line.get("task_id") in workflows:
-                    result[line["task_id"]] = {"session": work.id, "number": number, "text": text}
+                    entry = {"session": work.id, "number": number, "text": text}
+                    if line.get("agent") == "cau_process" and index + 1 < len(work.lines):
+                        next_line = work.lines[index + 1]
+                        if next_line.get("by") == "전달":
+                            entry["relay"] = next_line["text"]
+                    result[line["task_id"]] = entry
         return result
 
     def status(self, work: Work, have: str | None = None) -> dict[str, Any]:
@@ -119,12 +124,12 @@ class Workshop:
         if action != "say":
             return reply({"message": "지원하지 않는 요청입니다."}, 400)
         text = given.get("text")
-        if not isinstance(text, str) or not (0 < len(text.strip()) <= 2000):
+        if not isinstance(text, str) or len(text) > 2000 or not text.strip():
             return reply({"message": "지시를 2,000자 이내로 입력하세요."}, 422)
         if type(given.get("revision")) is not int or given["revision"] != work.revision:
             return reply({"message": "진행 상태가 변경되었습니다. 대화를 다시 확인하세요."}, 409)
         work.busy = True
-        task = asyncio.create_task(work.turn(text.strip()), name=sid)
+        task = asyncio.create_task(work.turn(text), name=sid)
         self.tasks[sid] = task
 
         def finished(done: asyncio.Task[None]) -> None:

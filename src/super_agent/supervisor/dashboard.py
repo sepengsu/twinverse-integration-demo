@@ -70,6 +70,7 @@ class Dashboard:
                         "step": turn["step"], "title": STAGES[turn["step"] - 1][2],
                         "status": turn["status"], "answer": turn.get("answer"),
                         "metrics": turn.get("metrics", []),
+                        **{k: turn[k] for k in ("relay", "question") if k in turn},
                     }
         snapshot["client_turns"] = turns
         snapshot["work_turns"] = self.workshop.turns(self.traces.workflows)

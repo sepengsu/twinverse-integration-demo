@@ -360,7 +360,7 @@ function updateLaunchOptions(loadAgents = false) {
   const goal = defaultGoals[direct ? capability : $("workflow-mode").value] || `선택한 ${capability} 기능을 실행합니다.`;
   if (Object.values(defaultGoals).includes($("goal").value)) $("goal").value = goal;
   $("launch-note").textContent = direct && capability === "slot_milling" ?
-    "슬롯 입력 JSON이 필요합니다. 자연어 지시는 상단 자율 작업실을 사용하세요." : surface ? "UNIST에서 작업을 승인한 뒤 경로를 실행합니다." : direct ? "선택한 Agent의 기능을 실행합니다." : "중앙대 공정 계획을 받은 뒤 성균관대 로봇 경로를 요청합니다.";
+    "슬롯 수치 입력 JSON과 함께 작업 목표를 SKKU에 보냅니다. 배치 요구를 목표에 적어 주세요." : surface ? "UNIST에서 작업을 승인한 뒤 경로를 실행합니다." : direct ? "선택한 Agent의 기능을 실행합니다." : "중앙대 공정 계획을 받은 뒤 성균관대 로봇 경로를 요청합니다.";
   if (!workflow()) renderExecution(null);
 }
 $("workflow-mode").addEventListener("change", () => updateLaunchOptions());

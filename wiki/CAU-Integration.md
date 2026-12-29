@@ -44,8 +44,12 @@ kafka_task = asyncio.create_task(serve_run_agent(run_agent, supervisor))
 | 요청과 응답 | 연결되는 값 |
 | --- | --- |
 | Kafka `thread_id` | `data["session_id"]`에 넣어 같은 대화를 이어 갑니다. |
-| Kafka 요청 문장 | `data["message"]`에 넣습니다. |
+| Kafka `constraints.goal` | 첫 질문과 후속 답변 모두 원문 그대로 `data["message"]`에 넣습니다. |
 | `await run_agent(data, supervisor)`의 반환값 | `result["content"]`의 비어 있지 않은 문자열을 메인으로 보냅니다. |
+
+자율 모드에서 메인 Supervisor LLM은 `ask_cau` 호출 여부만 결정합니다. 메인 서버는 이번 사용자 입력을 한 번만 `constraints.goal`로 보내고, 대시보드의 **요청사항**에도 같은 문장을 표시합니다. 추가 질문에 답할 때도 새로 입력한 원문만 같은 `thread_id`로 보냅니다.
+
+커넥터는 `message`에 부품, 재질, 장비 한계, 응답 지침을 덧붙이지 않습니다. `constraints.goal`이 없거나 빈 문자열이면 중앙대 함수를 호출하지 않고 입력 오류를 반환합니다. `serve_kafka`로 연결해도 동일합니다.
 
 이 방식에서는 `table`이나 `condition`만으로 확정값을 전달하지 않습니다. 메인이 읽어야 할 수치와 단위를 `content`에 포함하세요.
 
@@ -103,11 +107,11 @@ OPENROUTER_API_KEY=<메인 PC의 OpenRouter 키>
 
 ### 채팅 열기
 
-1. VS Code에서 저장소를 열고 **Ctrl+Shift+B**로 **Twinverse - CAU 채팅 열기**를 실행합니다. PowerShell에서는 `SUPERVISOR_MODE=scenario` 설정 후 `.\demo.cmd aws main`을 실행해도 됩니다. 두 실행 방법 중 하나만 사용하세요.
+1. VS Code에서 저장소를 열고 **Ctrl+Shift+B**를 눌러 **Twinverse - 시나리오 모드**를 선택합니다. PowerShell에서는 `SUPERVISOR_MODE=scenario` 설정 후 `.\demo.cmd aws main`을 실행해도 됩니다. 두 실행 방법 중 하나만 사용하세요.
 2. [대시보드](http://127.0.0.1:9000/dashboard)의 **작업 대화**에서 **CAU에 보내기**를 확인하고 “AL6061 판재의 가공 조건을 추천해 줘”를 전송합니다.
 3. 중앙대의 답변이나 추가 질문이 표시되면 대화가 연결된 것입니다. **통신 기록**에서 같은 대화의 `thread_id`가 유지되는지 확인합니다. 1~3단계는 CAU, 4~5단계는 SKKU, 6단계는 UNIST가 담당합니다.
 
-자율 작업실을 사용하려면 실행 중인 서버를 종료하고 VS Code의 **작업 실행**에서 **Twinverse - 통합 작업실 채팅 열기**를 선택하세요. PowerShell에서는 `SUPERVISOR_MODE=autonomous`로 설정한 뒤 메인 서버를 다시 시작합니다.
+자율 작업실을 사용하려면 실행 중인 서버를 종료하고 VS Code에서 **Ctrl+Shift+B**를 눌러 **Twinverse - 실제 오토너머스 모드**를 선택하세요. PowerShell에서는 `SUPERVISOR_MODE=autonomous`와 `WORK_LLM_ENABLED=true`를 설정한 뒤 메인 서버를 다시 시작합니다.
 
 | 증상 | 확인할 내용 |
 | --- | --- |

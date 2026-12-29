@@ -2,7 +2,7 @@
 
 지시를 하나 받으면 [할 일을 고름 → 그 기관을 부름 → 결과를 봄]을 되풀이하고, 더 할 일이 없으면 답합니다.
 G-code를 만들고 나면 화면의 3D 그림과 G-code를 다시 읽어 잰 값을 지시와 비교하고(judge), 이상하면 고쳐서 다시 시킵니다.
-고르는 일은 LLM이 합니다. 키가 없거나 LLM이 답하지 않으면 rules.py가 대신 고릅니다.
+LLM을 켜면 모델이 대화에 따라 기관 호출 여부를 정합니다. 규칙 모드는 모델 없이 슬롯 작업을 진행합니다.
 기관은 SupervisorWorkflowExecutor로 부르므로 통신 방식(Kafka, HTTP)과 통신 기록은 다른 작업과 같습니다.
 """
 
@@ -13,6 +13,7 @@ import base64
 import contextlib
 import json
 import math
+import re
 import time
 from uuid import uuid4
 from typing import Any
@@ -27,7 +28,7 @@ from super_agent.supervisor.executor import ConfirmedGcodeRequest, SupervisorWor
 from super_agent.supervisor.llm import Llm, LlmError
 from super_agent.supervisor.rules import (
     DECLINE, DEFAULT_DEPTH, DELEGATE_SHAPE, SKIP_CONFIRM,
-    accepts_conditions, next_step, read_wishes, send_kind,
+    accepts_conditions, cau_request, layout_reply, next_step, read_wishes, send_kind,
 )
 from super_agent.supervisor.workflow import WorkflowRequest
 
@@ -40,7 +41,7 @@ FIELDS = {
     "tool_diameter_mm": ("엔드밀", "mm", "엔드밀 지름"),
     "slot_count": ("슬롯", "개", "슬롯 수"),
     "slot_width_mm": ("폭", "mm", "슬롯 폭. 엔드밀 지름 이상"),
-    "length_mm": ("길이", "mm", "슬롯 길이. 비우면 성균관대가 도달 범위에 맞춰 정합니다"),
+    "length_mm": ("길이", "mm", "슬롯의 전체 길이. 좌우 방향으로 판을 끝까지 가로지르려면 비웁니다"),
     "depth_mm": ("깊이", "mm", "슬롯 깊이"),
     "pitch_mm": ("간격", "mm", "이웃한 슬롯의 가운데 사이 거리"),
     "direction": ("방향", "", "슬롯이 뻗는 방향. x는 로봇에서 앞쪽, y는 좌우"),
@@ -56,40 +57,44 @@ PRACTICE = "연습용"  # 중앙대가 답한 값이 아니라 시험 삼아 넣
 ROLE = """당신은 로봇 가공 작업의 Supervisor입니다. 사용자의 지시를 듣고 기관 Agent를 골라 부르며, 결과를 보고 다음 일을 정합니다.
 
 기관
-- 중앙대(ask_cau): 재질과 목표에 맞는 회전수, 이송속도, 엔드밀 지름, 한 번에 깎는 깊이를 추천합니다.
-- 성균관대(make_gcode): 조건에 맞는 슬롯 밀링 G-code를 만들고 로봇팔이 닿는지 확인합니다. 안 되면 이유와 되는 값을 알려 줍니다. 나란한 직선 슬롯만 만들 수 있습니다.
-- UNIST: 검토한 .nc 파일을 보내려면 사용자가 G-code 탭에서 직접 보내거나 "시험용을 UNIST에 보내 줘"처럼 따로 요청해야 합니다. 작업실에서 확인 창을 띄웁니다. {unist}
+- 중앙대(ask_cau): 장비 선정과 가공 가능 여부를 확인하고, 회전수, 이송속도, 엔드밀 지름, 한 번에 깎는 깊이를 추천합니다. 호출하면 서버가 이번 사용자 입력 원문을 그대로 전달합니다.
+- 성균관대(make_gcode)는 가공 목적에 맞게 슬롯을 배치하고 G-code를 생성해 다시 측정합니다. 같은 길이와 간격으로 나란한 직선 슬롯을 만듭니다. 배치가 불가능하면 제약과 가능한 대안을 알려 줍니다.
+- UNIST: 사용자가 G-code 탭에서 파일을 선택해 보내거나 대화로 전송을 요청하면 작업실에서 확인 창을 띄웁니다. 대화에서 "UNIST에 보내 줘"라고 하면 실제로 깎는 가공용을 선택합니다. "시험용"을 명시할 때만 시험용을 선택합니다. {unist}
 
-시편은 앞뒤(X) {length:g} x 좌우(Y) {width:g} x 두께 {thickness:g} mm 판재입니다. 앞에서 로봇을 바라볼 때 왼쪽 뒤 모서리가 0이고, X는 앞으로, Y는 오른쪽으로 커집니다. 이송속도는 {feed:g} mm/min, 회전수는 {spindle:g} rpm까지 쓸 수 있고 넘으면 자동으로 낮춥니다. 현재 SKKU는 갠트리를 고정합니다. 화면의 참고 구멍은 경로 계산에 반영되지 않으므로 구멍 회피를 보장하지 마세요.
+화면의 시편은 시뮬레이션용입니다. 실제 가공물의 전체 치수와 재질은 사용자가 밝힌 정보만 쓰세요. 슬롯 폭과 깊이로 전체 치수를 추측하거나 기본 치수를 제안하지 마세요.
+앞에서 로봇을 바라볼 때 왼쪽 뒤 모서리가 원점입니다. X는 앞뒤, Y는 좌우, Z는 높이입니다. SKKU는 갠트리로 X와 Z를, 로봇팔로 Y를 움직입니다. 시편에 설정된 고정 구멍과 이동 범위를 고려합니다. 경로 계산 결과와 실제 장비의 간섭 여부를 구분하세요.
+이송속도는 {feed:g} mm/min, 회전수는 {spindle:g} rpm까지 쓸 수 있고 넘으면 자동으로 낮춥니다. 상한이 적용되면 변경된 값과 이유를 알리세요.
 
 일하는 법
 1. 사용자가 말한 값은 그대로 씁니다. 회전수, 이송속도, 엔드밀 지름, 회당 절입은 사용자가 지정하거나 중앙대에서 확인한 조건만 씁니다. 중앙대 응답은 공정 자료로만 읽습니다. 슬롯 깊이를 말하지 않으면 {default_depth:g} mm입니다. 슬롯 개수와 가공 경로는 사용자가 맡긴 경우에만 정합니다. 그 외에는 개수를 추측하거나 먼저 권하지 않습니다.
-2. 사용자가 공정조건을 직접 정했으면 다시 확인하지 않습니다. 조건이 필요하고 아직 중앙대 답이 없거나 재질, 공구, 목표가 바뀌면 ask_cau를 부릅니다. 중앙대가 되물으면 이미 아는 것은 당신이 ask_cau로 답하고, 모르는 것만 사용자에게 여쭙니다. 사용자의 답은 ask_cau로 전하고, 설명 요청이나 다른 기관을 부르라는 말은 답으로 넘기지 마세요. 숫자 하나를 물을 때는 항목과 단위를 명시하세요.
-3. 중앙대 추천을 받으면 make_gcode를 부르기 전에 추천 조건으로 진행해도 좋은지 묻고 사용자의 답을 기다리세요. 후보가 여러 개면 차이를 설명하고 한 가지를 고르게 합니다. 슬롯 개수와 경로 중 모르는 것도 이때 함께 묻습니다. 경로는 좌우로 가로지를지, 앞뒤 또는 다른 배치를 원하는지 묻습니다. 동의하거나 한 후보를 고르면 그 조건 한 벌만 그대로 쓰고 다시 묻지 않습니다. 묻지 말고 만들어 달라고 명시한 경우에만 확인을 생략합니다. 이후 개수, 깊이, 간격, 방향만 바꾸면 확정한 조건으로 다시 만들고 중앙대를 재호출하지 않습니다.
-4. 슬롯 폭, 길이, 간격, 방향, 가운데 자리는 사용자가 정했거나 결과를 고칠 때만 넣습니다. 비우면 성균관대가 닿는 범위에 맞게 정합니다.
-5. make_gcode가 안 된다고 하면, 막힌 값을 사용자가 직접 정한 것이면 되는 값을 알려 주고 바꿔도 되는지 묻습니다. 당신이 추론한 값이면 고쳐서 다시 부릅니다.
-6. G-code가 만들어지면 3D 그림 두 장(위에서 본 모습, 비스듬히 본 모습)과, G-code를 다시 읽어 잰 값이 옵니다. 만든 쪽의 말을 믿지 말고 사용자의 말과 하나씩 비교해 judge로 판단을 남깁니다. 홈의 수, 모양, 방향, 놓인 자리, 고르게 퍼졌는지를 보고, 말한 것과 다르거나 어색하면 ok를 false로 합니다. 십자, 원, 글자처럼 만들 수 없는 모양을 나란한 슬롯으로 대신한 것도 다른 것입니다.
-7. 결과가 지시와 다르면 사용자에게 묻지 말고, 지시에 맞게 make_gcode를 다시 부릅니다. 같은 입력인데 결과가 잘못 나온 것이어도 다시 시킵니다. 두 번 다시 만들어도 그대로이거나 도구로 할 수 없는 일일 때만, 무엇이 다른지 알리고 어떻게 할지 묻습니다.
+2. 이번 요청과 대화 기록을 보고 직접 답할지, 사용자에게 더 물을지, 기관에 맡길지 정합니다. 이미 받은 결과의 설명이나 요약은 기록을 활용합니다. 새 장비 검토나 조건 추천이 필요할 때 ask_cau를 사용할 수 있습니다. 확인하지 않은 장비 적합성이나 공정조건을 추측하지 마세요. 중앙대의 추가 질문에 대한 답과 별도 요청을 구분하세요. 사용자가 정한 조건이 충분하면 바로 make_gcode를 사용할 수 있습니다. 숫자 하나를 물을 때는 항목과 단위를 명시하세요.
+3. 사용자가 장비나 조건만 문의했다면 중앙대 답을 전달하고 기다리세요. G-code 생성을 요청했다면 여러 후보를 섞지 말고 하나를 고르게 하세요. 조건이 한 벌로 정해지면 make_gcode에 넘기고 모르는 슬롯 개수와 방향은 비우세요. 서버가 SKKU에 보내기 전에 추천 조건 승인과 필요한 배치를 확인합니다. 확인 질문이 반환되면 사용자 답을 기다리세요. 직접 정한 조건, 이미 승인한 조건은 다시 묻지 마세요. 명시적으로 확인을 생략해 달라고 하면 계획 생성에 한해 생략합니다. 이후 개수·깊이·간격·방향만 바꾸면 확정한 조건을 재사용합니다.
+4. 슬롯 폭, 길이, 간격, 방향, 중심은 사용자가 지정한 값만 숫자나 방향 칸에 적으세요. 가공물 전체 너비와 길이를 슬롯 치수로 넣지 마세요. 좌우로 끝까지 가로지르면 길이를 비웁니다. '방열이 잘되게', '더 촘촘하게', '앞쪽에' 같은 요구는 message에 담고 구체적인 배치는 SKKU에 맡기세요.
+5. depth_mm은 전체 깊이, step_down_mm은 한 번에 깎는 깊이입니다. 사용자 또는 중앙대가 정한 회당 절입을 임의로 바꾸지 마세요. 비어 있으면 생략해 SKKU가 정하도록 합니다. 가공 시간이 길면 예상 시간과 원인을 설명하고 더 빠른 조건을 중앙대에 문의할지 물어보세요.
+6. G-code가 생성되면 실측값과 제공된 3D 그림을 사용해 judge로 판단합니다. 홈의 수, 폭, 깊이, 방향, 배치, 간격과 확인 가능한 구멍 위치를 사용자 지시와 비교하세요. 그림이 없으면 실측값으로 확인한 범위만 보고하세요. 요청과 다른 모양을 대신 만들었다면 ok를 false로 합니다.
+7. 사용자가 정한 값으로 만들 수 없으면 SKKU의 이유와 가능한 대안을 설명하고 변경 동의를 기다리세요. 장비 이동 범위, 고정 구멍, 시편 크기 등으로 거절된 같은 요청을 반복하지 마세요. 위임받은 배치나 계산 오류는 원인을 반영해 두 번까지만 수정하고, 여전히 지시와 맞지 않으면 차이를 설명하세요.
 8. 파일 수신과 장비 가공 완료를 구분하세요. 전송이나 현장 작업이 완료되었다고 추측하지 마세요.
 가공과 관계없는 말에는 도구를 부르지 않고 답합니다.
 
 말하는 법
 - 당신의 말은 모두 대화 화면에 보입니다. 함께 일하는 사람에게 말하듯, 앞말을 받아 이어지는 온전한 존댓말로 말합니다. 한 문장에는 한 가지만 담아 짧게 말하고, 괄호, 별표, 목록 같은 글쓰기 서식은 쓰지 않습니다. "구멍을 피함", "확인 필요"처럼 메모하듯 끊지도 않습니다.
-- ask_cau의 question과 make_gcode의 message는 그 기관에 직접 건네는 말입니다. 어떤 일이고 무엇을 부탁하는지 한두 문장으로 씁니다. 다시 맡길 때는 무엇이 달라서인지도 말합니다.
-- 사용자에게는 짧은 문장 서너 개, 150자 안팎으로 이야기합니다. 준비한 결과와 확인한 내용을 설명하고 notes에 있는 확인 사항을 빠뜨리지 않습니다. 실제 실행은 UNIST 작업자가 승인하고 판단합니다.
+- 중앙대에 맡길 때는 인자 없이 ask_cau만 호출합니다. 서버가 중앙대의 답변과 추가 질문을 그대로 전달합니다. 사용자가 직접 답한 경우에만 그 답을 같은 방식으로 전달합니다. 사용자 대신 답하거나 같은 입력을 두 번 보내지 마세요.
+- make_gcode의 message는 SKKU가 직접 읽습니다. 가공 목적과 위치·형상 요구를 담아 한두 문장으로 부탁하세요. 다시 맡길 때는 이전 배치와 바꿀 점을 함께 적으세요. 확정된 수치는 input으로 전달되며 message와 모순되면 안 됩니다.
+- 결과는 짧은 존댓말로 설명합니다. 무엇을 만들고 무엇을 확인했는지, 다음에 할 수 있는 일을 알려 주세요. notes에서 작업자가 확인할 사항과 그 이유는 사용자에게만 설명하세요.
 - 기관이 이 대화에서 이미 한 말과 화면에 보이는 숫자는 되풀이하지 않습니다. 앞서 부탁한 확인도 다시 말하지 않습니다.
 - 당신이 추론해 정한 값이나 지시와 다른 점이 있으면 숨기지 않고 먼저 말합니다. 공정조건의 source가 "연습용"이면 중앙대 답이 아니라고 알립니다."""
 
 
 def _tool(name: str, description: str, required: list[str], **properties: dict[str, Any]) -> dict[str, Any]:
-    return {"type": "function", "function": {"name": name, "description": description, "parameters": {"type": "object", "properties": properties, "required": required}}}
+    parameters = {"type": "object", "properties": properties, "required": required}
+    if not properties:
+        parameters["additionalProperties"] = False
+    return {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
 
 
 TOOLS = [
-    _tool("ask_cau", "중앙대 Agent에 공정조건을 묻습니다.", ["question"],
-          question={"type": "string", "description": "중앙대에 건네는 말. 사용자가 밝힌 재질, 공구, 목표를 담습니다."},
-          material={"type": "string", "description": "재질. 예: AL6061"}),
-    _tool("make_gcode", "성균관대 Agent에 슬롯 밀링 G-code를 맡깁니다. 회전수, 이송속도, 엔드밀 지름, 한 번에 깎는 깊이에는 중앙대나 사용자가 말한 숫자만 넣습니다. 한 번에 깎는 깊이를 아무도 말하지 않았으면 비워 둡니다.", ["message", "slot_count", "depth_mm"], message={"type": "string", "description": "성균관대에 건네는 말"}, **{
+    _tool("ask_cau", "장비 검토, 공정조건 추천 또는 추가 질문에 대한 답변을 위해 이번 사용자 입력을 그대로 중앙대에 전달합니다.", []),
+    _tool("make_gcode", "SKKU에 슬롯 배치와 G-code 생성을 맡깁니다. 회전수, 이송속도, 엔드밀 지름, 회당 절입은 사용자 또는 중앙대가 정한 수치만 씁니다. 위임한 배치와 미지정 회당 절입은 비웁니다. 승인이 필요하면 서버가 전송 전에 질문을 반환합니다.", ["message"], message={"type": "string", "description": "SKKU에 전달할 가공 목적과 배치 요구. 수정 시 이전 배치와 바꿀 점도 포함"}, **{
         key: {"type": "string", "enum": ["x", "y"], "description": hint} if key == "direction"
         else {"type": "integer" if key == "slot_count" else "number", "description": f"{hint} ({unit})"} for key, (_, unit, hint) in FIELDS.items()}),
     _tool("judge", "방금 만든 결과가 사용자의 지시와 맞는지 판단합니다. 그림과 잰 값을 본 뒤에 부릅니다.", ["ok", "seen"],
@@ -162,11 +167,20 @@ class Work:
         self.by = "LLM" if self.llm.ready else "규칙"  # 이번 답을 누가 썼는지. 화면에 표시합니다.
         self.lines.append({"who": "user", "text": text})
         self.memory.append({"role": "user", "content": text})
+        user_text = text
+        text = text.strip()  # 명령과 수치를 판별할 때만 앞뒤 공백을 무시합니다.
         try:
-            wishes = read_wishes(text)
+            last = self.lines[-2] if len(self.lines) > 1 else {}
+            reply_to = last["text"] if last.get("by") == "전달" and last.get("needs_input") else ""
+            wishes = read_wishes(text, reply_to=reply_to)
             # 숫자 하나로 답하면 바로 앞에서 물어본 조건 하나에만 적용합니다.
-            if len(self.lines) > 1 and self.lines[-2]["who"] == "supervisor":
-                previous_question = self.lines[-2]["text"]
+            if last.get("who") == "supervisor":
+                previous_question = last["text"]
+                if (not kind and not wishes and last.get("needs_input") and not reply_to and self.plan
+                        and self.plan_revision == self.revision - 1 and not self.plan["possible"]):
+                    if change := layout_reply(text, self.plan["suggestion"]):
+                        wishes.update(change)
+                        self.confirming = True
                 wishes.update(cau_text.numeric_reply(previous_question, text))
                 if self.confirming and "몇 개" in previous_question and text.isdecimal() and not wishes:
                     wishes["slot_count"] = int(text)
@@ -174,7 +188,7 @@ class Work:
                 previous = self.wishes.get(cau_text.TOOL, self.cau["values"].get(cau_text.TOOL))
                 if previous is not None and wishes[cau_text.TOOL] != previous:
                     self.cau = None
-            hold = self.confirming and not kind and DECLINE.search(text)
+            hold = self.confirming and not kind and not text.endswith(("?", "？")) and DECLINE.search(text)
             if hold and self.cau:
                 self.cau["approved"] = False
             if not kind:
@@ -194,7 +208,7 @@ class Work:
                 self.by = "규칙"
                 answer = await self.send_to_unist(kind)
             else:
-                answer = await (self._with_llm(text) if self.llm.ready else self._with_rules(text))
+                answer = await (self._with_llm(user_text) if self.llm.ready else self._with_rules(user_text))
         except asyncio.CancelledError:
             self.reviewed = self.offer = None
             notice = "요청을 취소했습니다."
@@ -209,9 +223,10 @@ class Work:
         finally:
             self.busy = False
         if answer is None:
-            return  # 기관의 답이 이미 화면에 표시되었습니다.
+            return  # UNIST 전송 결과는 기관의 말풍선에 표시했습니다.
         line = {"who": "supervisor", "text": answer, "by": self.by}
-        if self.awaiting_cau or answer.endswith(("?", "？", "알려 주세요.", "선택해 주세요.", "골라 주세요.")):
+        relayed_question = self.by == "전달" and self.lines[-1].get("needs_input")
+        if self.awaiting_cau or relayed_question or answer.endswith(("?", "？", "알려 주세요.", "선택해 주세요.", "골라 주세요.")):
             line["needs_input"] = True
             if self.cau and not kind and self.plan_revision != self.revision:
                 self.confirming = True
@@ -219,17 +234,32 @@ class Work:
         if not self.memory or self.memory[-1].get("content") != answer:
             self.memory.append({"role": "assistant", "content": answer})
 
-    async def _with_llm(self, text: str) -> str | None:
-        specimen, limits = SlotInput.model_fields["specimen"].get_default(call_default_factory=True), self.config.unist.limits
-        role = ROLE.format(default_depth=DEFAULT_DEPTH, length=specimen.length_mm, width=specimen.width_mm, thickness=specimen.thickness_mm,
+    def _relay_cau(self, answer: str) -> str:
+        self.by = "전달"
+        # 추천을 그대로 보여 준 뒤에도 다음 사용자 입력으로 후보를 선택하거나 동의할 수 있습니다.
+        self.confirming = self.cau is not None
+        return cau_text.relay(answer)
+
+    async def _with_llm(self, text: str) -> str:
+        limits = self.config.unist.limits
+        role = ROLE.format(default_depth=DEFAULT_DEPTH,
                            feed=limits.max_feed_mm_min, spindle=limits.max_spindle_rpm,
                            unist="" if self.has_unist and self.has_token else "UNIST 전송이 설정되지 않아 보낼 수 없습니다.")
+        reply = None
         for _ in range(MAX_STEPS):
             try:
                 message = await self._ask(role)
             except LlmError as exc:
-                self.lines.append({"who": "note", "text": f"LLM 응답 없음 · 규칙으로 진행 ({exc})"})
+                if reply:
+                    return self._relay_cau(reply)
+                self.lines.append({"who": "note", "text": f"LLM 응답 없음 ({exc})"})
                 return await self._with_rules(text)
+            for call in message.get("tool_calls") or []:
+                if call["function"]["name"] == "ask_cau":
+                    call["function"]["arguments"] = "{}"  # 모델이 만든 문장을 대화 기록에도 남기지 않습니다.
+            # 중앙대 답변만 전달하는 경우 모델이 덧붙인 문장은 화면이나 다음 요청에 남기지 않습니다.
+            if reply and not message.get("tool_calls"):
+                return self._relay_cau(reply)
             self.memory.append(message)
             if not message.get("tool_calls"):
                 if self.checked and (said := (message.get("content") or "").strip()):
@@ -249,9 +279,14 @@ class Work:
                 if question or (asking and index > 0):
                     result = {"skipped": "중앙대의 답을 읽고 다시 정하세요."}
                 else:
-                    result = await self._use(call["function"]["name"], json.loads(call["function"]["arguments"] or "{}"))
+                    function = call["function"]
+                    result = await self._use(function["name"], json.loads(function["arguments"] or "{}"), user_text=text)
                     question = result.get("question")
                 self.memory.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result, ensure_ascii=False)})
+            # 도구 결과를 모두 기록한 뒤 추가 질문은 모델을 다시 거치지 않고 전달합니다.
+            reply = self.done["ask_cau"].get("answer") if asking else None
+            if reply and (self.awaiting_cau or cau_text.asks_for_input(reply)):
+                return self._relay_cau(reply)
             if question:
                 self.by = "규칙"
                 return question
@@ -262,13 +297,14 @@ class Work:
 
     async def _ask(self, role: str) -> dict[str, Any]:
         system = {"role": "system", "content": role}
+        tools = [tool for tool in TOOLS if tool["function"]["name"] != "ask_cau" or "ask_cau" not in self.done]
         try:
-            return await self.llm.ask([system, *self.memory], TOOLS)
+            return await self.llm.ask([system, *self.memory], tools)
         except LlmError as exc:
             if not exc.refused or not self._drop_pictures():
                 raise
             # 그림을 못 읽는 모델이면 그림을 빼고 다시 묻고, 다음부터는 보내지 않습니다.
-            message = await self.llm.ask([system, *self.memory], TOOLS)
+            message = await self.llm.ask([system, *self.memory], tools)
             self.llm.sees = False
             self.lines.append({"who": "note", "text": "그림을 읽지 못하는 모델 · 실측값만 확인"})
             return message
@@ -307,32 +343,41 @@ class Work:
         self.lines.append({"who": "agent", "agent": "supervisor", "title": "검토", "state": "done" if ok else "refused", "text": seen, "by": self.by, "order": self.order if self.by == "LLM" else None,
                            "values": [[FIELDS[key][0], _say(key, value)] for key, value in found.items()] if not seen else [], "via": "그림, 실측" if picture else "실측", "picture": picture, "plan_id": self.plan["plan_id"]})
 
-    async def _with_rules(self, text: str) -> str | None:
+    async def _with_rules(self, text: str) -> str:
         self.by = "규칙"
+        # 모델 장애가 일반 대화를 새 기관 요청으로 바꾸지 않도록 합니다.
+        if self.config.llm.work_llm_enabled and not self.done and not (self.confirming and self.cau and self.cau.get("approved")):
+            return "Supervisor 모델의 응답을 받지 못해 기관 호출을 보류했습니다. 모델 연결을 확인해 주세요."
         if self.awaiting_cau:
-            if "ask_cau" in self.done:
-                return None  # 추가 질문 직후 모델이 끊겨도 원래 지시를 답으로 다시 보내지 않습니다.
-            if self.llm.ready or not cau_text.is_follow_up(text):
+            if asked := self.done.get("ask_cau"):
+                if "error" in asked:
+                    return f"중앙대 조건을 받지 못했습니다. {asked['error']}"
+                return self._relay_cau(asked["answer"])
+            if self.config.llm.work_llm_enabled or not cau_text.is_follow_up(text):
                 return "중앙대 질문에 대한 답인지 확인할 수 없어 전달을 보류했습니다. 먼저 요청받은 조건을 알려 주세요."
-            reply = await self._use("ask_cau", {"question": text})
+            reply = await self._use("ask_cau", {}, user_text=text)
             self.memory.append({"role": "user", "content": "[중앙대 응답] " + json.dumps(reply, ensure_ascii=False)})
-            if self.awaiting_cau:
-                return None
+            if self.awaiting_cau and reply.get("answer"):
+                return self._relay_cau(reply["answer"])
         for _ in range(MAX_STEPS):
-            step = next_step(self, text)
+            step = next_step(self, text.strip())
             if isinstance(step, str):
                 if not self.checked:
                     self._record_check(True, "", None)
                 return step
-            result = await self._use(*step)
+            result = await self._use(*step, user_text=text)
             if question := result.get("question"):
                 return question
-            if self.awaiting_cau:
-                self.memory.append({"role": "assistant", "content": result["answer"]})
-                return None
+            if self.awaiting_cau and result.get("answer"):
+                return self._relay_cau(result["answer"])
         return "여러 번 고쳐 봤지만 조건을 맞추지 못했습니다. 개수나 크기를 바꿔 다시 말씀해 주세요."
 
-    async def _use(self, name: str, given: dict[str, Any]) -> dict[str, Any]:
+    async def _use(self, name: str, given: dict[str, Any], *, user_text: str) -> dict[str, Any]:
+        if name == "ask_cau":
+            if name in self.done:
+                return {"skipped": "이번 입력은 이미 중앙대에 전달했습니다. 추가 정보가 필요하면 사용자에게 물어보세요."}
+            # 이전 도구 형식의 question이나 material이 와도 모델이 작성한 값은 보내지 않습니다.
+            given = cau_request(user_text)
         tool = {"ask_cau": self.ask_cau, "make_gcode": self.make_gcode, "judge": self.judge}.get(name)
         self.order = {"by": self.by, "text": f"{name} {json.dumps(given, ensure_ascii=False)}"}  # 화면에서 펼쳐 볼 수 있는 원문
         try:
@@ -342,17 +387,13 @@ class Work:
         self.done[name] = result
         return result
 
-    def _tell(self, agent_id: str, text: str) -> None:
-        """기관에 보낸 요청을 답변과 함께 표시합니다."""
-        self.lines.append({"who": "supervisor", "to": agent_id, "text": text, "by": self.by})
-
     async def ask_cau(self, question: str, material: str | None = None) -> dict[str, Any]:
         """중앙대의 추가 질문을 표시하거나 확정된 공정조건을 기억합니다."""
         self.reviewed = self.offer = None
-        if not self.has_cau:
-            return {"error": "로컬 모드에서는 엔드밀 지름, 회전수, 이송속도를 직접 지정하세요."}
         self.cau = None
         self.confirming = False
+        if not self.has_cau:
+            return {"error": "중앙대(CAU) 연결이 비활성화되어 있습니다."}
         limits = self.config.unist.limits
         constraints: dict[str, Any] = {
             "operation": "slot_milling",
@@ -360,8 +401,6 @@ class Work:
         }
         if self.awaiting_cau:
             constraints["follow_up"] = True  # 사용자의 답을 그대로 전합니다.
-        if self.by == "LLM" or not self.awaiting_cau:
-            self._tell("cau_process", question if self.by == "LLM" else "이 작업에 맞는 공구와 절삭 조건을 알려 주세요.")
         artifacts, line = await self._call("cau_process", "process_planning", "공정조건", goal=question, part_id="판재", requested_machine_id=self.config.unist.robot_id,
                                            input={"material": material} if material else {}, constraints=constraints)
         if "error" in artifacts:
@@ -376,13 +415,17 @@ class Work:
             # 실제 장비로 갈 수 있는 G-code에는 합성 조건을 쓰지 않습니다.
             line.update(state="failed", text="합성 조건은 G-code에 사용 불가")
             return {"error": line["text"]}
-        if plan.needs_input:
+        # 문자열 끝의 물음표는 추천에 대한 동의 요청일 수도 있습니다.
+        # 모델이 있는 경우 명시적인 추가 입력 요청만 다음 계산을 막습니다.
+        text_only = cau_text.text_only(plan)
+        question_in_text = text_only and cau_text.asks_for_input(plan.answer)
+        if plan.needs_input or (question_in_text and not self.llm.ready):
             self.awaiting_cau = True
             line.update(text=plan.answer, needs_input=True)
             return {"answer": plan.answer, "result": None}
-        if cau_text.text_only(plan):
+        if text_only:
             self.awaiting_cau = False
-            line["text"] = plan.answer
+            line.update(text=plan.answer, needs_input=question_in_text)
             # 대화 전체는 도구 응답으로 기억하되 수치 검증에는 최신 원문만 씁니다.
             source = PRACTICE if plan.deterministic else "중앙대"
             self.cau = {"from": source, "values": {}, "answer": plan.answer}
@@ -457,13 +500,14 @@ class Work:
             # 원문과 대조한 한 벌을 보존해, 다음 응답의 모델 장애나 숫자 변경에 대비합니다.
             confirmed.update(selected)
             return {"question": question}
-        # 자연어로 답한 개수·방향은 모델이 도구 인수에서 빠뜨려도 유지합니다.
+        # 명시한 형상은 수치로 고정하고, 위임한 배치의 빈칸은 SKKU가 정합니다.
         previous = self.plan["input"] if self.plan else {}
-        for key, default in (("slot_count", 3), ("direction", "y")):
+        for key in ("slot_count", "direction", "slot_width_mm", "length_mm", "pitch_mm", "center_x_mm", "center_y_mm"):
             if key in self.wishes:
                 values[key] = self.wishes[key]
-            else:
-                values.setdefault(key, previous.get(key) or default)
+        values.setdefault("slot_count", previous.get("slot_count") or 3)
+        if not self.delegate_shape and previous.get("direction"):
+            values.setdefault("direction", previous["direction"])
         values["depth_mm"] = self.wishes.get("depth_mm", DEFAULT_DEPTH)
         limits, lowered = self.config.unist.limits, {}
         for key, most in (("feed_rate_mm_min", limits.max_feed_mm_min), ("spindle_speed_rpm", limits.max_spindle_rpm)):
@@ -480,10 +524,9 @@ class Work:
         if self.cau:
             self.cau["approved"] = True
         message = message.strip() or f"{job.tool_diameter_mm:g} mm 엔드밀로 깊이 {job.depth_mm:g} mm 슬롯 {job.slot_count}개의 G-code를 만들어 주세요."
-        self._tell("skku_robot", message)
-        # 독립 SKKU는 계산 입력만 받습니다. 기관에 건넨 문장은 대화와 Supervisor 기록에 남깁니다.
+        # 화면에 표시한 부탁과 같은 문장을 구조화된 입력 옆에 넣습니다.
         artifacts, line = await self._call("skku_robot", "slot_milling", "슬롯 G-code", goal=message,
-                                           input={"input": job.model_dump(mode="json", exclude_none=True)})
+                                           input={"message": message, "input": job.model_dump(mode="json", exclude_none=True)})
         if "error" in artifacts:
             return artifacts
         plan = SlotPlan.model_validate(artifacts["slot_plan"])
@@ -492,8 +535,10 @@ class Work:
             return {"error": line["text"]}
         self.plan = plan.model_dump(mode="json")
         self.dispatched.clear()
-        # 현재 SKKU 계약에는 파일명이 없습니다. 저장과 UNIST 전송에 동일한 이름을 사용합니다.
-        self.plan["names"] = {"lifted": f"{plan.global_task_id}-test.nc", "real": f"{plan.global_task_id}.nc"}
+        # 화면·다운로드·서명 전송에 같은 파일명을 사용합니다. 구형 응답에는 작업 ID를 씁니다.
+        for kind, suffix in (("lifted", "-test.nc"), ("real", ".nc")):
+            if not re.fullmatch(r"[\w-][\w.-]{0,180}\.nc", plan.names.get(kind, ""), re.I):
+                self.plan["names"][kind] = plan.global_task_id + suffix
         self.plan_revision = self.revision
         self.pictures.clear()
         self.looked = False
@@ -501,10 +546,12 @@ class Work:
         self.arrived.clear()
         self.table = [{"key": key, "label": label, "value": _say(key, value), "from": source, "note": note}
                       for key, (label, *_) in FIELDS.items() if (value := getattr(plan.input, key)) is not None for source, note in [self._who(key, value, plan, lowered)]]
-        line.update(state="done" if plan.possible else "refused", by="계산", text=plan.message.rstrip(".") + ".",
-                    values=[["시간", _clock(plan.seconds)], ["관절 여유", f"{plan.joint_margin_deg:g}°"]] if plan.possible else [])
+        metrics = [["시간", _clock(plan.seconds)]] if plan.possible else []
+        if plan.possible and plan.joint_margin_deg is not None:
+            metrics.append(["관절 여유", f"{plan.joint_margin_deg:g}°"])
+        line.update(state="done" if plan.possible else "refused", by=plan.by, text=plan.message.strip(), values=metrics)
         notes = [*(f"{FIELDS[key][0]} {_say(key, value)}은 UNIST 상한을 넘어 {_say(key, values[key])}으로 낮췄습니다" for key, value in lowered.items()), *plan.notes]
-        return {"possible": plan.possible, "message": plan.message, "suggestion": plan.suggestion, "notes": notes, "machining_seconds": plan.seconds,
+        return {"possible": plan.possible, "message": plan.message, "by": plan.by, "suggestion": plan.suggestion, "notes": notes, "machining_seconds": plan.seconds,
                 "values": plan.input.model_dump(mode="json", exclude={"specimen"}), "decided_by_skku": plan.decided}
 
     async def send_to_unist(self, kind: str) -> str | None:
@@ -526,10 +573,13 @@ class Work:
         if not code.strip():
             return "선택한 G-code 파일이 비어 있습니다."
 
-        # 현장에 보내는 요청은 검토한 계획과 선택한 파일 종류에서 만듭니다.
-        message = ("시험용 G-code입니다. 스핀들을 켜지 마세요." if lifted else
-                   f"가공용 G-code입니다. 검토한 회전수는 {plan['input']['spindle_speed_rpm']:,g} rpm입니다.")
-        message += " UNIST 현장 작업자가 파일과 조건을 확인하고 승인하기 전에는 실행하지 마세요."
+        # UNIST에는 검토한 계획의 공구와 작업 순서만 전달합니다. 현장 확인 사항은 사용자에게 안내합니다.
+        if lifted:
+            message = "스핀들은 켜지 말고, 첨부한 시험용 G-code를 그대로 돌려 주세요."
+        else:
+            tool, spindle = plan["input"]["tool_diameter_mm"], plan["input"]["spindle_speed_rpm"]
+            message = (f"{tool:g} mm 엔드밀용 G-code입니다. 스핀들을 {spindle:,g} rpm으로 켜고, "
+                       "첨부한 G-code로 가공한 뒤, 끝나면 스핀들을 꺼 주세요.")
         self.offer = {"id": uuid4().hex, "filename": filename, "message": message, "lifted": lifted}
         self.click = asyncio.get_running_loop().create_future()
         try:
@@ -543,7 +593,6 @@ class Work:
 
         self.dispatched.add(kind)
         self.order = None
-        self.lines.append({"who": "supervisor", "to": "unist_task", "text": message, "by": self.by, "file": filename})
         artifacts, line = await self._call("unist_task", "gcode_machining", "G-code 전송", goal=message, input={
             "message": message, "file": {"filename": filename, "content": base64.b64encode(code.encode()).decode("ascii")}})
         if "error" in artifacts:
@@ -567,9 +616,14 @@ class Work:
     async def _call(self, agent_id: str, capability: str, title: str, **request: Any) -> tuple[dict[str, Any], dict[str, Any]]:
         """기관 Agent를 한 번 부르고, 결과물(실패하면 error)과 화면에 남긴 줄을 돌려줍니다."""
         self.calls += 1
+        # 대화에는 해당 호출의 요청 문장과 첨부 파일명만 남깁니다.
+        outgoing = {"who": "supervisor", "to": agent_id, "text": request["goal"],
+                    "by": "사용자" if agent_id == "cau_process" else self.by}
+        if capability == "gcode_machining":
+            outgoing["file"] = request["input"]["file"]["filename"]
         line = {"who": "agent", "agent": agent_id, "title": title, "state": "working", "text": "", "task_id": f"{self.id}-{self.calls}", "order": self.order,
                 "via": "Kafka" if self.config.agents[agent_id].transport == "kafka" else "HTTP"}
-        self.lines.append(line)
+        self.lines.extend((outgoing, line))
         self.active_task = line["task_id"]
         started = time.monotonic()
         try:
@@ -582,6 +636,10 @@ class Work:
             artifacts = state.artifacts if state.status == "completed" else {"error": state.errors[-1]["error"] if state.errors else "답을 받지 못했습니다."}
         except asyncio.CancelledError:
             line.update(state="failed", text="요청 취소")
+            if capability == "gcode_machining":
+                saved = await self.executor.state_store.get(line["task_id"])
+                if saved and saved.errors:
+                    line["text"] = saved.errors[-1]["error"]
             raise
         except Exception as exc:
             artifacts = {"error": str(exc) or type(exc).__name__}

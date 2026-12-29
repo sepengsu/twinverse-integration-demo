@@ -14,7 +14,7 @@ from skku.app import create_skku_app
 from super_agent.supervisor.app import create_supervisor_app
 from tests.site_support import free_port, serve
 from tests.test_kafka_transport import mixed_site
-from tests.test_work import CAU
+from tests.test_work import CAU, desk, use
 from unist.receive import Receiver
 
 
@@ -56,7 +56,9 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         await page.click("#settings-open")
         await page.click("#direct-open")
         await page.click('[data-chat="history"]')
-        await page.wait_for_selector("#chat-log .chat-reply:nth-child(3)")
+        await page.wait_for_selector("#chat-log .chat-reply:nth-child(6)")
+        assert await page.locator("#chat-log .chat-target").all_text_contents() == [
+            "호출 에이전트: 중앙대학교 (CAU)", "호출 에이전트: 성균관대학교 (SKKU)", "호출 에이전트: UNIST"]
         await page.click('[data-chat="live"]')
 
         # 브라우저 음성 인식 대역은 발화 내용을 채우기만 하고 전송하지 않습니다.
@@ -70,6 +72,7 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
             await page.wait_for_function("count => document.getElementById('count').innerText === count",
                                          arg=f"{step} / 6")
             assert await page.locator("#messages .chat-user p").last.inner_text() == prompt
+            assert await page.locator("#messages .chat-prompt").last.text_content() == "요청사항: " + prompt
         assert await page.input_value("#spacing") == "3"
         assert await page.is_visible("#approval-note")
         if screenshots:
@@ -80,7 +83,13 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         await page.wait_for_selector("#finished")
         await page.reload()
         await page.wait_for_selector("#finished")
-        assert await page.locator("#messages .chat-byline strong").all_text_contents() == ["중앙대학교"]*3 + ["성균관대학교"]*2 + ["UNIST"]
+        agents = ["중앙대학교"]*3 + ["성균관대학교"]*2 + ["UNIST"]
+        assert await page.locator("#messages .chat-byline strong").all_text_contents() == [
+            name for agent in agents for name in (("Supervisor", agent, "Supervisor") if agent == "중앙대학교" else ("Supervisor", agent))]
+        assert await page.locator('#messages .talk[data-agent="cau_process"] .from-agency').count() == 3
+        assert await page.locator("#messages .chat-target").all_text_contents() == (
+            ["호출 에이전트: 중앙대학교 (CAU)"]*3 + ["호출 에이전트: 성균관대학교 (SKKU)"]*2 + ["호출 에이전트: UNIST"])
+        assert await page.locator("#messages .chat-prompt").last.text_content() == "요청사항: 최종 경로를 트윈에서 실행해 줘"
         await page.locator("#messages .chat-step").nth(1).click()
         assert (await page.input_value("#run-select")).endswith("-2")
         await page.goto(url + "/dashboard/work?mode=autonomous")
@@ -115,8 +124,11 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
                 [progress, done].every(r => !r.querySelector(".chat-wait") && !r.classList.contains("chat-error")) &&
                 progress.querySelector(".chat-bubble").textContent === "파일을 받았습니다.";
         }""")
-        await send(page, "6 mm 엔드밀로 슬롯 3개, 깊이 1 mm")
+        prompt = "6 mm 엔드밀로 슬롯 3개, 깊이 1 mm"
+        await send(page, prompt)
         await page.wait_for_function("!document.getElementById('draft').disabled && document.getElementById('messages').textContent.includes('가공 경로')")
+        assert await page.locator("#messages .chat-target").all_text_contents() == ["호출 에이전트: 중앙대학교 (CAU)"]
+        assert await page.locator("#messages .chat-prompt").text_content() == "요청사항: " + prompt
         assert not await page.is_visible("#player")
         assert not await page.locator("#messages .chat-wait").count()
         await send(page, "네, 좌우로 해 주세요")
@@ -126,7 +138,8 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         assert not await page.is_visible(".compose-area > p")
         assert await page.locator("#messages .talk").count() == 2
         assert await page.locator("#messages .talk .from-agency").count() == 2
-        assert "슬롯 3개" in await page.locator("#messages .talk").last.locator(".chat-bubble").first.inner_text()
+        assert await page.locator("#messages .chat-target").last.text_content() == "호출 에이전트: 성균관대학교 (SKKU)"
+        assert "슬롯 3개" in await page.locator("#messages .chat-prompt").last.inner_text()
         assert "슬롯 3개" in await page.inner_text("#mill-heading")
         assert await page.get_attribute('[data-look="로봇"]', "aria-pressed") == "true"
         assert await page.is_visible("#cut-detail")
@@ -141,12 +154,10 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         await page.click('[data-layer="sizes"]')
         await page.click("#play")
         await page.locator("#seek").evaluate("(e) => { e.value=700; e.dispatchEvent(new Event('input')) }")
-        assert not await page.is_visible("#reference-note")
-        await page.click("#unist-reference")
-        assert await page.is_visible("#reference-note")
+        await page.click('[data-look="로봇"]')
+        assert await page.is_visible("#cut-detail")
         assert await page.input_value("#seek") == "700"
-        await page.click("#unist-reference")
-        assert not await page.is_visible("#reference-note")
+        await page.click("#cut-detail")
         if screenshots:
             await page.wait_for_timeout(750)
             await page.screenshot(path=screenshots / "work.png")
@@ -174,6 +185,8 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         await page.click('[data-chat="history"]')
         await page.wait_for_selector("#chat-log .chat-entry:nth-child(3)")
         assert await page.locator("#chat-log .chat-user:visible").count() == 3
+        for field in ("chat-target", "chat-prompt"):
+            assert await page.locator("#chat-log ." + field).all_text_contents() == await page.locator("#messages ." + field).all_text_contents()
         await page.click("#chat-resume")
         await page.goto(url + "/dashboard/work")
         await page.wait_for_function("document.getElementById('mill-heading').textContent.includes('슬롯 2개')")
@@ -183,6 +196,7 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         await page.click("#chat-toggle")
         await page.wait_for_selector("#chat-panel:modal")
         assert await page.is_visible("#composer")
+        assert await page.locator("#conversation").evaluate("e => e.scrollWidth <= e.clientWidth")
         assert await page.locator("#conversation").evaluate("e => e.scrollHeight - e.clientHeight - e.scrollTop < 2")
         await page.keyboard.press("Escape")
         await page.wait_for_selector("#chat-panel", state="hidden")
@@ -194,6 +208,49 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         await page.wait_for_selector("#welcome")
         assert await page.is_visible("#workspace-nav")
         assert not await page.is_visible("#error-banner")
+        await leave_dashboard(page)
+
+
+async def verify_cau_relay(page: Page, screenshots: Path | None = None) -> None:
+    prompt = "너비 3mm 깊이 0.1mm 정도 슬롯 가공을 진행하려고 하는데 가능한 머신이 있을까?"
+    answer = ("너비 3mm 슬롯 가공에는 Gantry Robot Arm Milling Machine이 적합해 보이며, 3mm End Mill 공구를 사용할 수 있습니다. "
+              "정확한 적합성 확인을 위해 가공물의 전체 너비와 길이 치수를 알려주시겠습니까?")
+    size = "너비 105 mm, 길이 150 mm입니다."
+    replies = iter([answer, {"answer": size + " 재질은 무엇인가요?", "result": None}])
+    async with desk([use("ask_cau"), use("ask_cau")], cau_ask=lambda **kw: next(replies)) as (work, asked):
+        await page.goto(str(work.client.base_url).rstrip("/") + "/dashboard")
+        await page.wait_for_selector("#workspace-nav")
+        await send(page, prompt)
+        card = page.locator('#messages .talk[data-agent="cau_process"]')
+        relay = page.locator("#messages > .talk + .work-line .chat-bubble")
+        await relay.first.wait_for()
+        assert await card.locator(".chat-byline strong").all_text_contents() == ["Supervisor", "중앙대학교"]
+        assert await card.locator(".chat-prompt").text_content() == "요청사항: " + prompt
+        assert await card.locator(".from-agency .chat-bubble").text_content() == answer
+        assert await relay.first.text_content() == "정확한 적합성 확인을 위해 가공물의 전체 너비와 길이 치수를 알려주시겠습니까?"
+        assert await page.get_attribute("#draft", "placeholder") == "중앙대 질문에 답해 주세요"
+        assert "150" not in await page.inner_text("#messages") and "105" not in await page.inner_text("#messages")
+        if screenshots:
+            await page.locator("#messages").screenshot(path=screenshots / "cau-relay.png", animations="disabled")
+        await send(page, size)
+        await relay.nth(1).wait_for()
+        assert await card.last.locator(".chat-prompt").text_content() == "요청사항: " + size
+        assert size in await card.last.locator(".from-agency .chat-bubble").text_content()
+        assert await relay.last.text_content() == "재질은 무엇인가요?"
+        assert len(asked) == 2
+        await page.click('[data-chat="history"]')
+        history = page.locator("#chat-log .talk + .chat-reply .chat-bubble")
+        await history.nth(1).wait_for()
+        assert await history.all_text_contents() == await relay.all_text_contents()
+        await page.click('[data-chat="live"]')
+        viewport = page.viewport_size
+        await page.set_viewport_size({"width": 390, "height": 844})
+        await page.wait_for_selector("#chat-panel", state="hidden")
+        await page.click("#chat-toggle")
+        await page.wait_for_selector("#chat-panel:modal")
+        assert await page.locator("#conversation").evaluate("e => e.scrollWidth <= e.clientWidth")
+        await page.keyboard.press("Escape")
+        await page.set_viewport_size(viewport)
         await leave_dashboard(page)
 
 
@@ -227,9 +284,12 @@ async def verify_transfer(page: Page) -> None:
             await page.wait_for_selector("#file-confirm[open]")
             assert "-test.nc" in await page.inner_text("#file-summary")
             assert "슬롯 2개" in await page.inner_text("#file-summary")
-            assert "현장 작업자" in await page.inner_text("#file-message")
+            assert "현장 작업자" in await page.inner_text("#file-check")
+            assert "스핀들은 켜지 말고" in await page.inner_text("#file-message")
+            assert "승인" not in await page.inner_text("#file-message")
             await page.click('#file-confirm [value="cancel"]')
             await page.wait_for_function("!document.getElementById('draft').disabled")
+            assert not await page.locator("#messages .chat-target").filter(has_text="UNIST").count()
             await page.reload()
             await page.wait_for_function("document.getElementById('review-state').innerText === '검토 완료'")
             await page.click('[data-view="code"]')
@@ -237,12 +297,16 @@ async def verify_transfer(page: Page) -> None:
             assert not list(receiver.folder.rglob("*.nc"))
             await page.click("#send-file")
             await page.wait_for_selector("#file-confirm[open]")
+            prompt = await page.text_content("#file-message")
             original = await page.text_content("#slot-code")
             assert not list(receiver.folder.rglob("*.nc")) and "Z-" not in original
             await page.click('#file-confirm [value="yes"]')
             progress = page.locator("#messages .chat-bubble").filter(has_text="작업 요청과 파일을 받았습니다.")
             await progress.wait_for(timeout=15000)
             assert not await progress.locator(".chat-wait").count()
+            assert await page.locator("#messages .chat-target").last.text_content() == "호출 에이전트: UNIST"
+            assert await page.locator("#messages .chat-prompt").last.text_content() == "요청사항: " + prompt
+            assert "-test.nc" in await page.locator("#messages .chat-request").last.inner_text()
             finish.set()
             await page.wait_for_function("document.getElementById('messages').textContent.includes('장비는 실행하지 않았습니다')")
             assert not await page.locator("#messages .chat-wait").count()
@@ -253,7 +317,7 @@ async def verify_transfer(page: Page) -> None:
             await page.click("#send-file")
             await page.wait_for_selector("#file-confirm[open]")
             assert "가공용" in await page.inner_text("#file-title")
-            assert "6,000 rpm" in await page.inner_text("#file-message")
+            assert "스핀들을 6,000 rpm으로 켜고, 첨부한 G-code로 가공한 뒤, 끝나면 스핀들을 꺼 주세요" in await page.inner_text("#file-message")
             await page.click('#file-confirm [value="cancel"]')
             await page.wait_for_function("!document.getElementById('draft').disabled")
             assert len(list(receiver.folder.rglob("*.nc"))) == 1
@@ -298,6 +362,7 @@ async def main(screenshots: Path | None = None) -> None:
                 stop(){ this.onend() }
             }""")
             await verify_remote_view(page, screenshots)
+            await verify_cau_relay(page, screenshots)
             await verify_transfer(page)
             await verify_local_view(page)
             assert not errors, errors

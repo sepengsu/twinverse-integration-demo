@@ -37,6 +37,8 @@
 .chat-user time{margin-bottom:3px}
 .chat-bubble{width:fit-content;max-width:100%;padding:10px 13px;line-height:1.62;letter-spacing:-.012em;font-size:13px;word-break:keep-all;overflow-wrap:anywhere;white-space:pre-wrap;border-radius:5px 15px 15px;background:#f0f3f7;border:1px solid transparent}
 .chat-user .chat-bubble{max-width:83%;background:#00635e;color:#fff;border:none;border-radius:15px 5px 15px 15px}
+.chat-request strong{color:var(--accent);white-space:nowrap}
+.chat-prompt{margin-top:4px}
 .chat-reply{align-items:start;gap:12px}
 .chat-reply+.chat-reply{margin-top:13px}
 .chat-avatar{object-fit:contain;flex:none;width:38px;height:38px}

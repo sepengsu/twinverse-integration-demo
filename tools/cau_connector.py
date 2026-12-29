@@ -51,10 +51,9 @@ ENV = Path(__file__).resolve().with_name("site.env")
 REQUEST, REPLY = "a2a.cau_process.request", "a2a.supervisor.reply"
 LOG = logging.getLogger("cau_connector")
 RPM, FEED = "spindle_speed_rpm", "feed_rate_mm_min"
-LIMITS = {
-    "max_spindle_rpm": "스핀들 상한(rpm)", "max_feed_mm_min": "이송속도 상한(mm/min)",
-    "max_ra_um": "Ra 상한(µm)", "min_mrr_mm3_min": "MRR 하한(mm³/min)",
-    "max_depth_mm": "절입 깊이 상한(mm)", "max_chip_load_mm_tooth": "날당 이송량 상한(mm/날)",
+LIMIT_KEYS = {
+    "max_spindle_rpm", "max_feed_mm_min", "max_ra_um", "min_mrr_mm3_min",
+    "max_depth_mm", "max_chip_load_mm_tooth",
 }
 
 
@@ -90,35 +89,19 @@ class InvalidAnswer(ValueError):
 
 
 def prompt(p):
-    """[연결 2] 입력 원문은 constraints.goal입니다. 아래에서는 요청의 부가 조건을 덧붙입니다."""
+    """[연결 2] 첫 요청과 후속 답변 모두 constraints.goal 원문만 전달합니다."""
     rules = p.get("constraints", {})
     if not isinstance(rules, dict) or not isinstance(rules.get("equipment_limits", {}), dict):
         raise InvalidRequest("constraints와 equipment_limits는 객체여야 합니다.")
-    limits = rules.get("equipment_limits", {})
-    goal = str(rules.get("goal") or "가공 조건을 추천해 주세요.")
-    lines = [goal, f"부품: {p.get('part_id', 'Part_A')}"]
-    if p.get("material"):
-        lines.append(f"재질: {p['material']}")
-    lines.append("조건이 부족하면 추가 질문을 해 주세요. 확정할 때 스핀들 회전수(rpm)와 이송속도(mm/min)를 알려 주세요.")
-    if rules.get("operation") == "slot_milling":
-        lines.append("엔드밀 지름(tool_diameter_mm)과 회당 절입 깊이(step_down_mm)도 있으면 mm 단위로 알려 주세요.")
-    if rules.get("objective"):
-        lines.append(f"우선 기준: {rules['objective']}")
-    if rules.get("reset_constraints") is True:
-        lines.append("조건 초기화")
-    for source in (rules, limits):
-        for key in LIMITS.keys() & source.keys():
+    goal = rules.get("goal")
+    if not isinstance(goal, str) or not goal.strip():
+        raise InvalidRequest("constraints.goal에 요청 문장이 필요합니다.")
+    for source in (rules, rules.get("equipment_limits", {})):
+        for key in LIMIT_KEYS & source.keys():
             value = source[key]
             if type(value) not in (int, float) or not 0 <= value < math.inf:
                 raise InvalidRequest(f"{key}에 유효한 수치가 필요합니다.")
-    lines.extend(f"{title}: {rules[k]:g}" for k, title in LIMITS.items() if k in rules)
-    bounds = [f"{label} {limits[k]:g} {unit} 이하" for k, label, unit in (
-        ("max_spindle_rpm", "스핀들", "rpm"), ("max_feed_mm_min", "이송", "mm/min"),
-        ("max_depth_mm", "절입 깊이", "mm"), ("max_chip_load_mm_tooth", "날당 이송량", "mm/날"),
-    ) if k in limits]
-    if bounds:
-        lines.append("장비 한계: " + ", ".join(bounds))
-    return goal if rules.get("follow_up") is True else "\n".join(lines)
+    return goal
 
 
 def rows(table):

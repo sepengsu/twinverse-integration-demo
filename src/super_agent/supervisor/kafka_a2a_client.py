@@ -159,7 +159,7 @@ class KafkaA2AClient:
                 while self.cancel_result is None:
                     task = ParseDict((await queue.get()).task, Task())
                     if task.status.state in FINAL_STATES:
-                        self.cancel_result = task_result(task)
+                        self.cancel_result = task_result(task, allow_text=request.capability == "gcode_machining")
         except (TimeoutError, A2AClientError, ParseError):
             logger.warning("%s의 취소 확인을 받지 못했습니다.", self.endpoint.label)
 

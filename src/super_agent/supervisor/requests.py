@@ -16,7 +16,7 @@ from agent_shared.process_contracts import (
 )
 from agent_shared.task_contracts import TaskExecutionRequest
 from skku.models import RobotTaskInput, RobotTaskRequest
-from skku.contracts import SurfacePathArtifact, SurfacePathInput, SurfacePathRequest, SurfaceRegion
+from skku.contracts import SlotRequest, SurfacePathArtifact, SurfacePathInput, SurfacePathRequest, SurfaceRegion
 from super_agent.supervisor.workflow import PathExecutionInput, WorkflowRequest
 
 
@@ -43,6 +43,11 @@ def build_direct_request(request: WorkflowRequest, *, default_source: str) -> di
         robot_input["constraints"] = constraints
         robot_input.setdefault("target_equipment_id", robot_input.get("destination"))
         return RobotTaskRequest(**correlation, input=RobotTaskInput.model_validate(robot_input), execution_mode="plan_only").model_dump(mode="json")
+
+    if request.capability == "slot_milling":
+        # 0.2.0은 한 A2A 데이터 파트 안에서 message로 배치 의도를, input으로 확정값을 받습니다.
+        slot = SlotRequest.model_validate({"message": request.goal, **request.input, **correlation})
+        return slot.model_dump(mode="json", exclude_none=True)
 
     models = {"process_planning": ProcessPlanningRequest, "equipment_selection": EquipmentSelectionRequest, "process_information": ProcessInformationRequest}
     model = models.get(request.capability)

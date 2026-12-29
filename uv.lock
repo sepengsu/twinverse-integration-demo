@@ -1475,12 +1475,13 @@ wheels = [
 
 [[package]]
 name = "skku-alchemist-gcode-generator"
-version = "0.1.0"
-source = { git = "https://github.com/sepengsu/skku-alchemist-gcode-generator.git?rev=931aa1c4bc4d6461604e49bba16e8ece42805038#931aa1c4bc4d6461604e49bba16e8ece42805038" }
+version = "0.2.0"
+source = { git = "https://github.com/sepengsu/skku-alchemist-gcode-generator.git?rev=4cae47f7be2740f59a4b4c03021c7f2de30cc18e#4cae47f7be2740f59a4b4c03021c7f2de30cc18e" }
 dependencies = [
     { name = "a2a-sdk", extra = ["http-server"] },
     { name = "aiokafka" },
     { name = "fastmcp" },
+    { name = "httpx" },
     { name = "pydantic" },
     { name = "python-dotenv" },
     { name = "uvicorn" },
@@ -1550,7 +1551,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.12,<3" },
     { name = "python-dotenv", specifier = ">=1.2,<2" },
     { name = "pyyaml", specifier = ">=6.0,<7" },
-    { name = "skku-alchemist-gcode-generator", git = "https://github.com/sepengsu/skku-alchemist-gcode-generator.git?rev=931aa1c4bc4d6461604e49bba16e8ece42805038" },
+    { name = "skku-alchemist-gcode-generator", git = "https://github.com/sepengsu/skku-alchemist-gcode-generator.git?rev=4cae47f7be2740f59a4b4c03021c7f2de30cc18e" },
     { name = "uvicorn", specifier = ">=0.30,<1" },
 ]
 provides-extras = ["kafka"]

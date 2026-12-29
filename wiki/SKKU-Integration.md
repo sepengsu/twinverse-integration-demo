@@ -1,6 +1,6 @@
 # 성균관대 SKKU Agent 연결
 
-메인 PC에서는 [Twinverse Supervisor](https://github.com/sepengsu/twinverse-integration-demo/tree/jaewon-integration), 성균관대 PC에서는 [SKKU Alchemist G-code Generator](https://github.com/sepengsu/skku-alchemist-gcode-generator)를 실행합니다. 두 PC는 AWS Kafka를 통해 A2A 요청과 응답을 주고받습니다. SKKU PC에는 HTTP 서버, LLM API 키, 중앙대 또는 UNIST 코드가 필요 없습니다.
+메인 PC에서는 [Twinverse Supervisor](https://github.com/sepengsu/twinverse-integration-demo/tree/jaewon-integration), 성균관대 PC에서는 [SKKU Alchemist G-code Generator 0.2.0](https://github.com/sepengsu/skku-alchemist-gcode-generator/tree/4cae47f7be2740f59a4b4c03021c7f2de30cc18e)을 실행합니다. 두 PC는 AWS Kafka를 통해 A2A 요청과 응답을 주고받습니다. SKKU PC는 별도 HTTP 서버 없이 동작합니다.
 
 ## 1. 성균관대 PC
 
@@ -9,6 +9,7 @@ Git, uv, Python 3.12를 준비한 뒤 아래 저장소를 받습니다.
 ```sh
 git clone https://github.com/sepengsu/skku-alchemist-gcode-generator.git
 cd skku-alchemist-gcode-generator
+git switch --detach 4cae47f7be2740f59a4b4c03021c7f2de30cc18e
 ```
 
 | 단계 | Windows PowerShell | Ubuntu |
@@ -22,7 +23,12 @@ cd skku-alchemist-gcode-generator
 
 ```dotenv
 KAFKA_BOOTSTRAP_SERVERS=<호스트>:<포트>
+# SKKU 자체 모델로 자연어 배치 요청을 처리할 때만 설정
+SKKU_LLM_MODEL=openrouter:anthropic/claude-sonnet-5.6
+OPENROUTER_API_KEY=
 ```
+
+키는 SKKU PC의 환경 변수 또는 해당 PC의 `site.env`에서만 읽습니다. Supervisor 키를 Kafka로 전달하지 않습니다. 키가 없거나 모델 요청이 시간 안에 끝나지 않으면 SKKU가 수치 입력과 기본 배치 규칙으로 계산합니다. 이 경우 자연어로만 지정한 배치가 반영되지 않을 수 있습니다.
 
 자체 표면 경로 CSV를 사용할 때는 이 파일에 `SKKU_PATH_FILE=path.csv`를 추가합니다. 상대 경로는 SKKU의 설정 파일이 있는 폴더를 기준으로 합니다. 메인 PC의 경로를 그대로 전달하지 않습니다.
 
@@ -52,7 +58,17 @@ SKKU의 `check`는 파일과 설정을 검사합니다. 워커를 실행하고 `
 | Supervisor → SKKU | `a2a.skku_path.request` | 대상 `skku_robot`, 기능 `slot_milling` 또는 `surface_path_planning` |
 | SKKU → Supervisor | `a2a.supervisor.reply` | A2A Task 상태 및 `slot_plan` 또는 `surface_path` 결과 |
 
-메인 Supervisor와 SKKU가 `global_task_id`, `request_id`, `correlation_id`와 발신 기관을 대조합니다. 슬롯 요청은 가공용 `gcode`, 시험용 `lifted_gcode`, 슬롯 좌표와 측정값을 반환합니다. 6단계 시나리오에서는 표면 경로의 `targets[]`를 메인이 다시 UNIST로 보냅니다. 슬롯 G-code 파일을 UNIST에 자동 전송하거나 장비를 실행하지 않습니다.
+메인 Supervisor와 SKKU가 `global_task_id`, `request_id`, `correlation_id`와 발신 기관을 대조합니다. `slot_milling`의 A2A 데이터 파트(`task.message.parts[0].data`)에 `message`와 `input`을 나란히 넣습니다. 메인과 워커를 함께 0.2.0으로 업데이트하면 기존 토픽을 그대로 쓸 수 있습니다.
+
+| 항목 | 의미 |
+| --- | --- |
+| `message` | Supervisor가 SKKU에 전달하는 가공 목적, 배치 요구, 이전 결과에서 바꿀 부분 |
+| `input` | 슬롯 수와 깊이, 공구 지름, 이송속도, 회전수 등 확정값. `step_down_mm`은 회당 절입 깊이 |
+| `input.specimen.holes` | 고정 구멍별 X, Y, 지름의 배열. 단위는 mm |
+| `slot_plan.by`, `slot_plan.message` | 답변의 출처(`LLM` 또는 `계산`)와 내용 |
+| `slot_plan.names` | 시험용 `lifted`와 가공용 `real` 파일명. 내려받기와 서명 전송에 같은 이름을 사용 |
+
+슬롯 요청은 가공용 `gcode`, 시험용 `lifted_gcode`, 슬롯 좌표와 측정값을 반환합니다. 6단계 시나리오에서는 표면 경로의 `targets[]`를 메인이 다시 UNIST로 보냅니다. 슬롯 G-code 파일 전송은 검토와 사용자 승인을 거칩니다.
 
 ## 4. 중앙대와 UNIST 없이 SKKU만 시험
 
@@ -64,7 +80,7 @@ $job = @{
     workflow_mode = "direct"
     agent_id = "skku_robot"
     capability = "slot_milling"
-    goal = "Verify SKKU slot plan"
+    goal = "Place three parallel slots evenly across the usable area."
     input = @{ input = @{
         slot_count = 3
         depth_mm = 1

@@ -34,6 +34,21 @@ def is_follow_up(text: str) -> bool:
     return not re.search(r"[?？]|어째서|왜|(?:SKKU|성균관대|UNIST|유니스트|G[- ]?(?:코드|code)).*(?:불러|호출|전송|보내|생성|만들)", text, re.I)
 
 
+def relay(answer: str) -> str:
+    """원문은 카드에 남기고, 설명 뒤에 질문이 하나만 있으면 그 질문을 그대로 인용합니다."""
+    if answer.endswith(("?", "？")):
+        intro, _, question = answer.rpartition(". ")
+        if intro and not asks_for_input(intro) and not any(mark in answer[:-1] for mark in "?？"):
+            return question
+    return answer
+
+
+def asks_for_input(answer: str) -> bool:
+    """result 표시가 없는 중앙대 문자열 응답에서도 추가 질문을 이어갑니다."""
+    compact = re.sub(r"\s+", "", normalize("NFKC", answer))
+    return bool(re.search(r"\?$|(?:알려|말씀해|입력해|선택해|제공해)주(?:세요|십시오|시면|실수)|(?:정보|치수|재질|공구)가?필요합니다", compact))
+
+
 def numeric_reply(question: str, reply: str) -> dict[str, float]:
     """단위가 없는 숫자는 한 항목만 물었던 바로 다음 답에서만 인정합니다."""
     if not question.rstrip().endswith(("?", "주세요.")) or not re.fullmatch(NUMBER, reply.strip()):
@@ -97,10 +112,11 @@ PROMPT = """당신은 가공 작업을 조율하는 Supervisor입니다. decide_
 - clarify: 여러 후보가 남았거나 필수 정보가 부족하면 question에 구체적인 한국어 질문을 적으세요.
   생산성/표면 품질 같은 선택은 사람의 의도를 물으세요. 한 수치만 물으면 asking_for에 필드명을 지정하세요.
   user_answers에서 단위 없이 숫자 하나로 답한 경우 그 답변의 asking_for에만 쓸 수 있습니다. 이전에 확정한 조건도 포함하세요.
-- relay: 중앙대가 직접 추가 정보를 요청해 사용자 답변을 중앙대에 다시 보내야 합니다. question에 중앙대가 무엇을 왜 묻는지 사용자에게 여쭙는 말을 적으세요.
+- relay: 중앙대가 직접 추가 정보를 요청해 사용자 답변을 중앙대에 다시 보내야 합니다. 서버가 그대로 전달하므로 question은 비워 둡니다.
 - inform: 단순 설명이거나 scenario_preview에서 아직 조건을 정할 단계가 아닙니다. 작업을 실행하지 않습니다.
-slots에서 apply하면 곧바로 SKKU가 경로를 계산합니다. 사용자가 설명만 원하면 실행하지 마세요. 이때 message에는 성균관대에 직접 건네는 부탁을 적으세요.
-  예: "AL6061에 2 mm 엔드밀로 깊이 1 mm 슬롯 3개를 부탁드립니다. 표면을 곱게 하는 조건으로 해 주세요."
+slots에서 apply하면 곧바로 SKKU가 경로를 계산합니다. 사용자가 설명만 원하면 실행하지 마세요.
+  message에는 사용자가 요청한 가공 목적, 홈의 위치·방향·배치, 수정할 점을 SKKU에 직접 부탁하는 말로 적으세요.
+  확인한 수치는 input으로 전달됩니다. 가공물 전체 치수를 슬롯 폭이나 길이로 해석하지 마세요.
 question과 message는 대화 화면에 그대로 보입니다. 메모하듯 끊지 말고, 한두 개의 짧고 온전한 존댓말 문장으로 쓰세요."""
 
 

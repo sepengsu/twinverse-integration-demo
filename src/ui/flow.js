@@ -14,10 +14,11 @@ function isWireEvent(e) {
 function describeTransfer(e, events) {
   const data = e.data || {}, body = data.body || {};
   const task = body.task || body.result?.task || body.result || (data.final_poll ? body : {});
-  const input = (task.message || body.message)?.parts?.find(p => p.data)?.data || {};
+  const delegated = e.kind === "delegation_started";
+  const input = delegated ? data : (task.message || body.message)?.parts?.find(p => p.data)?.data || {};
   const artifact = (task.artifacts || data.artifacts)?.[0];
   const output = artifact?.parts?.find(p => p.data)?.data || artifact?.data;
-  const request = isRequest(e), progress = e.kind === "task_progress";
+  const request = delegated || isRequest(e), progress = e.kind === "task_progress";
   const related = events.findLast(row => row.id <= e.id && row.task_node_id === e.task_node_id &&
     isRequest(row) && isWireEvent(row));
   const isKafka = e.kind.startsWith("kafka_") || (progress && (data.topic || related?.kind === "kafka_request"));
@@ -37,7 +38,7 @@ function describeTransfer(e, events) {
   } else if (request) {
     const arg = input.input || input;
     if (e.capability === "slot_milling") {
-      payload = "슬롯 " + digits(arg.slot_count) + "개 · 깊이 " + digits(arg.depth_mm, 2) + " mm · 공구 " + digits(arg.tool_diameter_mm, 2) + " mm";
+      payload = input.message || "슬롯 " + digits(arg.slot_count) + "개 · 깊이 " + digits(arg.depth_mm, 2) + " mm · 공구 " + digits(arg.tool_diameter_mm, 2) + " mm";
       brief = "슬롯 경로 계산 · " + digits(arg.slot_count) + "개";
     } else if (e.capability === "surface_path_planning") {
       payload = "경로 계산 · 이송 " + digits(arg.feed_rate_mm_min) + " mm/min · 줄 간격 " + digits(arg.step_over_mm, 2) + " mm";
@@ -46,7 +47,7 @@ function describeTransfer(e, events) {
       payload = (arg.execution_mode === "unity_simulation" ? "트윈 실행" : "실행 요청") + " · 경로점 " + digits(arg.targets?.length) + "개 · " + digits(arg.spindle_speed_rpm) + " rpm";
       brief = "실행 요청 · 경로점 " + digits(arg.targets?.length) + "개";
     } else {
-      payload = input.constraints?.goal || input.goal || capability + " 요청";
+      payload = input.constraints?.goal || input.goal || arg.goal || input.topic || capability + " 요청";
       if (e.capability === "process_planning") brief = [input.material, "공정조건 요청"].filter(Boolean).join(" · ");
     }
   } else if (output?.cau_report?.metadata?.selected) {

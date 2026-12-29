@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import asyncio
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 from agent_shared.task_contracts import ExecutionMode
 from skku.contracts import Positive, SurfaceRegion
+
+
+# 입력 원문은 식별자와 달리 공백과 줄바꿈을 보존하고, 공백뿐인 요청은 거절합니다.
+RequestText = Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, pattern=r"\S")]
 
 
 class TaskStatus(StrEnum):
@@ -157,7 +161,7 @@ class WorkflowRequest(BaseModel):
     request_id: str | None = None
     thread_id: str | None = Field(default=None, min_length=1, max_length=128)
     global_task_id: str = Field(min_length=1)
-    goal: str = Field(min_length=1)
+    goal: RequestText
     workflow_mode: Literal["direct", "process_then_robot", "process_path_execution"] = "direct"
     capability: str = Field(default="robot_path_planning", min_length=1)
     agent_id: str | None = None

@@ -2,8 +2,8 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Twinverse - CAU 채팅 열기",
-      "detail": "AWS Kafka로 연결합니다. 1~3단계는 중앙대와 대화하고 4단계부터 SKKU로 넘어갑니다.",
+      "label": "Twinverse - 시나리오 모드",
+      "detail": "AWS Kafka로 CAU 3단계 → SKKU 2단계 → UNIST 1단계 순서로 진행합니다.",
       "type": "process",
       "command": "cmd.exe",
       "args": ["/d", "/c", "demo.cmd", "aws", "main"],
@@ -11,20 +11,21 @@
         "cwd": "${workspaceFolder}",
         "env": { "SUPERVISOR_MODE": "scenario" }
       },
-      "group": { "kind": "build", "isDefault": true },
+      "group": "build",
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
       "problemMatcher": []
     },
     {
-      "label": "Twinverse - 통합 작업실 채팅 열기",
-      "detail": "Supervisor가 대화를 바탕으로 CAU와 SKKU를 호출하는 자율 작업실을 엽니다.",
+      "label": "Twinverse - 실제 오토너머스 모드",
+      "detail": "AWS Kafka와 Supervisor LLM을 사용해 대화에 따라 필요한 기관을 호출합니다. site.env에 모델 API 키가 필요합니다.",
       "type": "process",
       "command": "cmd.exe",
       "args": ["/d", "/c", "demo.cmd", "aws", "main"],
       "options": {
         "cwd": "${workspaceFolder}",
-        "env": { "SUPERVISOR_MODE": "autonomous" }
+        "env": { "SUPERVISOR_MODE": "autonomous", "WORK_LLM_ENABLED": "true" }
       },
+      "group": "build",
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
       "problemMatcher": []
     }

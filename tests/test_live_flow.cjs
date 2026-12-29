@@ -37,6 +37,19 @@ test("대기와 취소는 해당 작업의 진행 상태와 Client 답변을 반
   assert.equal(reply.status,"canceled");
   assert.equal(reply.text,"취소했습니다.");
 });
+test("직접 실행 내역은 같은 작업의 기관별 요청과 응답만 순서대로 묶는다",()=>{
+  const row={global_task_id:"a",request:{},status:"completed"};
+  env.snapshot={events:[
+    {global_task_id:"a",kind:"delegation_started",target:"cau_process",data:{constraints:{goal:"너비 3mm 슬롯"}}},
+    {global_task_id:"b",kind:"delegation_started",target:"unist_task",data:{goal:"다른 작업"}},
+    {global_task_id:"a",kind:"task_received",status:"completed",source:"cau_process"},
+    {global_task_id:"a",kind:"delegation_started",target:"skku_robot",data:{input:{goal:"가공 경로 계산"}}},
+    {global_task_id:"a",kind:"task_received",status:"completed",source:"skku_robot"},
+  ]};
+  const replies=env.chatReplies(row);
+  assert.deepEqual(Array.from(replies,r=>r.to ? [r.to,r.text] : r.agent),
+    [["cau_process","너비 3mm 슬롯"],"cau_process",["skku_robot","가공 경로 계산"],"skku_robot"]);
+});
 test("로컬 HTTP는 작업 접수와 마지막 상태 응답을 구분해 정지를 확인한다",()=>{
   const url = "http://127.0.0.1:9003/tasks/t1";
   const task = {status:{state:"TASK_STATE_SUBMITTED"}};

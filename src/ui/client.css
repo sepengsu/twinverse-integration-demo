@@ -91,16 +91,18 @@
 #messages .chat-step{width:100%;cursor:pointer;color:#27726b}
 #messages .chat-step:hover{text-decoration:underline}
 #messages .work-note,.retry{font-size:12px;color:#8c5a1a}
-/* Supervisor와 한 기관이 주고받은 말은 카드에 모읍니다. 왼쪽이 Supervisor, 오른쪽이 기관이라 이름은 로고로 대신합니다. */
-#messages .talk{display:flex;flex-direction:column;gap:14px;padding:16px 14px;border:1px solid #e0e9ed;border-radius:16px;background:#f6f9fb}
-#messages .talk .chat-byline{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-#messages .talk .chat-reply{gap:11px}
-#messages .talk .chat-content{max-width:82%}
-#messages .talk .chat-avatar{width:32px;height:32px}
-#messages .talk .chat-bubble{background:#fff;border-color:#dbe5ea;font-size:clamp(14px,1vw,16px)}
-#messages .talk .from-agency .chat-reply{flex-direction:row-reverse}
-#messages .talk .from-agency .chat-bubble{background:#e3f1ed;border-color:transparent;border-radius:15px 5px 15px 15px}
-#messages .talk .chat-error .chat-bubble{background:#fff5f1;border-color:#f1c8bd}
+/* 왼쪽은 Supervisor의 요청, 오른쪽은 기관의 답변입니다. */
+#chat-panel .talk{display:flex;flex-direction:column;gap:14px;padding:16px 14px;border:1px solid #e0e9ed;border-radius:16px;background:#f6f9fb}
+#chat-panel .talk:not([data-agent="cau_process"]) .chat-byline{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#chat-panel .talk .from-agency .chat-byline{justify-content:flex-end;color:#196455}
+#chat-panel .talk .chat-reply{gap:11px}
+#chat-panel .talk .chat-content{max-width:82%}
+#chat-panel .talk .chat-avatar{width:32px;height:32px}
+#chat-panel .talk .chat-bubble{background:#fff;border-color:#dbe5ea;font-size:clamp(14px,1vw,16px)}
+#chat-panel .talk .from-agency .chat-reply{flex-direction:row-reverse}
+#chat-panel .talk .from-agency .chat-bubble{margin-left:auto;background:#e3f1ed;border-color:transparent;border-radius:15px 5px 15px 15px}
+#chat-panel .talk .chat-error .chat-bubble{background:#fff5f1;border-color:#f1c8bd}
+#chat-log .talk+.chat-reply{margin-top:13px}
 #messages .chat-trace{flex:none;align-self:end;width:26px;height:26px;padding:5px;border-radius:50%;color:#8ea2ac}
 #messages .chat-trace:hover{background:#e3efec;color:#126358}
 #messages .chat-trace:before,#messages .chat-trace:after{display:none}
@@ -186,7 +188,6 @@ body:not(.work-visible) #workspace-nav{border:1px solid var(--line);border-radiu
 #mill-label{top:15px;left:18px;pointer-events:none;display:grid;gap:4px;background:#ffffffed;padding:8px 12px;border:1px solid #dfe9ed;border-radius:9px}
 #mill-heading{font-size:14px}
 #mill-size{font:12px var(--mono);color:#536e7a}
-#reference-note{font-size:11px;line-height:1.45;color:#8a460b;font-weight:600}
 #camera-tools,#layers,#player{padding:4px;border-radius:9px;box-shadow:0 1px 5px #24465714;background:#fffffff5;border:1px solid #dce7eb;gap:3px}
 #camera-tools{top:14px;right:14px}
 #layers{right:14px;top:68px;flex-direction:column;align-items:stretch}

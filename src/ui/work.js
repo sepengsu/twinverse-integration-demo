@@ -2,9 +2,7 @@
 
 // 3D를 사용할 수 없는 환경에서도 조건·통신 기록·G-code를 조회할 수 있습니다.
 function createMachiningView(request, alertUser, refresh) {
-  const plate = {length_mm:150,width_mm:105,thickness_mm:10};
-  const exampleHoles = [[75,10,11],[75,95,11]];
-  const reference = $("unist-reference");
+  const plate = {length_mm:150,width_mm:105,thickness_mm:10,holes:[[75,10,11],[75,95,11]]};
   const clock = seconds => String(Math.floor(seconds / 60)).padStart(2,"0") + ":" + String(Math.floor(seconds % 60)).padStart(2,"0");
   let active = false, state, plan, scene, loading, pictured, offered, selected = "preview";
   function view(name) {
@@ -29,8 +27,6 @@ function createMachiningView(request, alertUser, refresh) {
     active = on;
     $("workspace-nav").hidden = !on;
     state = plan = pictured = offered = null;
-    reference.ariaPressed = "false";
-    $("reference-note").hidden = true;
     scene?.show(plate,null);
     view(on ? "preview" : "events");
   }
@@ -71,12 +67,9 @@ function createMachiningView(request, alertUser, refresh) {
     $("mill-size").textContent = [spec.length_mm,spec.width_mm,spec.thickness_mm].join(" × ") + " mm";
     $("layers").hidden = $("player").hidden = !scene || !plan?.possible;
     if (!scene) return;
-    reference.hidden = !scene.gantry || spec.length_mm !== plate.length_mm || spec.width_mm !== plate.width_mm || !!spec.holes;
-    const example = !reference.hidden && reference.ariaPressed === "true";
-    $("reference-note").hidden = !example;
-    scene.show(example ? {...spec,holes:exampleHoles} : spec,plan,example);
+    scene.show(spec,plan);
     document.querySelectorAll("[data-layer]").forEach(b => scene.toggle(b.dataset.layer,b.ariaPressed === "true"));
-    if (!example && plan?.possible && state?.model && state.busy && pictured !== plan.plan_id) {
+    if (plan?.possible && state?.model && state.busy && pictured !== plan.plan_id) {
       pictured = plan.plan_id;
       try {
         request("/dashboard/api/work/" + state.id + "/picture",{plan_id:plan.plan_id,images:scene.photos()})
@@ -108,12 +101,10 @@ function createMachiningView(request, alertUser, refresh) {
       plan.names[kind] + (state.has_unist && !state.can_send ? " · UNIST_TOKEN 설정 필요" : "");
   }
   function update(data, next) {
-    const first = !state, changed = first || plan?.plan_id !== next?.plan_id;
+    const changed = !state || plan?.plan_id !== next?.plan_id;
     state = data;
     plan = next;
-    reference.disabled = state.busy;
     if (changed) {
-      reference.ariaPressed = "false";
       $("file-kind").value = "lifted";
       showParams();
       display();
@@ -177,13 +168,6 @@ function createMachiningView(request, alertUser, refresh) {
     b.ariaPressed = String(b.ariaPressed !== "true");
     scene?.toggle(b.dataset.layer,b.ariaPressed === "true");
   });
-  reference.onclick = () => {
-    const {time,playing} = scene;
-    reference.ariaPressed = String(reference.ariaPressed !== "true");
-    display();
-    scene.playing = playing;
-    scene.seek(time);
-  };
   $("file-kind").onchange = showFile;
   $("code-copy").onclick = async () => {
     try { await navigator.clipboard.writeText($("slot-code").textContent); toast("G-code를 복사했습니다."); }

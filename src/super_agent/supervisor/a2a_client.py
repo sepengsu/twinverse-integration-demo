@@ -206,8 +206,9 @@ def task_result(task: Task, *, allow_text: bool = False) -> A2ATaskResult:
             if data is not None:
                 artifacts.append(A2AArtifact(name=artifact.name, artifact_id=artifact.artifact_id or None, data=data))
                 break
-    if allow_text and not artifacts and (said := task_progress(task)["message"]):
-        artifacts.append(A2AArtifact(name="answer", data={"message": said}))  # UNIST처럼 글로만 답한 경우
+    # UNIST의 machine_state는 부가 정보입니다. 실패·추가 질문도 첫 결과에서 원문을 읽습니다.
+    if allow_text and all(item.name == "machine_state" for item in artifacts) and (said := task_progress(task)["message"]):
+        artifacts.insert(0, A2AArtifact(name="answer", data={"message": said}))
     return A2ATaskResult(task_id=task.id, state=_task_state_name(task.status.state), artifacts=artifacts)
 
 

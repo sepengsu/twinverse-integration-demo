@@ -126,6 +126,21 @@ async def mixed_site(broker="", *, process=None, cau_ask=None, llm=None, unist=N
 
 
 class CauConnectorTests(unittest.IsolatedAsyncioTestCase):
+    def test_prompt_forwards_only_the_original_goal(self):
+        goal = "  너비 3mm 깊이 0.1mm 슬롯입니다.\n가능한 머신이 있을까요?  "
+        constraints = {
+            "goal": goal, "operation": "slot_milling", "objective": "정밀도", "reset_constraints": True,
+            "max_ra_um": 0.7, "equipment_limits": {"max_spindle_rpm": 18000, "max_feed_mm_min": 600},
+        }
+        for follow_up in (False, True):
+            payload = {"part_id": "판재", "material": "AL6061", "constraints": {**constraints, "follow_up": follow_up}}
+            self.assertEqual(cau_connector.prompt(payload), goal)
+
+    def test_prompt_never_invents_a_goal_and_still_checks_limits(self):
+        for constraints in ({}, {"goal": " \n"}, {"goal": 42}, {"goal": "질문", "equipment_limits": {"max_feed_mm_min": -1}}):
+            with self.subTest(constraints=constraints), self.assertRaises(cau_connector.InvalidRequest):
+                cau_connector.prompt({"constraints": constraints})
+
     async def test_embedded_worker_reuses_the_app_session(self):
         supervisor = object()
         requests = []
@@ -188,11 +203,18 @@ class KafkaTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(e["kind"] == "http_request" for e in events))
 
     async def test_question_stops_chained_workflows_before_skku(self):
-        async with mixed_site(cau_ask=lambda **kw: {"answer": "재질은요?", "result": None}) as client:
+        messages = []
+
+        def ask(*, thread_id, message):
+            messages.append(message)
+            return {"answer": "재질은요?", "result": None}
+
+        async with mixed_site(cau_ask=ask) as client:
             for mode in ("process_then_robot", "process_path_execution"):
                 body = visit("Q-" + mode, workflow_mode=mode)
                 state = (await client.post("/workflow", json=body)).raise_for_status().json()
                 self.assertEqual(state["status"], "input_required", state)
+                self.assertEqual(messages[-1], body["goal"])
                 self.assertEqual(set(state["artifacts"]), {"process_plan"})
                 self.assertTrue(state["artifacts"]["process_plan"]["cau_report"]["metadata"]["needs_input"])
             events = (await client.get("/dashboard/api/snapshot")).json()["events"]
@@ -210,7 +232,8 @@ class KafkaTransportTests(unittest.IsolatedAsyncioTestCase):
         async with mixed_site(supervisor_mode="scenario", cau_ask=ask) as client:
             session = (await client.post("/client/api/sessions")).json()
             url = "/client/api/sessions/" + session["id"]
-            for i, text in enumerate(("조건 추천", "AL6061", "조정", "확정")):
+            inputs = ["  조건 추천\n부탁해요  ", " AL6061\n", "조정", "확정"]
+            for i, text in enumerate(inputs):
                 reply = await client.post(url, json={"revision": i, "text": text})
                 self.assertEqual(reply.status_code, 202, reply.text)
                 async with asyncio.timeout(20):
@@ -219,7 +242,8 @@ class KafkaTransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(session["completed"], i, session["turns"][-1])
             self.assertTrue(session["turns"][0]["needs_input"])
             self.assertEqual([turn["step"] for turn in session["turns"]], [1, 1, 2, 3])
-            self.assertEqual(calls[1], (session["id"], "AL6061"))
+            self.assertEqual([message for _, message in calls], inputs)
+            self.assertEqual([turn["text"] for turn in session["turns"]], inputs)
             self.assertEqual({thread for thread, _ in calls}, {session["id"]})
 
     async def test_client_six_calls(self):

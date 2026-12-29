@@ -1,6 +1,6 @@
 """한국어 지시에서 슬롯 조건을 읽고, LLM 없이 다음에 할 일을 고릅니다.
 
-LLM 키가 없거나 LLM이 답하지 않을 때 씁니다. 숫자가 적힌 문장만 알아듣습니다. LLM이 있을 때는 어떤 값을 사용자가 직접 말했는지 가리는 데만 씁니다.
+사용자가 직접 지정한 수치와 전송 의사는 모델 사용 여부와 관계없이 확인합니다.
 """
 
 from __future__ import annotations
@@ -31,12 +31,11 @@ PATTERNS = {
     "slot_count": (rf"(\d+|{'|'.join(COUNTS)})\s*(?:개|줄|군데)", r"슬롯\s*(?:수\s*)?(?:은|는|을|를)?\s*(\d+)"),
 }
 MATERIAL = re.compile(r"AL\s*-?\s*\d{4}(?:-T\d+)?|알루미늄(?:\s*\d{4})?|SUS\s*-?\s*\d{3}|스테인리스|티타늄|황동|구리|탄소강|강철|CFRP|탄소\s*섬유", re.I)
-YES = re.compile(r"^\s*(?:네|넵|예|응|어|그래|좋아|ㅇㅇ|ㅇㅋ|오케이|ok|yes|그렇게|이 값으로)", re.I)
 # 직전 검토를 유지할 수 있는 단독 파일 전송 요청만 받습니다. 변경·취소·조회는 제외합니다.
 SEND = re.compile(
     r"(?:(?:네|예|좋아(?:요)?|그래|그럼|오케이|ok|응)[.,!]*)*"
     r"(?:(?:이제|바로|먼저|지금|방금|그대로|마지막|이|그|현재|검토한|만든)|"
-    r"(?:UNIST|유니스트|시스템|서버|파일|결과|G-?code|지코드|시험용|테스트용|가공용)(?:으로|로|에|을|를|도|부터|만)?)*"
+    r"(?:UNIST|유니스트|시스템|서버|파일|결과|G-?code|지코드|시험용|가공용)(?:으로|로|에|을|를|도|부터|만)?)*"
     r"(?:올려|보내|넘겨|(?:업로드|전송|등록)(?:해)?)"
     r"(?:줘|줘요|주세요|주십시오|주실래요|줄래|주라|부탁해요|부탁합니다)?[.!?]*",
     re.I,
@@ -53,6 +52,12 @@ ACCEPT = re.compile(
 )
 
 
+def cau_request(text: str) -> dict[str, str]:
+    """사용자의 원문과 명시한 재질만 전달합니다."""
+    material = MATERIAL.search(text)
+    return {"question": text, "material": material.group()} if material else {"question": text}
+
+
 def accepts_conditions(text: str, answer: str, question: str) -> bool:
     """직전 추천에 대한 동의나 후보 선택만 인정합니다. '네 개'는 개수입니다."""
     if DECLINE.search(text) or re.search(r"말고|[?？]|왜|설명|다른 조건", text):
@@ -67,18 +72,26 @@ def accepts_conditions(text: str, answer: str, question: str) -> bool:
 
 
 def send_kind(text: str) -> str | None:
+    """전송 요청은 가공용이 기본이며, 시험용을 명시한 경우에만 시험용을 선택합니다."""
     text = re.sub(r"\s+", "", text)
     if not SEND.fullmatch(text) or re.search(r"(?:등록|업로드|전송|올려|보내|넘겨)\?+$", text):
         return None
-    if "가공용" in text:
-        return None if "시험용" in text or "테스트용" in text else "real"
-    return "lifted"
+    if "시험용" in text:
+        return None if "가공용" in text else "lifted"
+    return "real"
 
 
-def read_wishes(text: str) -> dict[str, Any]:
+def read_wishes(text: str, *, reply_to: str = "") -> dict[str, Any]:
     """"6 mm 엔드밀로 슬롯 세 개, 깊이 1 mm" → {"tool_diameter_mm": 6, "slot_count": 3, "depth_mm": 1}"""
+    # 가공물 자체의 치수를 묻고 답한 경우 기존 슬롯 형상을 유지합니다.
+    stock_size = not re.search(r"슬롯|홈", text) and any(
+        re.search(r"가공물|시편|공작물|판재|소재", phrase) and re.search(r"치수|크기|사이즈|너비|폭|길이|두께|가로|세로", phrase)
+        for phrase in (text, reply_to)
+    )
     found: dict[str, Any] = {}
     for key, patterns in PATTERNS.items():
+        if stock_size and key in {"slot_width_mm", "length_mm", "depth_mm"}:
+            continue
         for pattern in patterns:
             if match := re.search(pattern, text, re.I):
                 word = match.group(1)
@@ -88,26 +101,39 @@ def read_wishes(text: str) -> dict[str, Any]:
     if "slot_count" in found:
         found["slot_count"] = int(found["slot_count"])
     # "구멍 앞뒤로 하나씩"은 홈의 방향이 아니라 놓을 자리입니다.
-    if way := re.search(r"(?<!구멍 )(?:(가로|좌우|옆으로|y\s*(?:축|방향))|(세로|앞뒤|x\s*(?:축|방향)))(?!\S*\s+(?:\S+\s+)?\S*씩)", text, re.I):
+    if not stock_size and (way := re.search(r"(?<!구멍 )(?:(가로|좌우|옆으로|y\s*(?:축|방향))|(세로|앞뒤|x\s*(?:축|방향)))(?!\S*\s+(?:\S+\s+)?\S*씩)", text, re.I)):
         found["direction"] = "y" if way.group(1) else "x"
     return found
+
+
+def layout_reply(text: str, offered: dict[str, Any]) -> dict[str, Any]:
+    """SKKU가 제안한 형상 변경 한 건에 대한 동의 또는 대체 수치만 받습니다."""
+    if len(offered) != 1:
+        return {}
+    key, value = next(iter(offered.items()))
+    if key not in {"slot_count", "slot_width_mm", "depth_mm", "length_mm", "pitch_mm", "center_x_mm", "center_y_mm"}:
+        return {}
+    unit = r"개?" if key == "slot_count" else MM
+    if number := re.fullmatch(rf"{N}\s*{unit}\s*(?:으로|로)?[.!]?", text, re.I):
+        value = float(number[1].replace(",", ""))
+    elif not re.fullmatch(r"(?:네|넵|예|응|어|그래|좋아(?:요)?|ㅇㅇ|ㅇㅋ|오케이|ok|yes|그렇게|이 값으로|그대로)(?:\s*(?:진행|해|진행해)(?:\s*줘|\s*주세요)?)?[.!\s]*", text, re.I):
+        return {}
+    return {key: value}
 
 
 def next_step(work: Work, text: str) -> tuple[str, dict[str, Any]] | str:
     """다음에 부를 도구와 입력, 또는 사용자에게 할 말."""
     asked, made = work.done.get("ask_cau"), work.done.get("make_gcode")
     if not work.done and work.plan and not work.confirming and not read_wishes(text) and not MATERIAL.search(text) and "중앙대" not in text:
-        offered, number = work.plan["suggestion"], re.search(N, text)
-        if offered and (number or YES.match(text)):
-            # "네"나 "90으로"는 방금 물어본 값에 대한 답입니다.
-            work.wishes.update({key: float(number.group(1).replace(",", "")) for key in offered} if number else offered)
-        else:
-            return "바꿀 값을 숫자로 알려 주세요. 예: 슬롯 5개, 깊이 0.5 mm, 간격 15 mm"
-    explicit = REQUIRED_CONDITIONS <= work.wishes.keys()
-    ask_again = "중앙대" in text and (not work.confirming or "다시" in text)
-    if work.has_cau and asked is None and (ask_again or not explicit and (work.cau is None or MATERIAL.search(text))):
-        material = MATERIAL.search(text)
-        return "ask_cau", {"question": text, "material": material.group() if material else None}
+        return "바꿀 값을 숫자로 알려 주세요. 예: 슬롯 5개, 깊이 0.5 mm, 간격 15 mm"
+    # 모델을 명시적으로 끈 작업실에서만 슬롯 계획에 부족한 조건을 요청합니다.
+    if not work.config.llm.work_llm_enabled and not work.done and work.has_cau:
+        requested = "중앙대" in text and (not work.confirming or "다시" in text)
+        material_changed = work.plan and MATERIAL.search(text)
+        slot_job = "슬롯" in text and not text.endswith(("?", "？"))
+        missing = not REQUIRED_CONDITIONS <= work.wishes.keys()
+        if requested or missing and (material_changed or (slot_job and work.cau is None)):
+            return "ask_cau", {}
     if asked and "error" in asked:
         return f"중앙대 조건을 받지 못했습니다. {asked['error']}"
     if made is None:

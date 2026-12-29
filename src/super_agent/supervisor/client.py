@@ -22,7 +22,7 @@ from super_agent.supervisor.requests import (
     process_request,
     surface_path_request,
 )
-from super_agent.supervisor.workflow import SharedTaskState, WorkflowRequest, WorkflowStatus
+from super_agent.supervisor.workflow import RequestText, SharedTaskState, WorkflowRequest, WorkflowStatus
 
 
 STAGES = (
@@ -38,7 +38,7 @@ STAGES = (
 class ClientMessage(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
 
-    text: str = Field(min_length=1, max_length=2000)
+    text: RequestText = Field(max_length=2000)
     # 같은 입력을 재전송하거나 다른 탭에서 보낸 경우 새 호출로 처리하지 않습니다.
     revision: int = Field(ge=0, strict=True)
     step_over_mm: float | None = Field(default=None, ge=0.1, strict=True)
@@ -139,9 +139,10 @@ class ClientSession:
             plan = ProcessPlanArtifact.model_validate(artifacts["process_plan"])
             if plan.request_id != request.request_id:
                 raise ValueError("공정 계획의 요청 ID가 다릅니다.")
-            if plan.needs_input:
-                return {"answer": plan.answer, "needs_input": True}
             response: dict[str, Any] = {"answer": plan.answer or f"{plan.machine_id} 공정 계획을 받았습니다."}
+            response["relay"] = cau_text.relay(response["answer"])
+            if plan.needs_input or (cau_text.text_only(plan) and cau_text.asks_for_input(plan.answer)):
+                return {**response, "needs_input": True}
             values = None
             if cau_text.text_only(plan):
                 history = [{"text": turn["text"], "answer": turn.get("answer")} for turn in self.turns]
@@ -149,7 +150,7 @@ class ClientSession:
                                                           previous=self.previous)
                 if question:
                     if question != plan.answer:
-                        response["answer"] += "\n\nSupervisor · " + question
+                        response["question"] = question
                     return {**response, "needs_input": True}
             # 앞의 두 답변에는 조건이 아직 없을 수 있습니다.
             try:

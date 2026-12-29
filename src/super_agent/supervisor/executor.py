@@ -251,7 +251,7 @@ class SupervisorWorkflowExecutor:
                 capability="process_planning",
                 part_id=request.part_id,
                 requested_machine_id=request.requested_machine_id,
-                constraints=request.constraints,
+                constraints={"goal": request.goal, **request.constraints},
             ).model_dump(mode="json", exclude_none=True)
 
         if node.capability == "robot_path_planning":
@@ -397,6 +397,8 @@ class SupervisorWorkflowExecutor:
         message = "작업을 취소했습니다."
         if node.capability in ("task_execution", "gcode_machining"):
             kept = state.artifacts.get("task_result")
+            if not kept and node.capability == "gcode_machining" and result:
+                kept = result.artifact_data("answer")
             message = _error_message(kept) if kept else "취소를 요청했지만 UNIST의 정지 확인을 받지 못했습니다. 현장에서 실제 상태를 확인하세요."
         graph.mark_failed(node.task_node_id, message, a2a_task_id=result.task_id if result is not None else None)
         state.status = WorkflowStatus.CANCELED

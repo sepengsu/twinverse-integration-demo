@@ -26,9 +26,14 @@ function chatReplies(row, turn) {
     }];
   }
 
-  // 직접 실행은 전송 중간 상태를 반복하지 않고 기관별 최종 응답을 요약합니다.
-  const events = selectedEvents();
-  const replies = events.filter(e => e.kind === "task_received" && e.status === "completed").map(e => {
+  // 직접 실행 한 건에 여러 기관이 참여할 수 있으므로 각 기관에 맡긴 요청과 답을 순서대로 표시합니다.
+  const events = snapshot.events.filter(e => e.global_task_id === row.global_task_id);
+  const replies = [];
+  for (const e of events) {
+    if (e.kind === "delegation_started" && !row.request.agent_id) {
+      replies.push(chatRequest(e.target, describeTransfer(e, events).payload));
+    }
+    if (e.kind !== "task_received" || e.status !== "completed") continue;
     const result = e.data?.artifacts?.[0]?.data;
     let text = describeTransfer(e, events).payload;
     if (e.capability === "process_planning") {
@@ -38,8 +43,9 @@ function chatReplies(row, turn) {
     if (e.capability === "task_execution" && result?.stop_confirmed !== false) {
       text = result?.message || (isPathRun(row) && row.status === "completed" ? pathLabel(row) : text);
     }
-    return {agent: e.source, at: e.timestamp, status: e.status, text};
-  });
+    if (e.capability === "slot_milling") text = result?.message || text;
+    replies.push({agent: e.source, at: e.timestamp, status: e.status, text, by:result?.by});
+  }
   if (row.status === "working") {
     const [owner, action] = currentOwner(row, events);
     replies.push({agent: "supervisor", status: "working", text: owner + " · " + action});
@@ -64,10 +70,28 @@ function chatTime(value) {
   return stamp;
 }
 
+const agencies = {cau_process:"CAU", skku_robot:"SKKU", unist_task:"UNIST"};
 const chatName = id => ({cau_process:"중앙대학교", skku_robot:"성균관대학교"})[id] || agentName(id);
+const chatRequest = (to, text) => ({agent:"supervisor", to, text, status:"completed"});
 
-/** 말풍선 하나. by는 Supervisor의 말을 누가 썼는지이고, LLM이 쓴 말에는 모서리에 작은 표시가 붙습니다. */
-function chatReply({agent, at, status, text, metrics, by}) {
+function talkCard(agent) {
+  const card = chatElement("section", "talk");
+  card.dataset.agent = agent;
+  card.ariaLabel = "Supervisor와 " + chatName(agent) + "의 대화";
+  return card;
+}
+function cauDialogue(request, reply, turn) {
+  const card = talkCard("cau_process"), agency = chatElement("div", "from-agency");
+  agency.append(reply);
+  card.append(request, agency);
+  const nodes = [card];
+  if (turn?.relay) nodes.push(chatReply({agent:"supervisor", text:turn.relay, by:"전달", status:"completed"}));
+  if (turn?.question) nodes.push(chatReply({agent:"supervisor", text:turn.question, status:"completed"}));
+  return nodes;
+}
+
+/** Supervisor와 SKKU의 응답 중 LLM이 작성한 문장만 표시합니다. */
+function chatReply({agent, to, at, status, text, metrics, by}) {
   const reply = chatElement("div", "chat-reply");
   const avatar = chatElement("img", "chat-avatar");
   avatar.src = ($("agent-" + agent) || $("agent-supervisor")).querySelector("img").src;
@@ -80,9 +104,17 @@ function chatReply({agent, at, status, text, metrics, by}) {
   if (at) byline.append(chatTime(at));
   const bubble = chatElement("div", by === "LLM" ? "chat-bubble by-llm" : "chat-bubble");
   bubble.title = {LLM:"LLM이 쓴 말입니다.", 규칙:"프로그램이 정해진 문장으로 알립니다.", 계산:"프로그램이 계산 결과로 만든 문장입니다."}[by] || "";
-  // 빈 대기 말풍선에만 점을 표시합니다. 진행 문구나 답이 도착하면 즉시 교체합니다.
   const waiting = status === "working";
-  if (waiting && !text?.trim() && !metrics?.length) {
+  if (agent === "supervisor" && to) {
+    const name = chatName(to), code = agencies[to];
+    const target = chatElement("div", "chat-target");
+    target.append(chatElement("strong", "", "호출 에이전트:"), " " + (code && code !== name ? name + " (" + code + ")" : name));
+    const prompt = chatElement("div", "chat-prompt");
+    prompt.append(chatElement("strong", "", "요청사항:"), " " + text);
+    bubble.title = "Supervisor 요청";
+    bubble.classList.add("chat-request");
+    bubble.append(target, prompt);
+  } else if (waiting && !text?.trim() && !metrics?.length) {
     const wait = chatElement("span", "chat-wait");
     wait.append(...Array.from({length:3}, () => document.createElement("i")));
     wait.setAttribute("role", "status");
@@ -223,9 +255,16 @@ function setupChat() {
       }
       if (!entry.parentNode) log.append(entry);
       const answers = entry.lastElementChild, replies = chatReplies(row, turn);
-      const version = JSON.stringify(replies);
+      const prompt = row.request.capability === "slot_milling" && row.request.input?.message || row.request.goal;
+      if (row.request.agent_id && prompt) replies.unshift(chatRequest(row.request.agent_id, prompt));
+      const conversation = turn || action;
+      const version = JSON.stringify([replies, conversation?.relay, conversation?.question]);
       if (answers.version !== version) {
-        answers.replaceChildren(...replies.map(chatReply));
+        const nodes = replies.map(chatReply);
+        if (conversation && replies[0]?.to === "cau_process" && replies[1]?.agent === "cau_process") {
+          nodes.splice(0, 2, ...cauDialogue(nodes[0], nodes[1], conversation));
+        }
+        answers.replaceChildren(...nodes);
         answers.version = version;
       }
       entry.firstElementChild.setAttribute("aria-pressed", String(row === current));

@@ -3,7 +3,6 @@
 // 서버에서 선택한 대화 방식으로 현재 탭의 세션을 복원합니다.
 (() => {
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-const agencies = {cau_process:"CAU", skku_robot:"SKKU", unist_task:"UNIST"};
 const prompts = [
   "AL6061 가공 조건을 추천해 줘", "표면 거칠기 Ra 0.7 µm 이하로 조정해 줘",
   "최종 공정 조건을 선정해 줘", "줄 간격 5 mm로 경로를 계산해 줘", "간격을 3 mm로 변경해 줘", "최종 경로를 트윈에서 실행해 줘",
@@ -121,6 +120,7 @@ function showTurn(turn) {
   const group = element("article","chat-entry");
   group.dataset.task = turn.task_id;
   group.append(marker(turn.step + "단계 · " + session.stages[turn.step-1].title,turn.task_id),userText(turn.text));
+  const request = chatReply(chatRequest(turn.agent, turn.text));
   const reply = chatReply({agent:turn.agent, status:turn.status, text:turn.answer || (turn.status === "working" ? "" : "응답 내용이 없습니다."),metrics:turn.metrics});
   if (turn.points?.length) reply.querySelector(".chat-bubble").append(plot(turn.points));
   if (turn.status === "failed") {
@@ -128,7 +128,8 @@ function showTurn(turn) {
     retry.onclick = () => fill(turn.text);
     reply.querySelector(".chat-content").append(retry);
   }
-  group.append(reply);
+  if (turn.agent === "cau_process") group.append(...cauDialogue(request, reply, turn));
+  else group.append(request, reply);
   return group;
 }
 function workLine(line) {
@@ -151,7 +152,7 @@ function workLine(line) {
   if (line.title === "검토" && line.state === "done" && line.text && !line.order) metrics.unshift("검토 완료");
   const status = ["working", "input_required"].includes(line.state) ? line.state :
     ["failed","refused"].includes(line.state) ? "failed" : "completed";
-  const reply = chatReply({agent:who, status, text:line.text || caption, metrics, by:who === "supervisor" && line.by});
+  const reply = chatReply({agent:who, to:line.to, status, text:line.text || caption, metrics, by:line.by});
   if (line.task_id) {
     const trace = marker("", line.task_id);
     trace.classList.add("chat-trace");
@@ -168,7 +169,7 @@ function workMessages(rows) {
   const messages = [];
   for (const line of rows) {
     const check = messages.at(-1);
-    if (line.who === "supervisor" && check?.title === "검토" && check.state === "done" &&
+    if (line.who === "supervisor" && !line.to && check?.title === "검토" && check.state === "done" &&
         !check.text && check.by === line.by && !check.task_id) {
       messages[messages.length - 1] = {...check, text:line.text};
     } else messages.push(line);
@@ -179,11 +180,11 @@ function workMessages(rows) {
   messages.forEach((line, i) => {
     const node = workLine(line);
     node.dataset.row = i;
+    // 중앙대의 추가 질문도 기관 답변입니다. 사용자에게 전달하는 Supervisor 발화만 카드 밖에 둡니다.
     const other = line.title === "검토" && line.order ? partner : line.who === "supervisor" ? line.to :
-      line.agent !== "supervisor" && !line.needs_input && line.agent;
+      line.agent !== "supervisor" && (line.agent === "cau_process" || !line.needs_input) && line.agent;
     if (other && other !== partner) {
-      card = element("section", "talk");
-      card.ariaLabel = "Supervisor와 " + chatName(other) + "의 대화";
+      card = talkCard(other);
       nodes.push(card);
     }
     partner = other;
@@ -250,7 +251,7 @@ function render(data) {
   const rows = data.lines || data.turns;
   const last = rows.at(-1);
   draft.placeholder = last?.needs_input && last.agent === "unist_task" ? "UNIST와 조건을 확인한 뒤 새 계획을 요청하세요" :
-    last?.needs_input ? (last.who === "supervisor" ? "Supervisor 질문에 답해 주세요" : "중앙대 질문에 답해 주세요") :
+    last?.needs_input ? (last.question || last.who === "supervisor" && last.by !== "전달" ? "Supervisor 질문에 답해 주세요" : "중앙대 질문에 답해 주세요") :
     isWork ? "메시지를 입력하세요" : prompts[data.completed] || "";
   // Supervisor가 생각하는 동안에는 Supervisor의 말풍선에서 기다립니다.
   const thinking = isWork && data.busy && !data.offer && last?.state !== "working" && !last?.needs_input;
@@ -320,7 +321,7 @@ async function openSession(reset=false) {
 $("composer").addEventListener("submit", async event => {
   event.preventDefault();
   if ($("send").disabled || session.busy) return;
-  const message = {text:draft.value.trim(), revision:session.revision};
+  const message = {text:draft.value, revision:session.revision};
   if (!$("path-fields").hidden) {
     message.step_over_mm = $("spacing").valueAsNumber;
     message.approach_height_mm = $("height").valueAsNumber;
