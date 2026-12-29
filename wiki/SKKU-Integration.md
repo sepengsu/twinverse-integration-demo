@@ -1,13 +1,13 @@
 # 성균관대 SKKU Agent 연결
 
-메인 PC에서는 [Twinverse Supervisor](https://github.com/sepengsu/twinverse-integration-demo/tree/unist-gcode), 성균관대 PC에서는 [SKKU Alchemist G-code Generator](https://github.com/sepengsu/skku-alchemist-gcode-generator/tree/unist-gcode)를 실행합니다. 두 PC는 AWS Kafka를 통해 A2A 요청과 응답을 주고받습니다. SKKU PC에는 HTTP 서버, 중앙대 또는 UNIST 코드가 필요 없습니다. 부탁을 읽고 홈의 배치를 정하는 모델(Claude Sonnet 5.6)을 쓰려면 OpenRouter 키가 필요합니다.
+메인 PC에서는 [Twinverse Supervisor](https://github.com/sepengsu/twinverse-integration-demo/tree/unist-gcode), 성균관대 PC에서는 [SKKU Alchemist G-code Generator](https://github.com/sepengsu/skku-alchemist-gcode-generator)를 실행합니다. 두 PC는 AWS Kafka를 통해 A2A 요청과 응답을 주고받습니다. SKKU PC에는 HTTP 서버, 중앙대 또는 UNIST 코드가 필요 없습니다. 부탁을 읽고 홈의 배치를 정하는 모델(Claude Sonnet 5.6)을 쓰려면 OpenRouter 키가 필요합니다.
 
 ## 1. 성균관대 PC
 
 Git, uv, Python 3.12를 준비한 뒤 아래 저장소를 받습니다.
 
 ```sh
-git clone -b unist-gcode https://github.com/sepengsu/skku-alchemist-gcode-generator.git
+git clone https://github.com/sepengsu/skku-alchemist-gcode-generator.git
 cd skku-alchemist-gcode-generator
 ```
 

@@ -41,7 +41,7 @@
 Git, Python 3.12와 uv를 준비하고 PowerShell에서 저장소 루트를 엽니다. **메인 PC만으로 확인**하려면 `.\demo.cmd setup` 이후 `.\demo.cmd local`을 실행하고 슬롯 예시를 선택하세요. **네 PC를 AWS Kafka로 연결**할 때는 아래 순서로 진행합니다.
 
 1. PowerShell에서 `.\demo.cmd setup`을 실행하고 생성된 `site.env`의 `KAFKA_BOOTSTRAP_SERVERS`에 공통 브로커의 `호스트:포트`를 입력합니다. 중앙대가 문자열을 반환하면 [메인 Supervisor LLM 설정](#메인-supervisor-llm-설정)도 적용합니다.
-2. CAU, [SKKU](https://github.com/sepengsu/skku-alchemist-gcode-generator), UNIST PC에서 받는 프로그램을 하나씩 실행합니다. UNIST는 [G-code 받는 방법](unist/README.md)을 따르고, 6단계 시나리오를 할 때만 [Unity 워커](wiki/UNIST-Integration.md)로 바꿔 켭니다. 성균관대는 별도 저장소의 `unist-gcode` 브랜치에서 `.\demo.cmd setup` 후 `site.env`를 설정하고 `.\demo.cmd aws skku`를 실행합니다. 요청 토픽은 `a2a.cau_process.request`, `a2a.skku_path.request`, `a2a.unist_task.request`입니다. 공통 응답 토픽은 `a2a.supervisor.reply`입니다.
+2. CAU, [SKKU](https://github.com/sepengsu/skku-alchemist-gcode-generator), UNIST PC에서 받는 프로그램을 하나씩 실행합니다. UNIST는 [G-code 받는 방법](unist/README.md)을 따르고, 6단계 시나리오를 할 때만 [Unity 워커](wiki/UNIST-Integration.md)로 바꿔 켭니다. 성균관대는 별도 저장소에서 `.\demo.cmd setup` 후 `site.env`를 설정하고 `.\demo.cmd aws skku`를 실행합니다. 요청 토픽은 `a2a.cau_process.request`, `a2a.skku_path.request`, `a2a.unist_task.request`입니다. 공통 응답 토픽은 `a2a.supervisor.reply`입니다.
 3. `.\demo.cmd aws check`로 브로커와 네 토픽을 확인합니다. 작업실만 쓸 때는 대시보드 톱니바퀴의 연결 상태로 중앙대, 성균관대, UNIST가 연결됐는지 봅니다. `.\demo.cmd aws ping`은 6단계 시나리오용이며 `round_trip`은 세 워커의 응답 여부입니다. `unity_ready`는 UNIST가 보고한 트윈의 연결과 대기 상태입니다. CAU의 내부 구현은 검사하지 않습니다.
 4. `.\demo.cmd aws main`을 실행하면 [통합 대시보드](http://127.0.0.1:9000/dashboard)가 열립니다. 대화 방식은 서버에서 정합니다.
 
