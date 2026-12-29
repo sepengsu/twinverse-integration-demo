@@ -13,7 +13,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 from pydantic import ValidationError
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, StreamingResponse
+from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -28,6 +28,15 @@ from super_agent.supervisor.telemetry import _redact
 
 
 WEB_ROOT = Path(__file__).resolve().parents[2] / "ui"
+
+
+class PageFiles(StaticFiles):
+    """화면 파일. 브라우저가 쓸 때마다 바뀌었는지 묻게 해, 버전을 올린 뒤 새 js와 예전 3D 모델이 섞이지 않게 합니다."""
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def validation_details(exc: ValidationError) -> dict[str, Any]:
@@ -319,5 +328,5 @@ class Dashboard:
             Route("/dashboard/api/workflows", self.launch, methods=["POST"]),
             Route("/dashboard/api/workflows/{global_task_id:str}/cancel", self.cancel, methods=["POST"]),
             Route("/dashboard/api/events", self.events),
-            Mount("/dashboard/assets", StaticFiles(directory=WEB_ROOT), name="dashboard-assets"),
+            Mount("/dashboard/assets", PageFiles(directory=WEB_ROOT), name="dashboard-assets"),
         ]

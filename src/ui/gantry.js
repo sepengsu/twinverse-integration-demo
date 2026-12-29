@@ -6,7 +6,8 @@ const MM = 1000;
 const HOME = {x: 768.9, y: -1, z: -502.247}; // skku/reach.py의 HOME + 밀링 공구 보정
 
 export async function loadGantry() {
-  const url = new URL("./models/unist-gantry.glb", import.meta.url);
+  // v=2는 테이블을 나누기 전의 모델을 받아 둔 브라우저도 새 모델을 받게 합니다.
+  const url = new URL("./models/unist-gantry.glb?v=2", import.meta.url);
   const {scene} = await new GLTFLoader().loadAsync(url.href);
   return new Gantry(scene);
 }
