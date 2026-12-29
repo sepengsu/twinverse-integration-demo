@@ -18,7 +18,9 @@ from agent_shared.a2a import dict_to_data_part, part_to_data, timestamp_now
 from agent_shared.config import UnistSiteConfig
 from agent_shared.process_contracts import ProcessPlanArtifact, ProcessPlanningRequest
 from agent_shared.task_contracts import TaskResultArtifact
+from super_agent.supervisor import cau_text
 from super_agent.supervisor.a2a_client import A2AAgentClient, A2AClientError, A2ATaskResult
+from super_agent.supervisor.llm import Llm
 from super_agent.supervisor.workflow import (
     DeterministicPilotPlanner,
     InMemoryStateStore,
@@ -81,8 +83,10 @@ class SupervisorWorkflowExecutor:
         a2a_client_factory: A2AClientFactory = A2AAgentClient,
         trace_store: TraceStore | None = None,
         site: UnistSiteConfig | None = None,
+        llm: Llm | None = None,
     ) -> None:
         self.site = site or UnistSiteConfig()
+        self.llm = llm
         self.planner = planner
         self.resolver = resolver
         self.state_store = state_store
@@ -287,13 +291,18 @@ class SupervisorWorkflowExecutor:
                 raise ValueError("CAU ProcessPlanArtifact.global_task_id does not match workflow.")
             validate_cau_report(artifact, request, self.site)
             # 대화의 단일 호출은 질문을 그대로 돌려줍니다. 연쇄 실행은 후속 기관을 부르기 전에 멈춥니다.
-            if artifact.needs_input and request.workflow_mode != "direct":
+            question = artifact.answer if artifact.needs_input else ""
+            values = None
+            if request.workflow_mode != "direct" and cau_text.text_only(artifact):
+                values, question = await cau_text.surface(self.llm, artifact, [{"speaker": "user", "text": request.goal}])
+            if question and request.workflow_mode != "direct":
                 state = await self.state_store.save_artifact(request.global_task_id, "process_plan", artifact)
-                graph.mark_input_required(node.task_node_id, artifact.answer, a2a_task_id=result.task_id)
+                graph.mark_input_required(node.task_node_id, question, a2a_task_id=result.task_id)
                 state.status = WorkflowStatus.INPUT_REQUIRED
                 state.tasks = _clone_tasks(graph)
                 return await self._update_state(state)
-            conditions = machining_conditions(artifact, self.site.limits) if request.workflow_mode == "process_path_execution" else None
+            conditions = (machining_conditions(artifact, self.site.limits, values)
+                          if request.workflow_mode == "process_path_execution" else None)
             state = await self.state_store.save_artifact(request.global_task_id, "process_plan", artifact)
             if conditions is not None:
                 state = await self.state_store.save_artifact(request.global_task_id, "machining_conditions", conditions)

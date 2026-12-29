@@ -143,8 +143,8 @@ class LlmConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    supervisor_agent_model: str = "openrouter:gemini-3-flash-preview"
-    supervisor_agent_kwargs: dict[str, Any] = Field(default_factory=lambda: {"reasoning_effort": "minimal"})
+    supervisor_agent_model: str = "openrouter:google/gemini-3-flash-preview"
+    supervisor_agent_kwargs: dict[str, Any] = Field(default_factory=dict)
     work_llm_enabled: bool = False
     supervisor_agent_url: str = ""
     keys: dict[str, SecretStr] = Field(default_factory=dict, exclude=True)

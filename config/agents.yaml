@@ -14,9 +14,8 @@ pilot:
   default_source: InputStation
 
 llm:
-  supervisor_agent_model: openrouter:gemini-3-flash-preview
-  supervisor_agent_kwargs:
-    reasoning_effort: minimal
+  supervisor_agent_model: openrouter:google/gemini-3-flash-preview
+  supervisor_agent_kwargs: {}
 
 agents:
   skku_robot:

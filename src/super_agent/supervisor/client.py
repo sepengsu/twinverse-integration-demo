@@ -12,6 +12,8 @@ from agent_shared.config import UnistSiteConfig
 from agent_shared.process_contracts import ProcessPlanArtifact
 from agent_shared.task_contracts import TaskExecutionRequest, TaskResultArtifact, check_request
 from skku.surface_path import SurfacePathArtifact
+from super_agent.supervisor import cau_text
+from super_agent.supervisor.llm import Llm
 from super_agent.supervisor.requests import (
     MachiningConditions,
     TransformationInputError,
@@ -51,6 +53,7 @@ class ClientSession:
     awaiting_cau: bool = False
     turns: list[dict[str, Any]] = field(default_factory=list)
     conditions: MachiningConditions | None = None
+    previous: dict[str, float] = field(default_factory=dict)
     path: SurfacePathArtifact | None = None
     options: dict[str, float] = field(default_factory=lambda: {"step_over_mm": 5, "approach_height_mm": 10})
 
@@ -116,13 +119,13 @@ class ClientSession:
         if self.awaiting_cau:
             self.turns[-1]["needs_input"] = True
 
-    def finish(self, request: WorkflowRequest, state: SharedTaskState) -> None:
+    async def finish(self, request: WorkflowRequest, state: SharedTaskState, llm: Llm | None) -> None:
         if state.status != WorkflowStatus.COMPLETED:
             detail = state.errors[-1].get("error") if state.errors else None
             self.fail(detail or "작업이 완료되지 않았습니다. 내용을 확인한 뒤 다시 보내세요.")
             return
         try:
-            result = self._accept(request, state.artifacts)
+            result = await self._accept(request, state.artifacts, llm)
         except (ValueError, KeyError) as exc:
             self.fail(f"기관 응답을 확인해 주세요. {exc}")
             return
@@ -131,7 +134,7 @@ class ClientSession:
         if not self.awaiting_cau:
             self.completed += 1
 
-    def _accept(self, request: WorkflowRequest, artifacts: dict[str, Any]) -> dict[str, Any]:
+    async def _accept(self, request: WorkflowRequest, artifacts: dict[str, Any], llm: Llm | None) -> dict[str, Any]:
         if request.agent_id == "cau_process":
             plan = ProcessPlanArtifact.model_validate(artifacts["process_plan"])
             if plan.request_id != request.request_id:
@@ -139,13 +142,23 @@ class ClientSession:
             if plan.needs_input:
                 return {"answer": plan.answer, "needs_input": True}
             response: dict[str, Any] = {"answer": plan.answer or f"{plan.machine_id} 공정 계획을 받았습니다."}
+            values = None
+            if cau_text.text_only(plan):
+                history = [{"text": turn["text"], "answer": turn.get("answer")} for turn in self.turns]
+                values, question = await cau_text.surface(llm, plan, history, preview=not self.last_for_agent,
+                                                          previous=self.previous)
+                if question:
+                    if question != plan.answer:
+                        response["answer"] += "\n\nSupervisor · " + question
+                    return {**response, "needs_input": True}
             # 앞의 두 답변에는 조건이 아직 없을 수 있습니다.
             try:
-                conditions = machining_conditions(plan, self.site.limits)
+                conditions = machining_conditions(plan, self.site.limits, values)
             except TransformationInputError:
                 if self.last_for_agent:
                     raise
             else:
+                self.previous = conditions.recommended.copy()
                 response["metrics"] = [
                     f"이송 {conditions.feed_rate_mm_min:g} mm/min",
                     f"회전 {conditions.spindle_speed_rpm:g} rpm",

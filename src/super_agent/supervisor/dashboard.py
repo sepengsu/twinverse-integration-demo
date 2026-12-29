@@ -176,11 +176,17 @@ class Dashboard:
         if session:
             session.begin(workflow)
 
+        async def run() -> SharedTaskState:
+            state = await self.executor.run(workflow)
+            if session:
+                await session.finish(workflow, state, self.executor.llm)
+            return state
+
         def finished(task: asyncio.Task[SharedTaskState]) -> None:
             self.running.pop(task_id, None)
             self.cancelling.discard(task_id)
             try:
-                state = task.result()
+                task.result()
             except asyncio.CancelledError:
                 if session:
                     session.fail("요청을 취소했습니다. 같은 단계에서 다시 보낼 수 있습니다.")
@@ -190,11 +196,8 @@ class Dashboard:
                     self.traces.fail(task_id, message)
                 if session:
                     session.fail(message)
-            else:
-                if session:
-                    session.finish(workflow, state)
 
-        task = asyncio.create_task(self.executor.run(workflow), name=f"dashboard-{task_id}")
+        task = asyncio.create_task(run(), name=f"dashboard-{task_id}")
         self.running[task_id] = task
         task.add_done_callback(finished)
 

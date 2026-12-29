@@ -214,7 +214,9 @@ function render(data) {
     const b = element("button","",text); b.type = "button"; b.onclick = () => fill(text); return b;
   }));
   const rows = data.lines || data.turns;
-  draft.placeholder = rows.at(-1)?.needs_input ? "중앙대 질문에 답해 주세요" : isWork ? "메시지를 입력하세요" : prompts[data.completed] || "";
+  const last = rows.at(-1);
+  draft.placeholder = last?.needs_input ? (last.who === "supervisor" ? "Supervisor 질문에 답해 주세요" : "중앙대 질문에 답해 주세요") :
+    isWork ? "메시지를 입력하세요" : prompts[data.completed] || "";
   $("helper").textContent = (isWork && data.model ? "대화와 3D 그림이 " + data.model + " 모델에 전송됩니다. " : "") +
     (!Recognition ? "이 브라우저에서는 텍스트로 입력하세요." : stage?.agent === "unist_task" ? "작업자 승인 후 Unity에서만 실행합니다." : privacy);
   messages(rows);
