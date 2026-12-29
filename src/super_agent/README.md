@@ -23,7 +23,8 @@
 `SUPERVISOR_MODE`는 서버 시작 시 읽습니다. `autonomous`가 기본값이며 `/dashboard/api/work` 경로를 엽니다. `scenario`에서는 `/client/api/sessions` 경로를 엽니다. 비활성 대화 API는 등록되지 않으며 세 페이지 주소 모두 지정된 대화만 제공합니다. 통신 조회, 워크플로 직접 실행, 취소는 공통 기능입니다.
 
 - `GET /dashboard`와 `GET /client`, `GET /dashboard/work`는 한 화면을 제공합니다. `POST /dashboard/api/work`로 작업실 세션을 만들고 `GET /dashboard/api/work/{id}`로 조회합니다.
-- `POST /dashboard/api/work/{id}/say`는 `text`와 최근 `revision`을 받습니다. 같은 경로의 `picture`, `cancel`, `confirm`은 각각 3D 이미지, 취소, 일회성 전송 승인에 사용합니다. `confirm`은 현재 제안의 `id`와 불리언 `yes`만 받습니다. `work_turns`는 기관별 작업 ID를 대화와 지시 순서에 연결합니다.
+- `POST /dashboard/api/work/{id}/say`는 `text`와 최근 `revision`을 받습니다. 같은 경로의 `picture`와 `cancel`은 3D 이미지와 취소에 사용합니다. `work_turns`는 기관별 작업 ID를 대화와 지시 순서에 연결합니다.
+- 대화에서는 모델의 `send_to_unist` 호출로 확인 창을 요청합니다. G-code 탭의 `POST /dashboard/api/work/{id}/offer`는 현재 `revision`, `plan_id`, `kind`(가공용 `real` 또는 시험용 `lifted`)만 받습니다. 두 경로 모두 기본은 가공용입니다. 서버가 검토한 계획에서 파일과 요청문을 정하고, 별도의 `confirm`은 현재 제안의 `id`와 불리언 `yes`만 받습니다.
 - `GET /client`에서 입력을 보내면 `POST /client/api/sessions/{id}`가 한 단계만 실행합니다. 대화는 `POST /client/api/sessions`로 생성하고 `GET /client/api/sessions/{id}`로 조회합니다.
 - `GET /dashboard`는 진행 중인 작업과 A2A 통신을 보여 줍니다. `GET /dashboard/api/snapshot`의 `client_turns`는 보관 중인 작업 ID에 해당하는 Client 단계, 답변, 주요 수치를 담습니다. 대화는 작업 요청의 `thread_id`로 구분합니다. `POST /dashboard/api/workflows`는 비동기로 작업을 시작합니다. `POST /dashboard/api/workflows/{global_task_id}/cancel`은 실행 중인 작업을 취소합니다.
 - `POST /workflow`는 작업 완료까지 기다리며 `GET /workflow/{global_task_id}`는 메모리에 저장된 작업 상태를 반환합니다. `direct`는 단일 기능, `process_then_robot`은 공정 계획과 로봇 경로, `process_path_execution`은 공정 조건과 표면 경로 및 UNIST 실행을 연결합니다.

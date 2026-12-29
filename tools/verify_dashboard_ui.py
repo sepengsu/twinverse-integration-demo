@@ -171,13 +171,15 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         assert "엔드밀" in await page.inner_text("#param-rows")
         await page.click('[data-view="code"]')
         assert "G01" in await page.inner_text("#slot-code")
-        assert "Z-" not in await page.inner_text("#slot-code")
-        await page.select_option("#file-kind", "real")
+        assert await page.input_value("#file-kind") == "real"
         assert "Z-" in await page.inner_text("#slot-code")
+        await page.select_option("#file-kind", "lifted")
+        assert "Z-" not in await page.inner_text("#slot-code")
         assert await page.is_disabled("#send-file")
         await send(page, "두 개로 바꿔줘")
         await page.wait_for_function("document.getElementById('mill-heading').textContent.includes('슬롯 2개')")
         await page.wait_for_function("!document.getElementById('draft').disabled")
+        assert await page.input_value("#file-kind") == "real"
         assert await page.locator("#messages .chat-step").count() == 3
         await page.click("#messages .chat-step")
         assert await page.is_visible(".timeline-panel")
@@ -255,9 +257,11 @@ async def verify_cau_relay(page: Page, screenshots: Path | None = None) -> None:
 
 
 async def verify_transfer(page: Page) -> None:
-    def answer(**kwargs):
-        return {"answer": "조건 확정", "result": CAU}
-
+    actions = [use("ask_cau"), use("make_gcode", message="슬롯을 배치해 주세요."),
+               use("make_gcode", message="좌우 슬롯 두 개를 계산해 주세요."),
+               use("judge", ok=True, seen="좌우 슬롯 2개"), {"content": "슬롯 두 개를 확인했습니다."},
+               {"content": "예상 시간은 가공 조건에서 확인할 수 있습니다. UNIST로 보낼까요?"},
+               use("send_to_unist")]
     finish = asyncio.Event()
 
     async def wait_for_progress(message, file):
@@ -266,8 +270,8 @@ async def verify_transfer(page: Page) -> None:
 
     with tempfile.TemporaryDirectory() as tmp:
         receiver = Receiver("ui-test", Path(tmp), work=wait_for_progress)
-        async with mixed_site(cau_ask=answer, receiver=receiver, token="ui-test") as client:
-            await page.goto(str(client.base_url).rstrip("/") + "/dashboard")
+        async with desk(actions, cau=CAU, receiver=receiver, token="ui-test") as (room, asked):
+            await page.goto(str(room.client.base_url).rstrip("/") + "/dashboard")
             await page.wait_for_selector("#workspace-nav")
             await page.locator("#examples button").first.click()
             await page.click("#send")
@@ -280,12 +284,17 @@ async def verify_transfer(page: Page) -> None:
             assert "0.1 mm" in await page.inner_text("#mill-heading")
             assert not await page.locator("#messages .chat-wait").count()
 
-            await send(page, "UNIST에 보내 줘")
+            await send(page, "예상 가공 시간은 얼마인가요?")
+            await page.wait_for_function("document.getElementById('messages').textContent.includes('UNIST로 보낼까요?')")
+            assert await page.inner_text("#review-state") == "검토 완료"
+            assert await page.input_value("#file-kind") == "real"
+            await send(page, "응, 지금 만든 걸로 진행해")
             await page.wait_for_selector("#file-confirm[open]")
-            assert "-test.nc" in await page.inner_text("#file-summary")
+            assert "가공용" in await page.inner_text("#file-title")
+            assert "-test.nc" not in await page.inner_text("#file-summary")
             assert "슬롯 2개" in await page.inner_text("#file-summary")
             assert "현장 작업자" in await page.inner_text("#file-check")
-            assert "스핀들은 켜지 말고" in await page.inner_text("#file-message")
+            assert "6,000 rpm" in await page.inner_text("#file-message")
             assert "승인" not in await page.inner_text("#file-message")
             await page.click('#file-confirm [value="cancel"]')
             await page.wait_for_function("!document.getElementById('draft').disabled")
@@ -295,8 +304,12 @@ async def verify_transfer(page: Page) -> None:
             await page.click('[data-view="code"]')
             assert not await page.is_visible("#file-confirm")
             assert not list(receiver.folder.rglob("*.nc"))
+            assert await page.input_value("#file-kind") == "real"
+            await page.select_option("#file-kind", "lifted")
             await page.click("#send-file")
             await page.wait_for_selector("#file-confirm[open]")
+            assert "-test.nc" in await page.inner_text("#file-summary")
+            assert "스핀들은 켜지 말고" in await page.inner_text("#file-message")
             prompt = await page.text_content("#file-message")
             original = await page.text_content("#slot-code")
             assert not list(receiver.folder.rglob("*.nc")) and "Z-" not in original
@@ -321,6 +334,7 @@ async def verify_transfer(page: Page) -> None:
             await page.click('#file-confirm [value="cancel"]')
             await page.wait_for_function("!document.getElementById('draft').disabled")
             assert len(list(receiver.folder.rglob("*.nc"))) == 1
+            assert len(asked) == 7  # G-code 탭에서 명시한 시험용과 가공용은 모델이 다시 선택하지 않습니다.
             await leave_dashboard(page)
 
 

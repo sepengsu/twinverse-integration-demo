@@ -96,7 +96,7 @@ function createMachiningView(request, alertUser, refresh) {
     $("send-file").disabled = !ready || !state.can_send || state.busy || state.practice || sent;
     $("send-file").textContent = sent ? "전송 요청함" : "UNIST에 보내기";
     $("file-note").textContent = !plan ? "슬롯 계획을 생성하면 이곳에서 파일을 확인할 수 있습니다." :
-      !plan.possible ? plan.message : !ready ? "현재 지시의 검토를 통과한 결과만 저장하고 보낼 수 있습니다." :
+      !plan.possible ? plan.message : !ready ? "현재 계획의 검토가 완료되어야 저장하고 보낼 수 있습니다." :
       state.practice ? "연습용 조건으로 생성한 계획은 UNIST에 보낼 수 없습니다." :
       plan.names[kind] + (state.has_unist && !state.can_send ? " · UNIST_TOKEN 설정 필요" : "");
   }
@@ -105,7 +105,7 @@ function createMachiningView(request, alertUser, refresh) {
     state = data;
     plan = next;
     if (changed) {
-      $("file-kind").value = "lifted";
+      $("file-kind").value = "real";
       showParams();
       display();
     }
@@ -180,11 +180,17 @@ function createMachiningView(request, alertUser, refresh) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href),1000);
   };
-  $("send-file").onclick = () => {
+  $("send-file").onclick = async () => {
     if (!state || state.busy || $("send-file").disabled) return;
-    $("draft").value = (lifted() ? "시험용" : "가공용") + " G-code를 UNIST에 보내 주세요.";
-    $("draft").dispatchEvent(new Event("input"));
-    $("composer").requestSubmit();
+    $("send-file").disabled = true;
+    try {
+      await request("/dashboard/api/work/" + state.id + "/offer", {
+        revision: state.revision, plan_id: plan.plan_id, kind: $("file-kind").value
+      });
+    } catch (error) {
+      alertUser(error.message);
+    }
+    await refresh();
   };
   return {view,mode,update};
 }

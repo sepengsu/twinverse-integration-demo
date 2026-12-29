@@ -58,7 +58,7 @@ class Workshop:
             "id": work.id, "revision": work.revision, "busy": work.busy,
             "lines": [self.so_far(line) for line in work.lines], "table": work.table,
             "plan_id": plan_id, "plan": None if plan_id == have else plan,
-            "reviewed": bool(plan_id and work.reviewed == plan_id and work.plan_revision == work.revision and not work.waiting), "offer": work.offer,
+            "reviewed": work.review_ready, "offer": work.offer,
             "practice": bool(work.cau and work.cau["from"] == PRACTICE),
             "model": work.llm.model if work.llm.ready else "",
             "has_cau": work.has_cau, "has_unist": work.has_unist, "can_send": work.has_unist and work.has_token,
@@ -121,15 +121,25 @@ class Workshop:
             return reply({"id": sid}, 202)
         if work.busy:
             return reply({"message": "이전 요청을 처리하고 있습니다."}, 409)
-        if action != "say":
+        if action not in ("say", "offer"):
             return reply({"message": "지원하지 않는 요청입니다."}, 400)
-        text = given.get("text")
-        if not isinstance(text, str) or len(text) > 2000 or not text.strip():
-            return reply({"message": "지시를 2,000자 이내로 입력하세요."}, 422)
         if type(given.get("revision")) is not int or given["revision"] != work.revision:
             return reply({"message": "진행 상태가 변경되었습니다. 대화를 다시 확인하세요."}, 409)
+        kind = None
+        if action == "offer":
+            # G-code 탭에서는 현재 보고 있는 계획과 파일 종류만 받습니다. 승인은 별도 confirm으로 받습니다.
+            kind = given.get("kind")
+            if set(given) != {"revision", "plan_id", "kind"} or kind not in ("real", "lifted"):
+                return reply({"message": "전송할 파일 종류를 확인하세요."}, 422)
+            if not work.plan or given["plan_id"] != work.plan["plan_id"]:
+                return reply({"message": "가공 계획이 변경되었습니다. 파일을 다시 확인하세요."}, 409)
+            text = ("가공용" if kind == "real" else "시험용") + " G-code를 UNIST에 보내 주세요."
+        else:
+            text = given.get("text")
+            if not isinstance(text, str) or len(text) > 2000 or not text.strip():
+                return reply({"message": "지시를 2,000자 이내로 입력하세요."}, 422)
         work.busy = True
-        task = asyncio.create_task(work.turn(text), name=sid)
+        task = asyncio.create_task(work.turn(text, file_kind=kind), name=sid)
         self.tasks[sid] = task
 
         def finished(done: asyncio.Task[None]) -> None:

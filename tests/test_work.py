@@ -12,7 +12,7 @@ from pathlib import Path
 import unittest
 from collections.abc import AsyncIterator
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 from pydantic import SecretStr
@@ -309,7 +309,7 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((job["tool_diameter_mm"], job["spindle_speed_rpm"], job["feed_rate_mm_min"], job["step_down_mm"]), (8, 9000, 480, 0.4))
         self.assertEqual({who[key] for key in ("tool_diameter_mm", "spindle_speed_rpm", "feed_rate_mm_min", "step_down_mm")}, {"중앙대"})
         self.assertNotIn("연습용", state["lines"][-1]["text"])
-        self.assertIn("공구 설정을 8 mm로", state["lines"][-1]["text"])
+        self.assertIn("UNIST에 꽂힌 공구가 8 mm인지 확인해 주세요", state["lines"][-1]["text"])
 
     def test_connector_uses_only_one_selected_row_and_checks_units(self):
         packet = {"request_id": "r", "global_task_id": "t"}
@@ -341,12 +341,14 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
         async with desk() as (work, _):
             long = await work.say("좌우로 슬롯 3개, 길이 120 mm, 깊이 1 mm. 묻지 말고 만들어 줘")
             self.assertFalse(long["plan"]["possible"])
-            self.assertIn("99 mm", long["lines"][-1]["text"])
+            self.assertIn("105 mm", long["lines"][-1]["text"])
             self.assertTrue(long["lines"][-1]["text"].endswith("진행할까요?"))
             agreed = await work.say("이 값으로 진행")
-            self.assertEqual((agreed["plan"]["possible"], agreed["plan"]["input"]["length_mm"]), (True, 99))
+            self.assertEqual((agreed["plan"]["possible"], agreed["plan"]["input"]["length_mm"]), (True, 105))
+            self.assertTrue(agreed["reviewed"])
             again = await work.say("길이 200")
             self.assertFalse(again["plan"]["possible"])
+            self.assertFalse(again["reviewed"])
             other = await work.say("그럼 90으로 해줘")
             self.assertEqual((other["plan"]["possible"], other["plan"]["input"]["length_mm"]), (True, 90))
             vague = await work.say("좀 더 예쁘게")
@@ -508,6 +510,7 @@ class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
         self.room = Desk(client)
         await self.room.create()
         work = next(iter(dashboard.workshop.sessions.values()))
+        self.work = work
         work.plan = {"plan_id": "sample", "possible": True, "names": {"real": "sample.nc", "lifted": "sample-test.nc"},
                      "gcode": "sample", "lifted_gcode": "trial", "input": {"tool_diameter_mm": 3, "spindle_speed_rpm": 4500},
                      "notes": ["바이스 상태 확인"]}
@@ -543,7 +546,7 @@ class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failure_shows_unist_reason_not_telemetry(self):
         self.reply = ("FAILED", "12번째 줄에서 현장 정지됐습니다.")
-        waiting = await self.room.say("UNIST에 보내 줘")
+        waiting = await self.room.say("시험용을 UNIST에 보내 줘")
         self.assertTrue(waiting["offer"]["lifted"])
         state = await self.room.click(True)
         self.assertEqual(self.sent[0].task["message"]["parts"][0]["text"], "스핀들은 켜지 말고, 첨부한 시험용 G-code를 그대로 돌려 주세요.")
@@ -569,13 +572,112 @@ class UnistMessageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent[-1].operation, "cancel")
         self.assertEqual(state["lines"][-2]["text"], self.reply[1])
 
+    def model(self, *answers):
+        self.work.config.llm.work_llm_enabled = True
+        self.work.llm.address = "http://test.invalid"
+        self.work.llm.key = "test-only"
+        self.work.llm.model = "mock"
+        mock = AsyncMock(side_effect=[{"role": "assistant", **a} if isinstance(a, dict) else a for a in answers])
+        self.enterContext(patch.object(self.work.llm, "ask", mock))
+        return mock
+
+    async def test_model_chooses_from_conversation_but_never_confirms(self):
+        ask = self.model({"content": "3 mm 엔드밀입니다."}, {"content": "UNIST에 보낼까요?"},
+                         use("send_to_unist"), use("send_to_unist", real=True))
+        for text in ("3 mm 엔드밀과 8 mm 엔드밀의 차이가 뭐야?", "그러면 다음 단계는?"):
+            state = await self.room.say(text)
+            self.assertTrue(state["reviewed"])
+            self.assertIsNone(state["offer"])
+        self.assertEqual(self.work.wishes, {})
+        waiting = await self.room.say("응, 방금 만든 걸로 진행해")
+        tools = ask.await_args.args[1]
+        self.assertIn("send_to_unist", [t["function"]["name"] for t in tools])
+        self.assertEqual(ask.await_count, 3)
+        self.assertEqual(waiting["offer"]["filename"], "sample.nc")
+        self.assertFalse(waiting["offer"]["lifted"])
+        self.assertFalse(self.sent)
+        final = await self.room.click(True)
+        self.assertEqual(final["dispatched"], ["real"])
+        self.assertEqual(len(self.sent), 1)
+        self.assertTrue(self.sent[0].signature)
+        self.assertEqual(self.sent[0].task["message"]["parts"][0]["text"], waiting["offer"]["message"])
+        duplicate = await self.room.say("아까 그거 한 번 더 보내 줘")
+        self.assertIn("이미 전송", duplicate["lines"][-1]["text"])
+        self.assertIsNone(duplicate["offer"])
+        self.assertEqual(len(self.sent), 1)
+
+    async def test_model_declines_recognizable_command_or_selects_trial(self):
+        self.model({"content": "파일을 먼저 확인할까요?"}, use("send_to_unist", real=False),
+                   use("send_to_unist", real=True), use("send_to_unist", real="false"),
+                   use("send_to_unist", real=True, yes=True), use("send_to_unist", real=True))
+        # 정규식으로 인식할 수 있는 문장이라도 모델의 실제 도구 호출만 확인 창을 엽니다.
+        self.assertIsNone((await self.room.say("UNIST에 보내 줘"))["offer"])
+        trial = await self.room.say("소재에 닿지 않게 공회전부터 부탁할게")
+        self.assertEqual(trial["offer"]["filename"], "sample-test.nc")
+        self.assertTrue((await self.room.click(False))["reviewed"])
+        for text in ("시험용으로 부탁해", "보내 줘", "전송해 줘", "UNIST에 보내지 마"):
+            self.assertIsNone((await self.room.say(text))["offer"])
+        self.assertFalse(self.sent)
+
+    async def test_changed_conditions_cannot_be_sent_even_if_model_insists(self):
+        self.model({"content": "시간을 설명하겠습니다."}, use("send_to_unist", real=True),
+                   use("judge", ok=True, seen="이전 결과"), {"content": "재계산이 필요합니다."},
+                   use("send_to_unist", real=True))
+        self.assertTrue((await self.room.say("가공 시간 알려 줘"))["reviewed"])
+        changed = await self.room.say("공구를 8 mm로 바꿔서 UNIST에 보내 줘")
+        self.assertFalse(changed["reviewed"])
+        self.assertIsNone(changed["offer"])
+        self.assertFalse((await self.room.say("그대로 검토해 줘"))["reviewed"])
+        self.assertIsNone((await self.room.say("UNIST에 보내 줘"))["offer"])
+        self.assertFalse(self.sent)
+
+    async def test_new_material_or_geometry_invalidates_review_before_model_reply(self):
+        changes = ("재질 SUS304로 변경해 줘", "슬롯 4개로 해 줄래?", "간격을 더 촘촘하게 해 줘", "깊이 0.5 mm로 바꿔 줘")
+        self.model(*[{"content": "조건을 다시 확인하겠습니다."} for _ in changes])
+        for text in changes:
+            with self.subTest(text=text):
+                self.work.reviewed = self.work.plan["plan_id"]
+                state = await self.room.say(text)
+                self.assertFalse(state["reviewed"])
+                self.assertIsNone(state["offer"])
+        self.assertFalse(self.sent)
+
+    async def test_parallel_send_calls_cannot_open_multiple_dialogs(self):
+        parallel = use("send_to_unist", real=True)
+        parallel["tool_calls"].append({**use("send_to_unist", real=False)["tool_calls"][0], "id": "trial"})
+        ask = self.model(parallel, {"content": "어느 파일을 보낼까요?"})
+        state = await self.room.say("UNIST 전송에 쓸 파일 두 개를 비교해줘")
+        self.assertTrue(state["reviewed"])
+        self.assertIsNone(state["offer"])
+        self.assertFalse(self.sent)
+        self.assertEqual([m["tool_call_id"] for m in ask.await_args.args[0] if m["role"] == "tool"],
+                         ["call-send_to_unist", "trial"])
+
+    async def test_file_tab_uses_current_selection_even_with_model_offline(self):
+        ask = self.model(agent.LlmError("offline"))
+        state = await self.room.say("UNIST에 보내 줘")
+        self.assertTrue(state["reviewed"])
+        self.assertIsNone(state["offer"])
+        path = self.room.path + "/offer"
+        selection = {"revision": state["revision"], "plan_id": state["plan_id"], "kind": "lifted"}
+        for bad, status in (({"revision": 0}, 409), ({"plan_id": "other"}, 409),
+                            ({"kind": "invalid"}, 422), ({"yes": True}, 422), ({"message": "다른 지시"}, 422)):
+            self.assertEqual((await self.room.client.post(path, json={**selection, **bad})).status_code, status)
+        self.assertEqual((await self.room.client.post(path, json=selection)).status_code, 202)
+        waiting = await self.room.settle()
+        self.assertEqual(waiting["offer"]["filename"], "sample-test.nc")
+        self.assertFalse(self.sent)
+        await self.room.click(False)
+        self.assertFalse(self.sent)
+        self.assertEqual(ask.await_count, 1)
+
 
 class SendTests(unittest.IsolatedAsyncioTestCase):
     def test_only_explicit_send_requests_select_a_file(self):
         for text in ("UNIST에 올리지 마", "가공용도 올리지 말아 줘", "UNIST에 올라갔어?", "UNIST 업로드?", "시험용과 가공용 차이가 뭐야?",
                      "공구를 8 mm로 바꿔서 올려 줘", "UNIST", "파일 등록 취소", "시험용과 가공용을 올려 줘"):
             self.assertIsNone(send_kind(text), text)
-        self.assertEqual(send_kind("UNIST에 올려 줘"), "lifted")
+        self.assertEqual(send_kind("UNIST에 올려 줘"), "real")
         self.assertEqual(send_kind("시험용부터 보내 주세요."), "lifted")
         self.assertEqual(send_kind("가공용도 올려 줘"), "real")
         self.assertEqual(send_kind("가공 용 파일을 UNIST에 올려 줘"), "real")
@@ -606,7 +708,7 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("장비는 실행하지 않았습니다", final["lines"][-1]["text"])
             file, = receiver.folder.rglob("*.nc")
             self.assertEqual(file.read_bytes(), waiting["plan"]["lifted_gcode"].encode())
-            self.assertIsNone((await room.say("UNIST에 보내 줘"))["offer"])
+            self.assertIsNone((await room.say("시험용을 UNIST에 보내 줘"))["offer"])
             snap = (await room.client.get("/dashboard/api/snapshot")).json()
             body, = [e["data"]["body"] for e in snap["events"] if e["kind"] == "kafka_request" and e["target"] == "unist_task"]
             self.assertEqual((body["capability"], body["signature"]), ("gcode_machining", "[redacted]"))
@@ -746,8 +848,8 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
     async def test_signed_transfer_on_real_broker(self):
         async with self.site(broker=os.environ["KAFKA_TEST_BOOTSTRAP"]) as (room, receiver):
             state = await room.say("UNIST에 보내 줘")
-            self.assertTrue(state["offer"]["lifted"])
+            self.assertFalse(state["offer"]["lifted"])
             final = await room.click(True)
             self.assertEqual(final["lines"][-1]["state"], "done", final["lines"][-1])
             file, = receiver.folder.rglob("*.nc")
-            self.assertEqual(file.read_bytes(), state["plan"]["lifted_gcode"].encode())
+            self.assertEqual(file.read_bytes(), state["plan"]["gcode"].encode())

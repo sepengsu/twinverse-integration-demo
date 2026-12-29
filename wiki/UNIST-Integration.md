@@ -1,8 +1,8 @@
 # AWS Kafka로 UNIST에 G-code 전송하기 및 Unity 연결하기
 
-메인 PC는 `jaewon-integration`을 사용합니다. **시험용 파일만 전송하려면 아래 5절**을 보세요. Unity 시연을 위한 UNIST PC는 별도의 Python 워커, 작업자 콘솔, TCP 클라이언트가 포함된 Unity 환경을 사용합니다. 아래 실행 명령은 [UNIST 워커가 있는 unist-gcode 버전](https://github.com/sepengsu/twinverse-integration-demo/tree/bc7ac4fde22fc6c9231e6dae0985e5b5ac177257/src/unist)을 기준으로 확인했습니다.
+메인 PC는 `integration`을 사용합니다. **G-code 파일 전송은 아래 5절**을 보세요. Unity 시연을 위한 UNIST PC는 별도의 Python 워커, 작업자 콘솔, TCP 클라이언트가 포함된 Unity 환경을 사용합니다. 아래 실행 명령은 [UNIST 워커가 있는 unist-gcode 버전](https://github.com/sepengsu/twinverse-integration-demo/tree/bc7ac4fde22fc6c9231e6dae0985e5b5ac177257/src/unist)을 기준으로 확인했습니다.
 
-[메인 PC 실행 안내](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/README.md) · [UNIST 워커 실행 안내](https://github.com/sepengsu/twinverse-integration-demo/blob/bc7ac4fde22fc6c9231e6dae0985e5b5ac177257/src/unist/README.md) · [중앙대 연동](https://github.com/sepengsu/twinverse-integration-demo/wiki/CAU-Integration)
+[메인 PC 실행 안내](../README.md) · [UNIST 워커 실행 안내](https://github.com/sepengsu/twinverse-integration-demo/blob/bc7ac4fde22fc6c9231e6dae0985e5b5ac177257/src/unist/README.md) · [중앙대 연동](https://github.com/sepengsu/twinverse-integration-demo/wiki/CAU-Integration)
 
 ## 1. 먼저 실행할 흐름 선택
 
@@ -12,13 +12,13 @@
 | 자율 작업실에서 슬롯 G-code 확인 | 메인 PC의 `SUPERVISOR_MODE=autonomous` | 대시보드에서 `.nc`를 검토·저장합니다. UNIST 워커를 자동 호출하지 않습니다. |
 | UNIST로 G-code 전송 | 자율 작업실에서 검토 후 사용자가 전송 확인 | `gcode_machining`으로 요청문과 서명된 .nc 파일을 보냅니다. 수신 예제는 파일만 저장합니다. |
 
-브라우저에 보이는 [갠트리 모델](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/src/ui/models/README.md)은 G-code를 로컬에서 재생합니다. 이 모델이 움직여도 원격 Unity의 연결 상태나 실행 결과를 알 수 없습니다.
+브라우저에 보이는 [갠트리 모델](../src/ui/models/README.md)은 G-code를 로컬에서 재생합니다. 이 모델이 움직여도 원격 Unity의 연결 상태나 실행 결과를 알 수 없습니다.
 
 ## 2. 네 PC 설정과 실행 순서
 
 ### 메인 PC
 
-`jaewon-integration` 저장소 루트에서 `.\demo.cmd setup`을 실행합니다. `site.env`에 공통 브로커를 지정하고 6단계 시연을 위해 아래 모드를 설정합니다. 이미 실행 중이라면 변경 후 Supervisor를 다시 시작합니다.
+`integration` 브랜치의 저장소 루트에서 `.\demo.cmd setup`을 실행합니다. `site.env`에 공통 브로커를 지정하고 6단계 시연을 위해 아래 모드를 설정합니다. 이미 실행 중이라면 변경 후 Supervisor를 다시 시작합니다.
 
 ```dotenv
 KAFKA_BOOTSTRAP_SERVERS=<공통 브로커 호스트>:<포트>
@@ -126,7 +126,7 @@ SUPERVISOR_MODE=scenario
 
 `status`는 완료 `completed`, 작업자 거절 `rejected_by_operator`, 중지 `stopped`, 실패 `failed`를 구분합니다. `operator_approved`와 `simulation_completed`를 따로 확인하세요. 이 시나리오의 `machine_motion`은 `none`입니다.
 
-요청을 생성하는 [Supervisor 코드](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/src/super_agent/supervisor/requests.py)와 [요청·결과 형식](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/src/agent_shared/task_contracts.py), [UNIST 수신 코드](https://github.com/sepengsu/twinverse-integration-demo/blob/bc7ac4fde22fc6c9231e6dae0985e5b5ac177257/src/unist/agent_adapter.py)를 함께 참고하세요.
+요청을 생성하는 [Supervisor 코드](../src/super_agent/supervisor/requests.py)와 [요청·결과 형식](../src/agent_shared/task_contracts.py), [UNIST 수신 코드](https://github.com/sepengsu/twinverse-integration-demo/blob/bc7ac4fde22fc6c9231e6dae0985e5b5ac177257/src/unist/agent_adapter.py)를 함께 참고하세요.
 
 ## 4. 현장 체크리스트와 문제 해결
 
@@ -138,11 +138,11 @@ SUPERVISOR_MODE=scenario
 
 ## 5. G-code 전송과 인증
 
-[UNIST 수신기 및 메시지 규격](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/unist/README.md) · [수신 전용 Python 파일](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/unist/receive.py)
+[UNIST 수신기 및 메시지 규격](../unist/README.md) · [수신 전용 Python 파일](../unist/receive.py)
 
-1. 메인 PC에서 `site.env`에 `SUPERVISOR_MODE=autonomous`, 공통 `KAFKA_BOOTSTRAP_SERVERS`, `UNIST_TOKEN`을 설정한 뒤 `.\demo.cmd aws main`을 실행합니다. 토큰은 양쪽 PC에서 동일해야 합니다. 실제 값은 별도로 전달하고 기록이나 Git에 올리지 마세요.
+1. 메인 PC에서 `site.env`에 `SUPERVISOR_MODE=autonomous`, 공통 `KAFKA_BOOTSTRAP_SERVERS`, `UNIST_TOKEN`을 설정한 뒤 `.\demo.cmd aws main`을 실행합니다. 대화 맥락에 따라 전송 여부를 판단하려면 `WORK_LLM_ENABLED=true`와 모델 API 키를 설정합니다. 전송 토큰은 양쪽 PC에서 동일해야 합니다. 실제 값은 별도로 전달하고 기록이나 Git에 올리지 마세요.
 2. UNIST PC에서는 브로커와 토큰을 같은 이름의 환경 변수로 설정합니다. Python 3.11 이상에서 `python -m pip install aiokafka` 후 `python receive.py`를 실행합니다. 기존 Unity 워커가 동일 토픽에서 실행 중이면 수신기를 따로 띄우지 마세요. 두 작업을 함께 처리하려면 기존 워커에서 기능별로 분기합니다.
-3. 검토한 파일을 **G-code → 시험용 → UNIST에 보내기**로 선택합니다. 대화에서는 “시험용을 UNIST에 보내 줘”라고 말합니다. 가공용 파일은 명시적으로 선택하세요. 확인창의 파일명과 요청문을 검토하고 5분 안에 승인해야 전송됩니다. AARB 설정은 필요 없습니다.
+3. 대화와 G-code 탭 모두 **가공용이 기본**입니다. 수신 시험에는 **G-code → 시험용 → UNIST에 보내기**를 선택하거나 “시험용을 UNIST에 보내 줘”라고 요청합니다. 확인창의 파일명과 요청문을 검토하고 5분 안에 승인해야 전송됩니다. AARB 설정은 필요 없습니다.
 4. Supervisor가 `request_id`, 요청문, 파일명, Base64 본문을 순서대로 줄바꿈 하나씩으로 연결하고 HMAC-SHA256으로 서명합니다. 토큰이 없으면 보내지 않고, 수신기는 서명 불일치나 처리한 요청을 거절합니다.
 5. `a2a.unist_task.request`로 요청을 보내고 `a2a.supervisor.reply`에서 첫 응답을 20초, 전체 작업을 최대 30분 기다립니다. 메인 채팅에서 수신 결과를 확인합니다. 전송 결과가 불확실하면 재요청하기 전에 UNIST 측 기록을 확인하세요.
 

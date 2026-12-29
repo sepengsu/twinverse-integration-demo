@@ -1,6 +1,6 @@
 """한국어 지시에서 슬롯 조건을 읽고, LLM 없이 다음에 할 일을 고릅니다.
 
-사용자가 직접 지정한 수치와 전송 의사는 모델 사용 여부와 관계없이 확인합니다.
+전송 요청을 찾는 규칙은 LLM을 끈 작업실에서만 사용합니다.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ PATTERNS = {
     "slot_count": (rf"(\d+|{'|'.join(COUNTS)})\s*(?:개|줄|군데)", r"슬롯\s*(?:수\s*)?(?:은|는|을|를)?\s*(\d+)"),
 }
 MATERIAL = re.compile(r"AL\s*-?\s*\d{4}(?:-T\d+)?|알루미늄(?:\s*\d{4})?|SUS\s*-?\s*\d{3}|스테인리스|티타늄|황동|구리|탄소강|강철|CFRP|탄소\s*섬유", re.I)
-# 직전 검토를 유지할 수 있는 단독 파일 전송 요청만 받습니다. 변경·취소·조회는 제외합니다.
+# 모델 없이 실행할 때의 단독 전송 요청입니다.
 SEND = re.compile(
     r"(?:(?:네|예|좋아(?:요)?|그래|그럼|오케이|ok|응)[.,!]*)*"
     r"(?:(?:이제|바로|먼저|지금|방금|그대로|마지막|이|그|현재|검토한|만든)|"
@@ -81,6 +81,36 @@ def send_kind(text: str) -> str | None:
     return "real"
 
 
+def transfer_conflict(text: str, real: bool) -> str | None:
+    """전송 의도는 모델이 판단하되 명시적 취소나 파일 선택과 모순되는 제안은 거부합니다."""
+    compact = re.sub(r"\s+", "", text)
+    if re.search(r"취소|보류|중지|(?:보내|올리|넘기|(?:전송|업로드|등록)하)지(?:마|말|않)|^아니[요오]?[.!]*$", compact):
+        return "UNIST에 전송하지 않았습니다."
+    compact = re.sub(r"(?:가공용|시험용|테스트용)(?:은|을|이)?(?:말고|대신|아니라|제외하고)", "", compact)
+    trial = bool(re.search(r"시험용|테스트용|공회전|깎지않|깎지말|드라이런|dryrun", compact, re.I))
+    if (real and trial) or (not real and "가공용" in compact):
+        return "선택한 파일과 요청이 일치하지 않습니다. 가공용과 시험용 중 하나를 지정해 주세요."
+    return None
+
+
+def is_plan_question(text: str) -> bool:
+    """기존 결과를 설명하거나 비교할 때 언급한 값은 조건 변경으로 적용하지 않습니다."""
+    if re.search(r"바꾸|바꿔|수정|변경|늘려|줄여|옮겨|다시\s*(?:만들|계산)", text):
+        return False
+    if re.search(r"왜|얼마|몇\s*(?:개|분|초)|설명|비교|차이|알려\s*줘", text):
+        return True
+    return text.endswith(("?", "？")) and not re.search(r"(?:해|만들어|파)\s*(?:주|줄|줘)|부탁", text)
+
+
+def changes_layout(text: str, wishes: dict[str, Any]) -> bool:
+    """수치 없이 위치·배치 등을 바꾸는 요청도 기존 계획으로 전송하지 않습니다."""
+    if re.search(r"더\s*(?:깊게|얕게|길게|짧게|촘촘|넓게|좁게)|(?:mm|개|rpm).*말고.*\d", text, re.I):
+        return True
+    return not wishes and bool(re.search(
+        r"(?:공구|재질|재료|소재|슬롯|홈|깊이|방향|배치|간격|위치|폭|길이|회전수|이송|조건|경로|mm|개로)"
+        r".*(?:바꿔|(?:변경|수정)(?!\s*없)|늘려|줄여|옮겨)", text, re.I))
+
+
 def read_wishes(text: str, *, reply_to: str = "") -> dict[str, Any]:
     """"6 mm 엔드밀로 슬롯 세 개, 깊이 1 mm" → {"tool_diameter_mm": 6, "slot_count": 3, "depth_mm": 1}"""
     # 가공물 자체의 치수를 묻고 답한 경우 기존 슬롯 형상을 유지합니다.
@@ -114,7 +144,7 @@ def layout_reply(text: str, offered: dict[str, Any]) -> dict[str, Any]:
     if key not in {"slot_count", "slot_width_mm", "depth_mm", "length_mm", "pitch_mm", "center_x_mm", "center_y_mm"}:
         return {}
     unit = r"개?" if key == "slot_count" else MM
-    if number := re.fullmatch(rf"{N}\s*{unit}\s*(?:으로|로)?[.!]?", text, re.I):
+    if number := re.fullmatch(rf"(?:그럼\s*)?{N}\s*{unit}\s*(?:으로|로)?(?:\s*해\s*(?:줘|주세요))?[.!]?", text, re.I):
         value = float(number[1].replace(",", ""))
     elif not re.fullmatch(r"(?:네|넵|예|응|어|그래|좋아(?:요)?|ㅇㅇ|ㅇㅋ|오케이|ok|yes|그렇게|이 값으로|그대로)(?:\s*(?:진행|해|진행해)(?:\s*줘|\s*주세요)?)?[.!\s]*", text, re.I):
         return {}
@@ -124,6 +154,8 @@ def layout_reply(text: str, offered: dict[str, Any]) -> dict[str, Any]:
 def next_step(work: Work, text: str) -> tuple[str, dict[str, Any]] | str:
     """다음에 부를 도구와 입력, 또는 사용자에게 할 말."""
     asked, made = work.done.get("ask_cau"), work.done.get("make_gcode")
+    if not work.done and work.review_ready and "중앙대" not in text:
+        return "검토한 G-code를 유지했습니다. 조건을 변경하려면 바꿀 값을 숫자로 알려 주세요."
     if not work.done and work.plan and not work.confirming and not read_wishes(text) and not MATERIAL.search(text) and "중앙대" not in text:
         return "바꿀 값을 숫자로 알려 주세요. 예: 슬롯 5개, 깊이 0.5 mm, 간격 15 mm"
     # 모델을 명시적으로 끈 작업실에서만 슬롯 계획에 부족한 조건을 요청합니다.
