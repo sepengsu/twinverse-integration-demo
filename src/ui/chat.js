@@ -21,7 +21,7 @@ function chatReplies(row, turn) {
     return [{
       agent: row.request.agent_id, at: waiting ? null : row.updated_at,
       status: row.status === "canceled" ? "canceled" : turn.status,
-      text: turn.answer || phaseText[progress?.data?.phase] || "응답을 기다리고 있습니다.",
+      text: turn.answer || phaseText[progress?.data?.phase] || (waiting ? "" : "응답 내용이 없습니다."),
       metrics: turn.metrics,
     }];
   }
@@ -80,14 +80,18 @@ function chatReply({agent, at, status, text, metrics, by}) {
   if (at) byline.append(chatTime(at));
   const bubble = chatElement("div", by === "LLM" ? "chat-bubble by-llm" : "chat-bubble");
   bubble.title = {LLM:"LLM이 쓴 말입니다.", 규칙:"프로그램이 정해진 문장으로 알립니다.", 계산:"프로그램이 계산 결과로 만든 문장입니다."}[by] || "";
-  bubble.append(document.createTextNode(text));
-  if (status === "working") {
+  // 빈 대기 말풍선에만 점을 표시합니다. 진행 문구나 답이 도착하면 즉시 교체합니다.
+  const waiting = status === "working";
+  if (waiting && !text?.trim() && !metrics?.length) {
     const wait = chatElement("span", "chat-wait");
     wait.append(...Array.from({length:3}, () => document.createElement("i")));
     wait.setAttribute("role", "status");
     wait.ariaLabel = wait.title = chatName(agent) + " 응답 대기 중";
     bubble.append(wait);
-  } else if (status !== "completed") {
+  } else {
+    bubble.textContent = text || "";
+  }
+  if (!waiting && status !== "completed") {
     reply.classList.add("chat-error");
     byline.append(chatElement("strong", "", statusLabel[status] || "확인 필요"));
   }

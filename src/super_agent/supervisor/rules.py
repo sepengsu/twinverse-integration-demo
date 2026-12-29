@@ -42,8 +42,28 @@ SEND = re.compile(
     re.I,
 )
 
-# 아무도 정하지 않았을 때 씁니다. 답할 때 임의로 정했다고 알립니다.
-DEFAULTS = {"slot_count": 3, "depth_mm": 1.0}
+DEFAULT_DEPTH = 0.1
+REQUIRED_CONDITIONS = {"spindle_speed_rpm", "feed_rate_mm_min", "tool_diameter_mm"}
+DELEGATE_SHAPE = re.compile(r"알아서|맡길게|맡깁니다|맡겨|자율적으로|적당히|정해\s*줘|상관\s*없")
+SKIP_CONFIRM = re.compile(r"(?:묻지|물어보지|되묻지)\s*말고|확인\s*(?:없이|생략)|(?:전부|모두|다)\s*알아서")
+DECLINE = re.compile(r"아니|싫|보류|취소|중지|거절|하지\s*마|말아\s*줘|안\s*(?:돼|되|해|할)")
+ACCEPT = re.compile(
+    r"^(?:네(?!\s*(?:개|줄|군데))|넵|예|응|그래|좋아(?:요)?|좋습니다|ㅇㅇ|ㅇㅋ|오케이|ok|yes|동의|승인|진행|맞아|그렇게|그대로)"
+    r"(?=$|[\s,.!~]|해|할|하|합|입니다)|(?:그|이|해당|추천|권장)\s*(?:조건|값)(?:으로|로|대로|$)", re.I,
+)
+
+
+def accepts_conditions(text: str, answer: str, question: str) -> bool:
+    """직전 추천에 대한 동의나 후보 선택만 인정합니다. '네 개'는 개수입니다."""
+    if DECLINE.search(text) or re.search(r"말고|[?？]|왜|설명|다른 조건", text):
+        return False
+    choices = re.sub(r"\s+", "", answer + " " + question)
+    reply = re.sub(r"\s+", "", text)
+    if ("생산성" in choices and "품질" in choices) or "중어느" in choices or "중에서" in choices:
+        labels = ("생산성", "품질", "정밀도", "경제성")
+        selected = [word for word in labels if word in choices and word in reply]
+        return len(selected) == 1 or bool(re.match(r"^(?:[1-9]번|[1-9]안|첫번째|두번째|세번째|[ABC]안)", reply, re.I))
+    return bool(ACCEPT.search(text))
 
 
 def send_kind(text: str) -> str | None:
@@ -68,7 +88,7 @@ def read_wishes(text: str) -> dict[str, Any]:
     if "slot_count" in found:
         found["slot_count"] = int(found["slot_count"])
     # "구멍 앞뒤로 하나씩"은 홈의 방향이 아니라 놓을 자리입니다.
-    if way := re.search(r"(?<!구멍 )(?:(가로|좌우|옆으로)|(세로|앞뒤))(?!\S*\s+(?:\S+\s+)?\S*씩)", text):
+    if way := re.search(r"(?<!구멍 )(?:(가로|좌우|옆으로|y\s*(?:축|방향))|(세로|앞뒤|x\s*(?:축|방향)))(?!\S*\s+(?:\S+\s+)?\S*씩)", text, re.I):
         found["direction"] = "y" if way.group(1) else "x"
     return found
 
@@ -76,24 +96,24 @@ def read_wishes(text: str) -> dict[str, Any]:
 def next_step(work: Work, text: str) -> tuple[str, dict[str, Any]] | str:
     """다음에 부를 도구와 입력, 또는 사용자에게 할 말."""
     asked, made = work.done.get("ask_cau"), work.done.get("make_gcode")
-    if not work.done and work.plan and not read_wishes(text) and not MATERIAL.search(text) and "중앙대" not in text:
+    if not work.done and work.plan and not work.confirming and not read_wishes(text) and not MATERIAL.search(text) and "중앙대" not in text:
         offered, number = work.plan["suggestion"], re.search(N, text)
         if offered and (number or YES.match(text)):
             # "네"나 "90으로"는 방금 물어본 값에 대한 답입니다.
             work.wishes.update({key: float(number.group(1).replace(",", "")) for key in offered} if number else offered)
         else:
             return "바꿀 값을 숫자로 알려 주세요. 예: 슬롯 5개, 깊이 0.5 mm, 간격 15 mm"
-    if work.has_cau and asked is None and (work.cau is None or "중앙대" in text or MATERIAL.search(text)):
+    explicit = REQUIRED_CONDITIONS <= work.wishes.keys()
+    ask_again = "중앙대" in text and (not work.confirming or "다시" in text)
+    if work.has_cau and asked is None and (ask_again or not explicit and (work.cau is None or MATERIAL.search(text))):
         material = MATERIAL.search(text)
         return "ask_cau", {"question": text, "material": material.group() if material else None}
     if asked and "error" in asked:
         return f"중앙대 조건을 받지 못했습니다. {asked['error']}"
     if made is None:
-        if work.cau and "answer" in work.cau:
-            required = {"spindle_speed_rpm", "feed_rate_mm_min", "tool_diameter_mm"}
-            if not required <= work.cau["values"].keys() | work.wishes.keys():
-                return "중앙대의 글에서 조건을 확정하지 못했습니다. 회전수, 이송속도, 엔드밀 지름을 숫자로 알려 주세요."
-        return "make_gcode", {**DEFAULTS, **work.wishes}
+        if work.cau and "answer" in work.cau and not REQUIRED_CONDITIONS <= work.cau["values"].keys() | work.wishes.keys():
+            return "중앙대의 글에서 조건을 확정하지 못했습니다. 회전수, 이송속도, 엔드밀 지름을 숫자로 알려 주세요."
+        return "make_gcode", dict(work.wishes)
     if "error" in made:
         return f"G-code를 만들지 못했습니다. {made['error']}"
     if made["possible"]:
@@ -103,4 +123,4 @@ def next_step(work: Work, text: str) -> tuple[str, dict[str, Any]] | str:
         return f"{made['message']}. 조건을 줄여 주세요."
     if any(key in work.wishes for key in fix):
         return f"{made['message']}. 이 값으로 진행할까요?"
-    return "make_gcode", {**DEFAULTS, **work.wishes, **fix}
+    return "make_gcode", {**work.wishes, **fix}

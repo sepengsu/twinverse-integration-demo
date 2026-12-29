@@ -23,6 +23,12 @@ async def send(page: Page, text: str) -> None:
     await page.click("#send")
 
 
+async def leave_dashboard(page: Page) -> None:
+    # 다음 테스트 서버로 넘어가기 전에 이벤트 스트림과 진행 중인 조회 연결을 정리합니다.
+    await page.evaluate("() => stream?.close()")
+    await page.goto("about:blank", wait_until="networkidle")
+
+
 async def verify_remote_view(page: Page, screenshots: Path | None = None) -> None:
     async with mixed_site(supervisor_mode="scenario") as client:
         url = str(client.base_url).rstrip("/")
@@ -79,7 +85,7 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         assert (await page.input_value("#run-select")).endswith("-2")
         await page.goto(url + "/dashboard/work?mode=autonomous")
         await page.wait_for_selector("#finished")
-        await page.goto("about:blank")
+        await leave_dashboard(page)
 
     async with mixed_site() as client:
         url = str(client.base_url).rstrip("/")
@@ -99,7 +105,21 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
             })).observe(document.getElementById('links'), {attributes:true,subtree:true,attributeFilter:['data-direction']});
         }""")
         await page.wait_for_selector('#workspace-nav')
+        assert await page.locator("#examples button").all_text_contents() == [
+            "판재에 깊이 0.1 mm로 슬롯을 만들고 싶어요", "2 mm 엔드밀로 깊이 0.1 mm 슬롯 4개 만들어 줘"]
+        # 진행 문구가 있는 동안에도 상태는 working입니다. 비어 있을 때만 대기 점이 보입니다.
+        assert await page.evaluate("""() => {
+            const reply = (text, status="working") => chatReply({agent:"unist_task", status, text});
+            const blank = reply(""), progress = reply("파일을 받았습니다."), done = reply("확인했습니다.", "completed");
+            return blank.querySelectorAll(".chat-wait i").length === 3 &&
+                [progress, done].every(r => !r.querySelector(".chat-wait") && !r.classList.contains("chat-error")) &&
+                progress.querySelector(".chat-bubble").textContent === "파일을 받았습니다.";
+        }""")
         await send(page, "6 mm 엔드밀로 슬롯 3개, 깊이 1 mm")
+        await page.wait_for_function("!document.getElementById('draft').disabled && document.getElementById('messages').textContent.includes('가공 경로')")
+        assert not await page.is_visible("#player")
+        assert not await page.locator("#messages .chat-wait").count()
+        await send(page, "네, 좌우로 해 주세요")
         await page.wait_for_selector("#player")
         await page.wait_for_function("document.getElementById('review-state').innerText.includes('검토 완료')")
         assert await page.is_visible("#mill-host canvas")
@@ -153,7 +173,7 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         assert await page.get_attribute("#follow-live", "aria-pressed") == "false"
         await page.click('[data-chat="history"]')
         await page.wait_for_selector("#chat-log .chat-entry:nth-child(3)")
-        assert await page.locator("#chat-log .chat-user:visible").count() == 2
+        assert await page.locator("#chat-log .chat-user:visible").count() == 3
         await page.click("#chat-resume")
         await page.goto(url + "/dashboard/work")
         await page.wait_for_function("document.getElementById('mill-heading').textContent.includes('슬롯 2개')")
@@ -174,20 +194,35 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         await page.wait_for_selector("#welcome")
         assert await page.is_visible("#workspace-nav")
         assert not await page.is_visible("#error-banner")
-        await page.goto("about:blank")
+        await leave_dashboard(page)
 
 
 async def verify_transfer(page: Page) -> None:
     def answer(**kwargs):
         return {"answer": "조건 확정", "result": CAU}
 
+    finish = asyncio.Event()
+
+    async def wait_for_progress(message, file):
+        await asyncio.wait_for(finish.wait(), timeout=20)
+        return f"{file.name}을 저장했습니다. 장비는 실행하지 않았습니다."
+
     with tempfile.TemporaryDirectory() as tmp:
-        receiver = Receiver("ui-test", Path(tmp))
+        receiver = Receiver("ui-test", Path(tmp), work=wait_for_progress)
         async with mixed_site(cau_ask=answer, receiver=receiver, token="ui-test") as client:
             await page.goto(str(client.base_url).rstrip("/") + "/dashboard")
             await page.wait_for_selector("#workspace-nav")
-            await send(page, "슬롯 2개, 깊이 1 mm")
+            await page.locator("#examples button").first.click()
+            await page.click("#send")
+            await page.wait_for_function("!document.getElementById('draft').disabled && document.getElementById('messages').textContent.includes('가공 경로')")
+            assert "몇 개" in await page.inner_text("#messages")
+            assert not await page.locator("#messages .chat-wait").count()
+            assert not await page.is_visible("#player")
+            await send(page, "네, 슬롯 2개 좌우로")
             await page.wait_for_function("document.getElementById('review-state').innerText === '검토 완료'")
+            assert "0.1 mm" in await page.inner_text("#mill-heading")
+            assert not await page.locator("#messages .chat-wait").count()
+
             await send(page, "UNIST에 보내 줘")
             await page.wait_for_selector("#file-confirm[open]")
             assert "-test.nc" in await page.inner_text("#file-summary")
@@ -205,7 +240,12 @@ async def verify_transfer(page: Page) -> None:
             original = await page.text_content("#slot-code")
             assert not list(receiver.folder.rglob("*.nc")) and "Z-" not in original
             await page.click('#file-confirm [value="yes"]')
+            progress = page.locator("#messages .chat-bubble").filter(has_text="작업 요청과 파일을 받았습니다.")
+            await progress.wait_for(timeout=15000)
+            assert not await progress.locator(".chat-wait").count()
+            finish.set()
             await page.wait_for_function("document.getElementById('messages').textContent.includes('장비는 실행하지 않았습니다')")
+            assert not await page.locator("#messages .chat-wait").count()
             file, = receiver.folder.rglob("*.nc")
             assert file.read_bytes() == original.encode()
             assert await page.is_disabled("#send-file")
@@ -217,7 +257,7 @@ async def verify_transfer(page: Page) -> None:
             await page.click('#file-confirm [value="cancel"]')
             await page.wait_for_function("!document.getElementById('draft').disabled")
             assert len(list(receiver.folder.rglob("*.nc"))) == 1
-            await page.goto("about:blank")
+            await leave_dashboard(page)
 
 
 async def verify_local_view(page: Page) -> None:
@@ -241,7 +281,7 @@ async def verify_local_view(page: Page) -> None:
         assert await page.is_enabled("#agent-skku_robot")
         assert await page.is_visible("#agent-skku_robot")
         assert not await page.is_visible("#error-banner")
-        await page.goto("about:blank")
+        await leave_dashboard(page)
 
 
 async def main(screenshots: Path | None = None) -> None:
