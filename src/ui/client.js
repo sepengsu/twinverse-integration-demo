@@ -111,9 +111,8 @@ function marker(text, id) {
   b.onclick = () => showTrace(id);
   return b;
 }
-function userText(text, to) {
+function userText(text) {
   const node = element("div", "chat-user");
-  if (to) node.append(element("span", "chat-to", chatName(to)));
   node.append(element("p", "chat-bubble", text));
   return node;
 }
@@ -132,29 +131,30 @@ function showTurn(turn) {
   return group;
 }
 function workLine(line) {
-  if (line.who === "user") return userText(line.text, line.to);
+  if (line.who === "user") return userText(line.text);
   if (line.who === "note") return element("p","work-note",line.text);
   if (line.title === "검토" && line.order) {
     // LLM이 남긴 검토 기록은 누구에게 하는 말이 아니므로 말풍선으로 보이지 않습니다.
-    const good = line.state === "done", check = element("p", "work-line between work-check" + (good ? "" : " again"),
+    const good = line.state === "done", check = element("p", "work-check" + (good ? "" : " again"),
       good ? "✓ " + (line.picture ? "3D 그림과 수치로" : "수치로") + " 결과를 확인했습니다" : "↻ 결과가 지시와 달라 다시 맡깁니다");
     check.title = line.text;
     return check;
   }
   const who = line.agent || "supervisor";
-  const to = who === "supervisor" ? line.to : line.needs_input ? null : "supervisor";
-  const node = element("div", to ? "work-line between" : "work-line");
+  const node = element("div", who === "supervisor" ? "work-line" : "work-line from-agency");
   const completed = {cau_process:"가공 조건을 확인했어요.", skku_robot:"슬롯 경로와 G-code를 생성했어요."};
   const caption = line.state === "working" ? "" : line.state === "failed" ? "요청 실패" :
     line.state === "refused" ? "조건 확인 필요" : line.title === "검토" ? "검토 완료" : completed[who] || "완료";
   const metrics = (line.values || []).map(([k,v]) => k+" "+v);
   if (line.title === "검토" && line.state === "done" && line.text && !line.order) metrics.unshift("검토 완료");
   const status = line.state === "working" ? "working" : ["failed","refused"].includes(line.state) ? "failed" : "completed";
-  const reply = chatReply({agent:who, status, text:line.text || caption, metrics, to, by:who === "supervisor" && line.by});
+  const reply = chatReply({agent:who, status, text:line.text || caption, metrics, by:who === "supervisor" && line.by});
   if (line.task_id) {
-    const action = marker("통신 기록", line.task_id);
-    action.title = line.title + " · " + line.via + " 통신 기록 보기";
-    reply.querySelector(".chat-byline").append(action);
+    const trace = marker("", line.task_id);
+    trace.classList.add("chat-trace");
+    trace.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7h13l-3-3M17 13H4l3 3"/></svg>';
+    trace.title = trace.ariaLabel = line.title + " · " + line.via + " 통신 기록 보기";
+    reply.append(trace);
   }
   node.append(reply);
   return node;
@@ -170,7 +170,24 @@ function workMessages(rows) {
       messages[messages.length - 1] = {...check, text:line.text};
     } else messages.push(line);
   }
-  return messages.map(workLine);
+  // Supervisor와 한 기관이 주고받은 말은 이어지는 동안 카드 하나에 모읍니다. 사용자에게 하는 말은 카드 밖에 둡니다.
+  const nodes = [];
+  let partner, card;
+  messages.forEach((line, i) => {
+    const node = workLine(line);
+    node.dataset.row = i;
+    const other = line.title === "검토" && line.order ? partner : line.who === "supervisor" ? line.to :
+      line.agent !== "supervisor" && !line.needs_input && line.agent;
+    if (other && other !== partner) {
+      card = element("section", "talk");
+      card.ariaLabel = "Supervisor와 " + chatName(other) + "의 대화";
+      nodes.push(card);
+    }
+    partner = other;
+    if (other) card.append(node);
+    else nodes.push(node);
+  });
+  return nodes;
 }
 function messages(rows) {
   const signature = JSON.stringify(rows);
@@ -180,7 +197,10 @@ function messages(rows) {
   const box = $("conversation"), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 45;
   $("messages").replaceChildren(...(auto() ? workMessages(rows) : rows.map(showTurn)));
   // 새로 온 말과, 기다리던 답으로 바뀐 말풍선만 떠오르게 합니다.
-  if (auto()) [...$("messages").children].forEach((node, i) => node.classList.toggle("fresh", !before[i] || before[i].state === "working" && rows[i]?.state !== "working"));
+  for (const node of $("messages").querySelectorAll("[data-row]")) {
+    const i = node.dataset.row;
+    node.classList.toggle("fresh", !before[i] || before[i].state === "working" && rows[i]?.state !== "working");
+  }
   $("welcome").hidden = rows.length > 0;
   if (atEnd || rows.length < 3) box.scrollTop = box.scrollHeight;
 }
@@ -224,7 +244,9 @@ function render(data) {
     const b = element("button","",text); b.type = "button"; b.onclick = () => fill(text); return b;
   }));
   const rows = data.lines || data.turns;
-  draft.placeholder = rows.at(-1)?.needs_input ? "중앙대 질문에 답해 주세요" : isWork ? "메시지를 입력하세요" : prompts[data.completed] || "";
+  const last = rows.at(-1);
+  draft.placeholder = last?.needs_input ? (last.who === "supervisor" ? "Supervisor 질문에 답해 주세요" : "중앙대 질문에 답해 주세요") :
+    isWork ? "메시지를 입력하세요" : prompts[data.completed] || "";
   $("helper").textContent = (isWork && data.model ? "대화와 3D 그림이 " + data.model + " 모델에 전송됩니다. " : "") +
     (!Recognition ? "이 브라우저에서는 텍스트로 입력하세요." : stage?.agent === "unist_task" ? "작업자 승인 후 Unity에서만 실행합니다." : privacy);
   // Supervisor가 생각하는 동안에는 Supervisor의 말풍선에서 기다립니다.

@@ -180,10 +180,14 @@ def validate_cau_report(plan: ProcessPlanArtifact, request: WorkflowRequest, sit
             raise TransformationInputError("합성 조건은 지정된 트윈의 시뮬레이션에만 사용할 수 있습니다.")
 
 
-def machining_conditions(plan: ProcessPlanArtifact, limits: UnistLimits) -> MachiningConditions:
+def machining_conditions(plan: ProcessPlanArtifact, limits: UnistLimits,
+                         text_values: dict[str, float] | None = None) -> MachiningConditions:
     """공정계획에서 스핀들과 이송속도를 찾고 UNIST 상한을 넘는 값만 낮춥니다. 낮춘 내역은 남깁니다."""
-    for operation in plan.operations:
-        spindle, feed = (_positive(operation.parameters.get(key)) for key in ("spindle_speed_rpm", "feed_rate_mm_min"))
+    rows = [operation.parameters for operation in plan.operations]
+    if not rows and text_values:
+        rows = [{**text_values, "source": "중앙대 원문 · Supervisor LLM"}]
+    for row in rows:
+        spindle, feed = (_positive(row.get(key)) for key in ("spindle_speed_rpm", "feed_rate_mm_min"))
         if spindle is None or feed is None:
             continue
         adjustments = []
@@ -191,7 +195,7 @@ def machining_conditions(plan: ProcessPlanArtifact, limits: UnistLimits) -> Mach
             adjustments.append(f"이송속도 {feed:g} → {limits.max_feed_mm_min:g} mm/min (UNIST 상한)")
         if spindle > limits.max_spindle_rpm:
             adjustments.append(f"스핀들 {spindle:g} → {limits.max_spindle_rpm:g} rpm (UNIST 상한)")
-        source = operation.parameters.get("source")
+        source = row.get("source")
         return MachiningConditions(
             global_task_id=plan.global_task_id, plan_id=plan.plan_id,
             source=source if isinstance(source, str) and source else "중앙대 Agent",

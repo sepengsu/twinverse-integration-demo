@@ -25,6 +25,7 @@ from super_agent.supervisor.a2a_client import A2AAgentClient
 from super_agent.supervisor.kafka_a2a_client import KafkaA2AClient, KafkaRequestReply
 from super_agent.supervisor.registry import AgentEndpoint, CapabilityRegistry
 from super_agent.supervisor.executor import SupervisorA2AExecutor, SupervisorWorkflowExecutor
+from super_agent.supervisor.llm import Llm
 from super_agent.supervisor.requests import ProcessPlanToRobotTaskTransformer
 from super_agent.supervisor.dashboard import Dashboard, validation_details
 from super_agent.supervisor.telemetry import TraceStore, WorkflowAlreadyExists
@@ -113,6 +114,7 @@ def create_supervisor_app(
             a2a_client_factory=client_for,
             trace_store=TraceStore(record_dir=project_path(config.supervisor.record_dir) if config.supervisor.record_dir else None),
             site=config.unist,
+            llm=Llm(config.llm),
         )
 
     kafka_events = KafkaEventBridge(config.kafka_events)
@@ -177,6 +179,8 @@ def create_supervisor_app(
             yield
         finally:
             await dashboard.close()
+            if workflow_executor.llm and workflow_executor.llm.client:
+                await workflow_executor.llm.client.aclose()
             if hub is not None:
                 await hub.link.close()
             await kafka_events.close()

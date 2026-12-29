@@ -66,24 +66,20 @@ function chatTime(value) {
 
 const chatName = id => ({cau_process:"중앙대학교", skku_robot:"성균관대학교"})[id] || agentName(id);
 
-/** 말풍선 하나. to는 말을 듣는 쪽, by는 Supervisor의 말을 누가 썼는지입니다. */
-function chatReply({agent, at, status, text, metrics, to, by}) {
+/** 말풍선 하나. by는 Supervisor의 말을 누가 썼는지이고, LLM이 쓴 말에는 모서리에 작은 표시가 붙습니다. */
+function chatReply({agent, at, status, text, metrics, by}) {
   const reply = chatElement("div", "chat-reply");
   const avatar = chatElement("img", "chat-avatar");
   avatar.src = ($("agent-" + agent) || $("agent-supervisor")).querySelector("img").src;
   avatar.dataset.role = agent;
   avatar.alt = "";
+  avatar.title = chatName(agent);
   const body = chatElement("div", "chat-content");
   const byline = chatElement("div", "chat-byline");
   byline.append(chatElement("strong", "", chatName(agent)));
-  if (to) byline.append(chatElement("span", "chat-to", chatName(to)));
-  if (by) {
-    const mark = chatElement("span", "chat-by", by === "LLM" ? "✦" : "자동 안내");
-    mark.title = by === "LLM" ? "LLM이 쓴 말입니다." : "LLM이 아니라 프로그램이 정해진 문장으로 알립니다.";
-    byline.append(mark);
-  }
   if (at) byline.append(chatTime(at));
-  const bubble = chatElement("div", "chat-bubble");
+  const bubble = chatElement("div", by === "LLM" ? "chat-bubble by-llm" : "chat-bubble");
+  if (by) bubble.title = by === "LLM" ? "LLM이 쓴 말입니다." : "프로그램이 정해진 문장으로 알립니다.";
   if (status === "working") {
     const wait = chatElement("span", "chat-wait");
     wait.append(...Array.from({length:3}, () => document.createElement("i")));

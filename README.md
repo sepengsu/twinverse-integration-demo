@@ -1,6 +1,6 @@
 # Twinverse 통합 데모
 
-`seongbin-integration`은 `jaewon-integration`에 UNIST에서 실제로 깎은 방식의 G-code와, 그 G-code를 UNIST 시스템에 올리는 마지막 단계를 더한 브랜치입니다. **메인 PC에서 Supervisor와 SKKU**를 실행합니다. 중앙대와 UNIST의 에이전트는 각 기관 PC에서 실행하며, 이 브랜치에는 두 기관의 서버가 포함되어 있지 않습니다.
+`unist-gcode`는 `jaewon-integration`에 UNIST에서 실제로 깎은 방식의 G-code와, 그 G-code를 UNIST 시스템에 올리는 마지막 단계를 더한 브랜치입니다. **메인 PC에서 Supervisor와 SKKU**를 실행합니다. 중앙대와 UNIST의 에이전트는 각 기관 PC에서 실행하며, 이 브랜치에는 두 기관의 서버가 포함되어 있지 않습니다.
 
 | 담당 | 통신과 역할 | 안내 |
 | --- | --- | --- |
@@ -17,7 +17,7 @@
 ### 구현 완료
 
 - [x] **대화** — 텍스트·음성 입력, 채팅 이력, 통신 중인 에이전트 강조, 프로젝트에 저장한 [Supervisor 및 기관 아이콘](src/ui/icon/README.md).
-- [x] **중앙대** — `answer`와 `result` 수신, 추가 질문 시 같은 `thread_id` 유지 및 SKKU 호출 보류.
+- [x] **중앙대** — 기존 구조화 응답과 일반 문자열을 지원합니다. 메인 Supervisor LLM이 원문과 대화를 읽고, 모호한 조건을 확인하는 동안 SKKU 호출을 보류합니다.
 - [x] **SKKU** — 공정조건과 `step_down_mm`을 반영한 슬롯 경로 생성, 시험용·가공용 G-code 분리.
 - [x] **3D 미리보기** — [UNIST 갠트리 모델](src/ui/models/README.md)로 G-code 재생, 전체·로봇·가공·위·옆 시점 지원.
 - [x] **UNIST에 올리기** — 대화에서 시키고 확인 창에서 누르면 시험용 또는 가공용 G-code를 올림, 올라간 내용 대조, 공구·스핀들·바이스 확인 사항을 파일 안에 기재.
@@ -40,7 +40,7 @@
 
 Python 3.12와 uv를 준비하고 PowerShell에서 저장소 루트를 엽니다. **메인 PC만으로 확인**하려면 `.\demo.cmd setup` 이후 `.\demo.cmd local`을 실행하고 슬롯 예시를 선택하세요. **세 PC를 AWS Kafka로 연결**할 때는 아래 순서로 진행합니다.
 
-1. PowerShell에서 `.\demo.cmd setup`을 실행하고 생성된 `site.env`의 `KAFKA_BOOTSTRAP_SERVERS`에 공통 브로커의 `호스트:포트`를 입력합니다. UNIST에 G-code를 올리려면 `AARB_URL`과 `AARB_TOKEN`도 UNIST 안내서에서 옮겨 적습니다. 현재 메인 클라이언트 설정은 별도 인증 옵션을 지정하지 않습니다.
+1. PowerShell에서 `.\demo.cmd setup`을 실행하고 생성된 `site.env`의 `KAFKA_BOOTSTRAP_SERVERS`에 공통 브로커의 `호스트:포트`를 입력합니다. UNIST에 G-code를 올리려면 `AARB_URL`과 `AARB_TOKEN`도 UNIST 안내서에서 옮겨 적습니다. 중앙대가 문자열을 반환하면 [메인 Supervisor LLM 설정](#메인-supervisor-llm-설정)도 적용합니다.
 2. CAU PC에서 워커를 하나 실행합니다. UNIST 워커는 6단계 시나리오에서만 필요합니다. 요청 토픽은 `a2a.cau_process.request`, `a2a.unist_task.request`이며 응답은 둘 다 `a2a.supervisor.reply`로 보냅니다. SKKU는 메인 PC에서 HTTP로 연결됩니다.
 3. `.\demo.cmd aws check`로 브로커와 세 토픽을 확인합니다. 작업실만 쓸 때는 대시보드 톱니바퀴의 연결 상태로 중앙대와 UNIST 시스템을 확인합니다. `.\demo.cmd aws ping`은 6단계 시나리오용이며 `round_trip`은 두 워커의 응답 여부입니다. `unity_ready`는 UNIST가 보고한 트윈의 연결과 대기 상태입니다. CAU의 내부 구현은 검사하지 않습니다.
 4. `.\demo.cmd aws main`을 실행하면 [통합 대시보드](http://127.0.0.1:9000/dashboard)가 열립니다. 대화 방식은 서버에서 정합니다.
@@ -83,7 +83,9 @@ AWS에서는 `site.env`, 로컬에서는 `.env`에 다음 중 한 줄을 넣고 
 | 5 | SKKU | 간격을 3 mm로 바꿔 줘 | 최종 경로 |
 | 6 | UNIST | 최종 경로를 트윈에서 실행해 줘 | 작업자 승인 후 시뮬레이션 결과 |
 
-CAU 요청은 공통 `thread_id`를 사용합니다. 세 번째 `process_plan`에는 `operations[].parameters`에 함께 들어 있는 `feed_rate_mm_min`과 `spindle_speed_rpm`이 필요합니다. SKKU는 화면에 보이는 줄 간격과 접근 높이를 사용합니다. 예시처럼 숫자와 mm 단위를 입력하면 해당 칸에 반영되며 보내기 전에 직접 조정할 수 있습니다. 기본 시편은 `specimen_01`이고 가공 영역은 `config/unist_visit.yaml`의 설정을 따릅니다. 마지막 요청은 `unity_simulation`으로 고정됩니다.
+CAU 요청은 공통 `thread_id`를 사용합니다. 세 번째 단계에서는 한 후보의 회전수와 이송속도가 필요합니다. 구조화된 조건이 없으면 Supervisor LLM이 원문을 읽습니다. 값이 불명확하면 같은 단계에서 다시 묻고 다음 답변을 중앙대에 전달합니다.
+
+SKKU는 화면에 보이는 줄 간격과 접근 높이를 사용합니다. 예시처럼 숫자와 mm 단위를 입력하면 해당 칸에 반영되며 보내기 전에 직접 조정할 수 있습니다. 기본 시편은 `specimen_01`이고 가공 영역은 `config/unist_visit.yaml`의 설정을 따릅니다. 마지막 요청은 `unity_simulation`으로 고정됩니다.
 
 실패 또는 취소 시 같은 단계에 머무릅니다. 새로고침해도 같은 탭에서 대화가 이어집니다. 서버가 재시작되거나 오래된 세션이 정리되면 새 대화로 시작합니다. 여섯 단계가 끝나면 **새 대화**로 다시 시작하세요.
 
@@ -100,9 +102,19 @@ CAU 요청은 공통 `thread_id`를 사용합니다. 세 번째 `process_plan`�
 - **G-code**에서 시험용과 가공용 파일을 구분해 검토하고 저장합니다. 작업실은 판재 모서리를 기준으로 슬롯을 계산합니다. 6단계의 작업 원점과 경로점 검증은 별도로 유지됩니다.
 - **UNIST에 올리기**는 `AARB_URL`과 `AARB_TOKEN`이 설정됐을 때 쓸 수 있습니다. 대화에서 시키거나 **G-code**의 버튼을 누르면 확인 창이 뜨고, 사용자가 눌러야 올라갑니다. 검토를 통과한 결과만 올릴 수 있고 연습용 조건은 올릴 수 없습니다.
 
+### 중앙대가 텍스트로만 답하는 경우
+
+중앙대 함수가 평소처럼 문자열을 반환하면 기존 커넥터가 원문을 전달합니다. 중앙대 프롬프트를 수정할 필요가 없습니다. 메인 [Supervisor LLM](src/super_agent/supervisor/cau_text.py)이 대화와 중앙대 답변 전체를 읽고 다음 행동과 공정조건을 정합니다. 코드는 모델이 인용한 수치와 단위를 원문 또는 사용자 답변과 대조합니다.
+
+> 생산성을 우선하면 6,000 rpm과 500 mm/min, 표면 품질을 우선하면 4,500 rpm과 420 mm/min을 추천합니다. 두 경우 모두 6 mm 엔드밀에 회당 절입은 0.25 mm입니다.
+
+자율 작업실에서 우선순위가 정해지지 않았다면 메인 Supervisor가 사용자에게 묻습니다. 위 예시에서 “표면 품질”을 선택하면 중앙대를 다시 호출하지 않고 앞선 슬롯 개수와 깊이를 유지해 SKKU에 4,500 rpm과 420 mm/min을 전달합니다. 수치는 소프트웨어 시험용입니다.
+
+중앙대가 직접 재질 등을 물으면 답변을 같은 `thread_id`로 중앙대에 보냅니다. 메인 Supervisor가 특정 수치 하나만 묻는 경우에는 숫자만 답해도 됩니다. 회당 절입을 누구도 지정하지 않으면 SKKU 기본값 0.2 mm를 사용합니다.
+
 ### 중앙대 PC 연결
 
-[중앙대 연동 가이드](wiki/CAU-Integration.md)에 함수 연결 예시, 응답 작성용 프롬프트와 추가 질문 시험 방법을 정리했습니다.
+[중앙대 연동 가이드](wiki/CAU-Integration.md)에 Windows·Ubuntu 실행 방법, 함수 연결 예시와 추가 질문 시험 방법을 정리했습니다.
 
 [중앙대 워커](tools/cau_connector.py)를 기존 중앙대 프로젝트에 두고 해당 PC의 `site.env`에서 `CAU_ENTRYPOINT=supervisor:ask`를 실제 함수에 맞춥니다. `KAFKA_BOOTSTRAP_SERVERS`는 메인 PC와 같은 값을 사용합니다. 기존 워커를 교체할 때 한 프로세스만 실행합니다.
 
@@ -114,7 +126,7 @@ python cau_connector.py
 
 동기 또는 비동기 함수가 `ask(*, thread_id, message)`로 호출됩니다. `--check`는 설정과 함수 인자만 확인합니다. HTTP 서버, 별도 토픽, `progress` 반환값은 필요 없습니다.
 
-추가 정보가 필요하면 아래처럼 질문을 반환합니다.
+문자열을 그대로 반환해도 됩니다. 기존에 `answer`와 `result`를 반환하는 시스템은 다음 형식을 유지할 수 있습니다. 구조화된 추가 질문과 확정 조건을 우선 처리합니다.
 
 ```json
 {"answer": "판재의 재질은 무엇인가요?", "result": null}
@@ -134,19 +146,28 @@ python cau_connector.py
 }
 ```
 
-회전수와 이송속도는 필수입니다. 작업실의 슬롯 가공에는 공구 지름도 필요하며, 사용자가 직접 지정할 수 있습니다. 회당 절입 깊이가 있으면 함께 전달합니다. 네 수치를 `result.conditions`에 묶은 형식과 기존 표 응답도 읽습니다. 6단계의 첫 두 단계에서는 기존 텍스트 답변도 허용합니다.
+구조화된 `result`에는 회전수와 이송속도가 필수입니다. 작업실의 슬롯 가공에는 공구 지름도 필요하며, 사용자가 직접 지정할 수 있습니다. 회당 절입 깊이가 있으면 함께 전달합니다. 네 수치를 `result.conditions`에 묶은 형식과 기존 표 응답도 읽습니다.
 
-커넥터가 답변 원문을 A2A `process_plan.cau_report.messages`에, 확정 조건을 `operations[0].parameters`에 넣습니다. 질문일 때는 `operations`가 비어 있고 `cau_report.metadata.needs_input`이 참입니다. A2A 작업 상태와 Kafka 요청·응답 토픽은 유지됩니다.
+커넥터가 원문을 A2A `process_plan.cau_report.messages`에 넣습니다. 문자열만 반환하면 `operations`는 비어 있습니다. 구조화된 질문은 `cau_report.metadata.needs_input`이 참이고, 구조화된 확정 조건은 `operations[0].parameters`에 들어갑니다. Kafka 요청·응답 토픽은 유지됩니다.
 
 ### UNIST PC 연결
 
 [UNIST 연동 가이드](wiki/UNIST-Integration.md)에 별도 워커 실행 위치, Unity 연결 순서와 경로점 요청·결과 대조 방법을 정리했습니다. UNIST 워커 실행 명령은 해당 기관의 코드에서 실행하세요.
 
-### 선택 사항
+### 메인 Supervisor LLM 설정
 
-작업실은 기본적으로 규칙 기반으로 동작합니다. 모델을 사용하려면 AWS 모드는 `site.env`, 로컬은 `.env`에 `WORK_LLM_ENABLED=true`, `SUPERVISOR_AGENT_MODEL=제공자:모델명`과 해당 제공자의 API 키를 설정합니다. 예를 들어 `openai`를 선택한 경우 `OPENAI_API_KEY`를 사용합니다. `SUPERVISOR_AGENT_URL`은 OpenAI 호환 기본 주소를 지정할 때만 필요합니다. 추가 옵션이 필요 없으면 `SUPERVISOR_AGENT_KWARGS={}`를 사용하세요.
+중앙대의 자유 형식 답변을 해석하려면 메인 PC에서 모델을 켭니다. AWS 모드는 `site.env`, 로컬 모드는 `.env`에 설정하고 Supervisor를 다시 시작합니다. `SUPERVISOR_MODE`는 `autonomous` 또는 `scenario`로 두세요. 기본 모델은 OpenRouter의 Claude Sonnet 5.6이라 첫 줄과 키만 적어도 됩니다. `reasoning_effort`를 `low`로 두면 판단 한 번이 2~3초에 끝납니다.
 
-모델을 활성화하면 입력, 공정조건과 3D 검토 이미지가 선택한 모델 제공자에게 전달될 수 있습니다. 모델을 사용할 수 없으면 규칙으로 진행합니다. 키와 브로커 주소는 Git에 포함되지 않는 실제 설정 파일에만 저장하세요.
+```dotenv
+WORK_LLM_ENABLED=true
+SUPERVISOR_AGENT_MODEL=openrouter:anthropic/claude-sonnet-5.6
+SUPERVISOR_AGENT_KWARGS={"reasoning_effort":"low"}
+OPENROUTER_API_KEY=<메인 PC의 OpenRouter 키>
+```
+
+다른 제공자도 `제공자:모델명`과 해당 API 키를 설정해 사용할 수 있습니다. `SUPERVISOR_AGENT_URL`은 OpenAI 호환 기본 주소를 직접 지정할 때 사용합니다. 모델을 켜면 대화와 중앙대 원문, 공정조건과 3D 검토 이미지가 모델 제공자에게 전달될 수 있습니다. 키와 브로커 주소는 Git에 포함되지 않는 실제 설정 파일에만 저장하세요.
+
+기본 설정은 `WORK_LLM_ENABLED=false`입니다. 규칙 모드에서도 기존 구조화 응답을 처리할 수 있습니다. 중앙대가 문자열만 반환한 경우에는 모델이 꺼져 있거나 호출 또는 수치 대조에 실패하면 SKKU 계산을 보류합니다.
 
 ## 대화와 통신 기록
 

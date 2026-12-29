@@ -309,9 +309,9 @@ class LlmTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([m["tool_call_id"] for m in tools], ["call-ask_cau", "call-make_gcode"])
             self.assertIn("skipped", json.loads(tools[-1]["content"]))
             self.assertTrue(state["reviewed"])
-        # 누가 누구에게 한 말인지 남습니다. 사용자의 답은 물어본 중앙대로 바로 갑니다.
+        # Supervisor가 누구에게 한 말인지 남습니다. 사용자의 답은 물어본 중앙대로 바로 갑니다.
         self.assertEqual([(line["who"], line.get("agent") or line.get("to")) for line in state["lines"]], [
-            ("user", None), ("supervisor", "cau_process"), ("agent", "cau_process"), ("user", "cau_process"), ("agent", "cau_process"),
+            ("user", None), ("supervisor", "cau_process"), ("agent", "cau_process"), ("user", None), ("agent", "cau_process"),
             ("supervisor", "skku_robot"), ("agent", "skku_robot"), ("agent", "supervisor"), ("supervisor", None)])
         self.assertEqual((state["lines"][1]["text"], state["lines"][5]["text"]), ("공정조건", "슬롯 3개를 부탁드립니다."))
         self.assertTrue(state["lines"][6]["text"].startswith("요청하신 슬롯 3개를 만들었습니다."))

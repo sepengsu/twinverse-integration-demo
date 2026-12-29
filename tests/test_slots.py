@@ -21,6 +21,11 @@ def plan(**changes: Any) -> SlotPlan:
         "tool_diameter_mm": 6, "slot_count": 3, "depth_mm": 1, "feed_rate_mm_min": 600, "spindle_speed_rpm": 12000, **changes}))
 
 
+def positions(gcode: str) -> list[tuple[float, float, float]]:
+    """G-code가 차례로 가는 자리"""
+    return [end for _, end in read_moves(gcode)[0]]
+
+
 class SlotTests(unittest.TestCase):
     def test_empty_values_are_filled_and_the_gcode_cuts_what_was_asked(self) -> None:
         made = plan()

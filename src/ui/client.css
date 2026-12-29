@@ -50,7 +50,7 @@
 #links g:is([data-direction=request],[data-direction=response]) path+path{display:block;stroke:#c2fff3;stroke-width:3;stroke-dasharray:5 25;animation:transfer .65s linear infinite}
 #links g[data-direction=error] path:first-child{stroke:#cf4439;stroke-width:4;marker-end:none}
 @keyframes transfer{to{stroke-dashoffset:-30}}
-@media(prefers-reduced-motion:reduce){#links g[data-direction] path+path{animation:none!important;display:none!important}.chat-wait i,.work-line.fresh{animation:none}}
+@media(prefers-reduced-motion:reduce){#links g[data-direction] path+path{animation:none!important;display:none!important}#messages .fresh{animation:none}}
 .institutions{display:flex;justify-content:space-around;width:91%;margin-top:4px}
 .institutions .station{flex-direction:column;gap:5px;min-width:27%;font-size:clamp(15px,1.17vw,20px)}
 .institutions img{width:clamp(50px,7.6vh,82px);height:clamp(50px,7.6vh,82px);object-fit:contain}
@@ -89,17 +89,22 @@
 #messages .chat-content{min-width:0}
 #messages .chat-step{width:100%;cursor:pointer;color:#27726b}
 #messages .chat-step:hover{text-decoration:underline}
-#messages .chat-byline .chat-step{width:auto;font-weight:500;color:#617886;font-size:11px;padding:2px 6px;border-radius:5px}
-#messages .chat-byline .chat-step:hover{background:#e8f6f4;color:#126358}
-#messages .chat-byline .chat-step:before,#messages .chat-byline .chat-step:after{display:none}
 #messages .work-note,.retry{font-size:12px;color:#8c5a1a}
-/* 기관끼리 주고받는 말은 옆줄로 묶고 테두리만 둘러, 사용자에게 하는 말과 구분합니다. */
-#messages .between{position:relative;padding-left:16px}
-#messages .between:before{content:"";position:absolute;left:2px;top:0;bottom:0;width:2px;border-radius:2px;background:#d3e0e5}
-#messages .between+.between:before{top:-20px}
-#messages .between .chat-avatar{width:30px;height:30px}
-#messages .between .chat-bubble{background:#fff;border-color:#d9e4e9;font-size:clamp(14px,1vw,16px)}
-#messages .work-check{font-size:13px;color:#1d7565}
+/* Supervisor와 한 기관이 주고받은 말은 카드에 모읍니다. 왼쪽이 Supervisor, 오른쪽이 기관이라 이름은 로고로 대신합니다. */
+#messages .talk{display:flex;flex-direction:column;gap:14px;padding:16px 14px;border:1px solid #e0e9ed;border-radius:16px;background:#f6f9fb}
+#messages .talk .chat-byline{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#messages .talk .chat-reply{gap:11px}
+#messages .talk .chat-content{max-width:82%}
+#messages .talk .chat-avatar{width:32px;height:32px}
+#messages .talk .chat-bubble{background:#fff;border-color:#dbe5ea;font-size:clamp(14px,1vw,16px)}
+#messages .talk .from-agency .chat-reply{flex-direction:row-reverse}
+#messages .talk .from-agency .chat-bubble{background:#e3f1ed;border-color:transparent;border-radius:15px 5px 15px 15px}
+#messages .talk .chat-error .chat-bubble{background:#fff5f1;border-color:#f1c8bd}
+#messages .chat-trace{flex:none;align-self:end;width:26px;height:26px;padding:5px;border-radius:50%;color:#8ea2ac}
+#messages .chat-trace:hover{background:#e3efec;color:#126358}
+#messages .chat-trace:before,#messages .chat-trace:after{display:none}
+.chat-trace svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#messages .work-check{font-size:13px;color:#1d7565;text-align:center}
 #messages .work-check.again{color:#a05a1c}
 #messages .fresh{animation:appear .25s ease-out}
 @keyframes appear{from{opacity:0;transform:translateY(6px)}}

@@ -31,6 +31,8 @@ class LlmError(Exception):
 
 
 class Llm:
+    unforced: set[str] = set()  # 도구 하나를 지정해 부르게 할 수 없는 모델(Claude Sonnet 5.6 등). 한 번 거절당하면 기억합니다.
+
     def __init__(self, config: LlmConfig) -> None:
         provider, _, self.model = config.supervisor_agent_model.partition(":")
         self.address = config.supervisor_agent_url or ADDRESSES.get(provider, "")
@@ -46,12 +48,20 @@ class Llm:
     async def ask(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
         """LLM의 답 하나. tool_calls가 있으면 부를 도구, 없으면 content가 사용자에게 할 말입니다."""
         body = {"model": self.model, "messages": messages, "tools": tools, **self.options}
+        if len(tools) == 1 and self.model not in self.unforced:
+            body["tool_choice"] = {"type": "function", "function": {"name": tools[0]["function"]["name"]}}
         try:
             if self.client is None:
                 self.client = await asyncio.to_thread(httpx.AsyncClient, timeout=60)
-            response = await self.client.post(f"{self.address}/chat/completions", json=body, headers={"Authorization": f"Bearer {self.key}"})
+            response = await self._post(body)
+            if response.status_code == 400 and body.pop("tool_choice", None):
+                response = await self._post(body)
+                if response.is_success:
+                    self.unforced.add(self.model)
             response.raise_for_status()
             message = response.json()["choices"][0]["message"]
+            if not isinstance(message, dict):
+                raise ValueError
             for call in message.get("tool_calls") or []:
                 json.loads(call["function"]["arguments"] or "{}")
         except httpx.HTTPStatusError as exc:
@@ -59,3 +69,6 @@ class Llm:
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
             raise LlmError(f"{type(exc).__name__}") from exc
         return message
+
+    async def _post(self, body: dict[str, Any]) -> httpx.Response:
+        return await self.client.post(f"{self.address}/chat/completions", json=body, headers={"Authorization": f"Bearer {self.key}"})
