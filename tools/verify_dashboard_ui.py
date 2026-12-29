@@ -126,9 +126,9 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         assert "엔드밀" in await page.inner_text("#param-rows")
         await page.click('[data-view="code"]')
         assert "G01" in await page.inner_text("#slot-code")
+        assert "Z-" in await page.inner_text("#slot-code")  # 처음에는 실제로 깎는 가공용을 보입니다.
+        await page.select_option("#file-kind", "lifted")
         assert "Z-" not in await page.inner_text("#slot-code")
-        await page.select_option("#file-kind", "real")
-        assert "Z-" in await page.inner_text("#slot-code")
         assert not await page.is_visible("#upload")
         await send(page, "두 개로 바꿔줘")
         await page.wait_for_function("document.getElementById('mill-heading').textContent.includes('슬롯 2개')")
