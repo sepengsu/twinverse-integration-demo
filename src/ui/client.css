@@ -269,7 +269,7 @@ body:not(.work-visible) #workspace-nav{border:1px solid var(--line);border-radiu
 @media(max-width:640px){
   .monitor .topbar,.monitor.site .topbar{padding:0 10px}
   .tv-logo{gap:5px}
-  .tv-logo strong{font-size:19px}
+  .tv-logo strong{font-size:min(19px,5vw)}
   .tv-logo img{width:36px}
   #settings-open{padding:2px 0;border:none}
   #live{font-size:10px;gap:6px}

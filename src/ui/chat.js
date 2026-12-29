@@ -90,7 +90,43 @@ function cauDialogue(request, reply, turn) {
   return nodes;
 }
 
-/** Supervisor와 SKKU의 응답 중 LLM이 작성한 문장만 표시합니다. */
+// 사용자에게 보내는 Supervisor 말풍선에만 적용합니다. 원문과 기관 간 메시지는 그대로 둡니다.
+function supervisorChatText(text) {
+  const lines = [];
+  let fence = "";
+  for (const raw of text.split(/\r?\n/)) {
+    let line = raw.trim();
+    // 코드 블록은 바깥 표식만 빼고 G-code 본문과 들여쓰기를 보존합니다.
+    if (fence) {
+      if (line === fence) fence = "";
+      else lines.push(raw);
+      continue;
+    }
+    const opening = /^(`{3,}|~{3,})\s*[\w.+#-]*$/.exec(line);
+    if (opening) {
+      fence = opening[1];
+      continue;
+    }
+    line = line.replace(/^(?:>\s+)+(?![\s\d.+-])/, "").replace(/^#{1,6}\s+/, "");
+    if (!line || /^(?:-{3,}|\*{3,}|_{3,})$/.test(line)) continue;
+    if (line.startsWith("|") && line.endsWith("|")) {
+      const cells = line.slice(1, -1).split("|").map(cell => cell.trim());
+      if (cells.length > 1) {
+        if (cells.every(cell => /^:?-+:?$/.test(cell))) continue;
+        line = cells.join(" · ");
+      }
+    }
+    // 음수, 소수점, 치수의 곱셈 기호, 파일명 안의 밑줄은 서식으로 해석하지 않습니다.
+    lines.push(line
+      .replace(/^(?:[-+*]|\d+[.)])\s+/, "")
+      .replace(/\*\*(.+?)\*\*/g, "$1")
+      .replace(/(^|[\s("'“‘])(__|_|\*)(?=\S)(.+?)(?<!\s)\2(?!\w)/g, "$1$3")
+      .replace(/(`+)(.+?)\1/g, "$2")
+      .replace(/!?\[([^\]]+)\]\(([^)]+)\)/g, "$1 ($2)"));
+  }
+  return lines.join("\n") || text;
+}
+
 function chatReply({agent, to, at, status, text, metrics, by}) {
   const reply = chatElement("div", "chat-reply");
   const avatar = chatElement("img", "chat-avatar");
@@ -121,7 +157,8 @@ function chatReply({agent, to, at, status, text, metrics, by}) {
     wait.ariaLabel = wait.title = chatName(agent) + " 응답 대기 중";
     bubble.append(wait);
   } else {
-    bubble.textContent = text || "";
+    const message = text || "";
+    bubble.textContent = agent === "supervisor" && status === "completed" ? supervisorChatText(message) : message;
   }
   if (!waiting && status !== "completed") {
     reply.classList.add("chat-error");

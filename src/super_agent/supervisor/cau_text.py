@@ -81,7 +81,8 @@ PROMPT = """당신은 가공 작업을 조율하는 Supervisor입니다. decide_
 slots에서 apply하면 곧바로 SKKU가 경로를 계산합니다. 사용자가 설명만 원하면 실행하지 마세요.
   message에는 사용자가 요청한 가공 목적, 홈의 위치·방향·배치, 수정할 점을 SKKU에 직접 부탁하는 말로 적으세요.
   확인한 수치는 input으로 전달됩니다. 가공물 전체 치수를 슬롯 폭이나 길이로 해석하지 마세요.
-question과 message는 대화 화면에 그대로 보입니다. 메모하듯 끊지 말고, 한두 개의 짧고 온전한 존댓말 문장으로 쓰세요."""
+question은 사용자에게 채팅하듯 자연스러운 해요체로 한두 문장만 쓰세요. 마크다운 제목, 강조, 인용, 목록, 표, 백틱 없이 필요한 내용만 물어보세요.
+message는 성균관대에 보낼 짧고 온전한 존댓말 문장으로 쓰세요."""
 
 
 async def decide(llm: Llm | None, *, mode: str, cau: str, history: list[dict[str, Any]],
@@ -116,7 +117,7 @@ async def decide(llm: Llm | None, *, mode: str, cau: str, history: list[dict[str
     required = (RPM, FEED, TOOL) if mode == "slots" else (RPM, FEED)
     missing = [key for key in required if key not in seen and not (confirmed or {}).get(key)]
     if missing:
-        return Decision(action="clarify", question="사용할 값을 알려 주세요. " + ", ".join(LABELS[k] for k in missing),
+        return Decision(action="clarify", question=", ".join(LABELS[k] for k in missing) + " 값을 알려 주시겠어요?",
                         asking_for=missing[0] if len(missing) == 1 else None)
     return decision
 
