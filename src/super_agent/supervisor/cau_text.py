@@ -40,7 +40,8 @@ class Decision(BaseModel):
     action: Literal["apply", "clarify", "relay", "inform"]
     conditions: list[Evidence] = Field(default_factory=list, max_length=4)
     reuse: list[Condition] = Field(default_factory=list, max_length=4)
-    question: str = Field(default="", max_length=500)
+    question: str = Field(default="", max_length=500)  # 사용자에게 건네는 말
+    message: str = Field(default="", max_length=300)   # 성균관대에 건네는 말
     # 사용자가 단위 없이 숫자 하나로 답할 수 있는 질문에 한해서 지정합니다.
     asking_for: Condition | None = None
     slot_count: int | None = Field(default=None, ge=1, le=50)
@@ -64,9 +65,11 @@ PROMPT = """당신은 가공 작업을 조율하는 Supervisor입니다. decide_
 - clarify: 여러 후보가 남았거나 필수 정보가 부족하면 question에 구체적인 한국어 질문을 적으세요.
   생산성/표면 품질 같은 선택은 사람의 의도를 물으세요. 한 수치만 물으면 asking_for에 필드명을 지정하세요.
   user_answers에서 단위 없이 숫자 하나로 답한 경우 그 답변의 asking_for에만 쓸 수 있습니다. 이전에 확정한 조건도 포함하세요.
-- relay: 중앙대가 직접 추가 정보를 요청해 사용자 답변을 중앙대에 다시 보내야 합니다.
+- relay: 중앙대가 직접 추가 정보를 요청해 사용자 답변을 중앙대에 다시 보내야 합니다. question에 중앙대가 무엇을 왜 묻는지 사용자에게 여쭙는 말을 적으세요.
 - inform: 단순 설명이거나 scenario_preview에서 아직 조건을 정할 단계가 아닙니다. 작업을 실행하지 않습니다.
-slots에서 apply하면 곧바로 SKKU가 경로를 계산합니다. 사용자가 설명만 원하면 실행하지 마세요."""
+slots에서 apply하면 곧바로 SKKU가 경로를 계산합니다. 사용자가 설명만 원하면 실행하지 마세요. 이때 message에는 성균관대에 직접 건네는 부탁을 적으세요.
+  예: "AL6061에 2 mm 엔드밀로 깊이 1 mm 슬롯 3개를 부탁드립니다. 표면을 곱게 하는 조건으로 해 주세요."
+question과 message는 대화 화면에 그대로 보입니다. 메모하듯 끊지 말고, 한두 개의 짧고 온전한 존댓말 문장으로 쓰세요."""
 
 
 def _matches(item: Evidence, text: str, bare: bool) -> bool:
@@ -128,9 +131,12 @@ async def decide(llm: Llm | None, *, mode: str, cau: str, history: list[dict[str
     if not seen.issubset(previous or {}) or len(seen) != len(decision.reuse):
         raise LlmError("유지할 이전 조건을 확인하지 못했습니다.")
     for item in decision.conditions:
+        # 사용자가 이미 지정한 값은 재인용하지 않아도 되지만 중복 필드 검사는 유지합니다.
+        repeated = item.source == "user" and (confirmed or {}).get(item.field) == item.value
         sources = [{"text": cau}] if item.source == "cau" else user_answers or []
-        if item.field in seen or not any(_matches(item, row["text"], row.get("asking_for") == item.field)
-                                         for row in sources):
+        if item.field in seen or not (repeated or any(
+            _matches(item, row["text"], row.get("asking_for") == item.field) for row in sources
+        )):
             raise LlmError(f"{LABELS[item.field]} 값과 단위를 원문에서 확인할 수 없습니다. 사용할 값을 알려 주세요.")
         seen.add(item.field)
     required = (RPM, FEED, TOOL) if mode == "slots" else (RPM, FEED)

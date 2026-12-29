@@ -248,12 +248,13 @@ async function refreshAgents() {
       node.disabled = !agents.some(agent => agent.id === node.dataset.agent && agent.enabled);
       if (node.disabled) node.title = "이 서버에 활성화된 에이전트가 없습니다.";
     }
-    $("agent-health").replaceChildren(...agents.map(agent => {
+    const services = listing.aarb ? [...agents, {...listing.aarb, id:"aarb", transport:"http"}] : agents;
+    $("agent-health").replaceChildren(...services.map(agent => {
       const item = document.createElement("li"), detail = document.createElement("span");
       const status = {online:"연결됨",offline:"연결 안 됨",disabled:"비활성"}[agent.status] || "확인 중";
       const channel = agent.id === "supervisor" ? "" : (agent.transport === "kafka" ? "Kafka · " : "HTTP · ");
       detail.textContent = channel + status + (agent.latency_ms != null ? " · " + agent.latency_ms + " ms" : "");
-      item.append(agentName(agent.id), detail);
+      item.append(agent.id === "aarb" ? "UNIST 파일 등록 (AARB)" : agentName(agent.id), detail);
       item.dataset.status = agent.status;
       item.title = agent.error || agent.url || "";
       const node = $("agent-" + agent.id);

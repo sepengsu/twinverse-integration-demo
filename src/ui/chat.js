@@ -64,20 +64,28 @@ function chatTime(value) {
   return stamp;
 }
 
-function chatReply({agent, at, status, text, metrics}) {
+const chatName = id => ({cau_process:"중앙대학교", skku_robot:"성균관대학교"})[id] || agentName(id);
+
+/** 말풍선 하나. by는 Supervisor의 말을 누가 썼는지이고, LLM이 쓴 말에는 모서리에 작은 표시가 붙습니다. */
+function chatReply({agent, at, status, text, metrics, by}) {
   const reply = chatElement("div", "chat-reply");
-  const name = {cau_process:"중앙대학교", skku_robot:"성균관대학교"}[agent] || agentName(agent);
   const avatar = chatElement("img", "chat-avatar");
   avatar.src = ($("agent-" + agent) || $("agent-supervisor")).querySelector("img").src;
   avatar.dataset.role = agent;
   avatar.alt = "";
+  avatar.title = chatName(agent);
   const body = chatElement("div", "chat-content");
   const byline = chatElement("div", "chat-byline");
-  byline.append(chatElement("strong", "", name));
+  byline.append(chatElement("strong", "", chatName(agent)));
   if (at) byline.append(chatTime(at));
-  const bubble = chatElement("div", "chat-bubble");
+  const bubble = chatElement("div", by === "LLM" ? "chat-bubble by-llm" : "chat-bubble");
+  if (by) bubble.title = by === "LLM" ? "LLM이 쓴 말입니다." : "프로그램이 정해진 문장으로 알립니다.";
   if (status === "working") {
-    bubble.append(chatElement("span", "chat-wait"));
+    const wait = chatElement("span", "chat-wait");
+    wait.append(...Array.from({length:3}, () => document.createElement("i")));
+    wait.setAttribute("role", "status");
+    wait.ariaLabel = wait.title = chatName(agent) + " 응답 대기 중";
+    bubble.append(wait);
   } else if (status !== "completed") {
     reply.classList.add("chat-error");
     byline.append(chatElement("strong", "", statusLabel[status] || "확인 필요"));

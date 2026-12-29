@@ -140,7 +140,9 @@
           <button type="button" id="cut-detail" hidden title="가공 화면으로 전환">
             <span>가공 확대 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M5 4h7v7"/></svg></span>
           </button>
-          <div id="mill-label"><strong id="mill-heading">UNIST 갠트리 로봇</strong><span id="mill-size">3D 모델 불러오는 중</span></div>
+          <div id="mill-label"><strong id="mill-heading">UNIST 갠트리 로봇</strong><span id="mill-size">3D 모델 불러오는 중</span>
+            <span id="reference-note" hidden>갠트리·고정 구멍 예시<br>생성 파일에는 미반영</span>
+          </div>
           <div id="camera-tools" aria-label="시점">
             <button data-look="전체" type="button" aria-pressed="false">전체</button>
             <button data-look="로봇" type="button" aria-pressed="true">로봇</button>
@@ -152,6 +154,7 @@
             <button data-layer="path" aria-pressed="true" type="button">공구 경로</button>
             <button data-layer="sizes" aria-pressed="false" type="button">치수</button>
             <button data-layer="reach" aria-pressed="false" type="button">도달 범위</button>
+            <button id="unist-reference" type="button" aria-pressed="false" title="UNIST 갠트리 이동과 고정 구멍 예시" hidden>UNIST 예시</button>
           </div>
           <div id="player" hidden><button id="play" type="button" aria-label="재생" title="재생"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2 18 10 4 18Z"/><path d="M4 3h4v14H4zM12 3h4v14h-4z"/></svg></button><input id="seek" type="range" min="0" max="1000" value="0" aria-label="가공 시각"><span id="clock"></span></div>
           <div id="no-gl" hidden></div>
@@ -165,7 +168,7 @@
           <div class="code-bar">
             <select id="file-kind" aria-label="파일 종류"><option value="lifted">시험용 G-code</option><option value="real">가공용 G-code</option></select>
             <button type="button" id="code-copy">복사</button><button type="button" id="code-save">.nc 저장</button>
-            <button type="button" id="upload" hidden>AARB 등록</button>
+            <button type="button" id="upload" hidden>UNIST에 올리기</button>
           </div>
           <p id="file-note"></p><pre id="slot-code" tabindex="0"></pre>
         </div>
@@ -306,9 +309,9 @@
     <h2>새 대화를 시작할까요?</h2><p>이전 대화는 통신별 내역에서 확인할 수 있습니다.</p>
     <form method="dialog"><button value="back">취소</button><button value="reset" class="primary">새 대화</button></form>
   </dialog>
-  <dialog id="file-confirm" class="launch-settings">
-    <h2>UNIST AARB에 파일을 등록할까요?</h2><p id="file-summary"></p><p>파일 등록 후 실행은 UNIST 작업자가 별도로 진행합니다.</p>
-    <form method="dialog"><button value="cancel">취소</button><button value="yes" class="primary">선택한 파일 등록</button></form>
+  <dialog id="file-confirm" class="launch-settings" aria-labelledby="file-title" aria-describedby="file-summary file-warning">
+    <h2 id="file-title"></h2><p id="file-summary"></p><p id="file-warning">업로드 후 UNIST Agent가 파일을 처리할 수 있습니다. 파일 종류와 가공 조건을 확인해 주세요.</p>
+    <form method="dialog"><button value="cancel" autofocus>취소</button><button value="yes" class="primary">올리기</button></form>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
   <dialog id="visit-status" class="launch-settings" aria-labelledby="visit-title">

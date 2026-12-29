@@ -36,6 +36,7 @@ class Llm:
         self.address = config.supervisor_agent_url or ADDRESSES.get(provider, "")
         self.key = config.keys[provider].get_secret_value() if config.work_llm_enabled and provider in config.keys else ""
         self.options = config.supervisor_agent_kwargs
+        self.force_tool = True  # 현재 대화에서 도구 지정 지원 여부를 기억합니다.
         self.sees = True  # 그림을 받지 못하는 모델이면 agent.py가 False로 바꿉니다.
         self.client: httpx.AsyncClient | None = None  # Windows에서는 만드는 데 오래 걸려, 한 번 만들어 계속 씁니다.
 
@@ -46,12 +47,16 @@ class Llm:
     async def ask(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
         """LLM의 답 하나. tool_calls가 있으면 부를 도구, 없으면 content가 사용자에게 할 말입니다."""
         body = {"model": self.model, "messages": messages, "tools": tools, **self.options}
-        if len(tools) == 1:
+        if len(tools) == 1 and self.force_tool:
             body["tool_choice"] = {"type": "function", "function": {"name": tools[0]["function"]["name"]}}
         try:
             if self.client is None:
                 self.client = await asyncio.to_thread(httpx.AsyncClient, timeout=60)
-            response = await self.client.post(f"{self.address}/chat/completions", json=body, headers={"Authorization": f"Bearer {self.key}"})
+            response = await self._post(body)
+            if response.status_code == 400 and len(tools) == 1 and body.pop("tool_choice", None):
+                response = await self._post(body)
+                if response.is_success:
+                    self.force_tool = False
             response.raise_for_status()
             message = response.json()["choices"][0]["message"]
             if not isinstance(message, dict):
@@ -63,3 +68,6 @@ class Llm:
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
             raise LlmError(f"{type(exc).__name__}") from exc
         return message
+
+    async def _post(self, body: dict[str, Any]) -> httpx.Response:
+        return await self.client.post(f"{self.address}/chat/completions", json=body, headers={"Authorization": f"Bearer {self.key}"})

@@ -13,6 +13,7 @@ from skku.app import create_skku_app
 from super_agent.supervisor.app import create_supervisor_app
 from tests.site_support import free_port, serve
 from tests.test_kafka_transport import mixed_site
+from tests.test_work import CAU, unist_system
 
 
 async def send(page: Page, text: str) -> None:
@@ -97,6 +98,9 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         await page.wait_for_selector("#player")
         await page.wait_for_function("document.getElementById('review-state').innerText.includes('검토 완료')")
         assert await page.is_visible("#mill-host canvas")
+        assert await page.locator("#messages .talk").count() == 2
+        assert await page.locator("#messages .talk .from-agency").count() == 2
+        assert "슬롯 3개" in await page.locator("#messages .talk").last.locator(".chat-bubble").first.inner_text()
         assert "슬롯 3개" in await page.inner_text("#mill-heading")
         assert await page.get_attribute('[data-look="로봇"]', "aria-pressed") == "true"
         assert await page.is_visible("#cut-detail")
@@ -111,6 +115,12 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         await page.click('[data-layer="sizes"]')
         await page.click("#play")
         await page.locator("#seek").evaluate("(e) => { e.value=700; e.dispatchEvent(new Event('input')) }")
+        assert not await page.is_visible("#reference-note")
+        await page.click("#unist-reference")
+        assert await page.is_visible("#reference-note")
+        assert await page.input_value("#seek") == "700"
+        await page.click("#unist-reference")
+        assert not await page.is_visible("#reference-note")
         if screenshots:
             await page.wait_for_timeout(750)
             await page.screenshot(path=screenshots / "work.png")
@@ -161,6 +171,40 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         await page.goto("about:blank")
 
 
+async def verify_upload(page: Page) -> None:
+    def answer(**kwargs):
+        return {"answer": "조건 확정", "result": CAU}
+
+    async with unist_system() as (access, stored, listed), mixed_site(cau_ask=answer, unist=access) as client:
+        await page.goto(str(client.base_url).rstrip("/") + "/dashboard")
+        await page.wait_for_selector("#workspace-nav")
+        await send(page, "슬롯 2개, 깊이 1 mm")
+        await page.wait_for_function("document.getElementById('review-state').innerText === '검토 완료'")
+        await send(page, "UNIST에 올려 줘")
+        await page.wait_for_selector("#file-confirm[open]")
+        await page.wait_for_function("document.getElementById('agent-health').textContent.includes('UNIST 파일 등록 (AARB)')")
+        assert "-test.nc" in await page.inner_text("#file-summary")
+        assert "슬롯 2개" in await page.inner_text("#file-summary")
+        await page.click('#file-confirm [value="cancel"]')
+        await page.wait_for_selector("#file-confirm", state="hidden")
+        await page.reload()
+        await page.wait_for_function("document.getElementById('review-state').innerText === '검토 완료'")
+        await page.wait_for_selector('#site-mode[data-remote=true]', state="attached")
+        await page.wait_for_selector("#player")
+        assert not await page.is_visible("#file-confirm")
+        assert not stored and not listed
+        await send(page, "시험용 올려 줘")
+        await page.wait_for_selector("#file-confirm[open]")
+        original = await page.text_content("#slot-code")
+        assert not stored and not listed and "Z-" not in original
+        await page.click('#file-confirm [value="yes"]')
+        await page.wait_for_selector('#edge-unist[data-direction="response"]', state="attached")
+        await page.wait_for_function("document.getElementById('upload').textContent === '올리기 완료'")
+        assert stored == [original.encode()] and len(listed) == 1
+        assert await page.is_disabled("#upload")
+        await page.goto("about:blank")
+
+
 async def verify_local_view(page: Page) -> None:
     config = load_config("config/agents.yaml", "site.env.example", site_mode="local")
     config.supervisor.record_dir = None
@@ -199,9 +243,10 @@ async def main(screenshots: Path | None = None) -> None:
                 stop(){ this.onend() }
             }""")
             await verify_remote_view(page, screenshots)
+            await verify_upload(page)
             await verify_local_view(page)
             assert not errors, errors
-            print("OK: unified workspace, speech input, 6 steps, slot milling, 3D, G-code, chat, mobile, local SKKU")
+            print("OK: unified workspace, speech input, 6 steps, slot milling, 3D, G-code, chat, mobile, UNIST confirmation, local SKKU")
         finally:
             await browser.close()
 

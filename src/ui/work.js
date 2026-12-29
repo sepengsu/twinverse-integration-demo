@@ -1,10 +1,12 @@
 "use strict";
 
 // 3D를 사용할 수 없는 환경에서도 조건·통신 기록·G-code를 조회할 수 있습니다.
-function createMachiningView(request, alertUser) {
+function createMachiningView(request, alertUser, refresh, controls) {
   const plate = {length_mm:150,width_mm:105,thickness_mm:10};
+  const exampleHoles = [[75,10,11],[75,95,11]];
+  const reference = $("unist-reference");
   const clock = seconds => String(Math.floor(seconds / 60)).padStart(2,"0") + ":" + String(Math.floor(seconds % 60)).padStart(2,"0");
-  let active = false, state, plan, scene, loading, pending, pictured, selected = "preview";
+  let active = false, state, plan, scene, loading, pending, pictured, offered, selected = "preview";
   function view(name) {
     selected = name;
     const show = active && name !== "events";
@@ -17,6 +19,7 @@ function createMachiningView(request, alertUser) {
     }
     document.querySelectorAll("[data-view]").forEach(b => b.ariaPressed = String(b.dataset.view === name));
     document.querySelectorAll(".work-pane").forEach(p => p.hidden = p.id !== name);
+    $("slot-code").scrollTop = 0;  // 시험용인지 가공용인지는 파일 맨 앞에 적혀 있습니다.
     if (show && name === "preview") {
       if (!loading) loading = startScene();
       else scene?.fit();
@@ -25,7 +28,9 @@ function createMachiningView(request, alertUser) {
   function mode(on) {
     active = on;
     $("workspace-nav").hidden = !on;
-    state = plan = pictured = null;
+    state = plan = pictured = offered = null;
+    reference.ariaPressed = "false";
+    $("reference-note").hidden = true;
     scene?.show(plate,null);
     view(on ? "preview" : "events");
   }
@@ -66,9 +71,12 @@ function createMachiningView(request, alertUser) {
     $("mill-size").textContent = [spec.length_mm,spec.width_mm,spec.thickness_mm].join(" × ") + " mm";
     $("layers").hidden = $("player").hidden = !scene || !plan?.possible;
     if (!scene) return;
-    scene.show(spec,plan);
+    reference.hidden = !scene.gantry || spec.length_mm !== plate.length_mm || spec.width_mm !== plate.width_mm || !!spec.holes;
+    const example = !reference.hidden && reference.ariaPressed === "true";
+    $("reference-note").hidden = !example;
+    scene.show(example ? {...spec,holes:exampleHoles} : spec,plan,example);
     document.querySelectorAll("[data-layer]").forEach(b => scene.toggle(b.dataset.layer,b.ariaPressed === "true"));
-    if (plan?.possible && state?.model && state.busy && pictured !== plan.plan_id) {
+    if (!example && plan?.possible && state?.model && state.busy && pictured !== plan.plan_id) {
       pictured = plan.plan_id;
       try {
         request("/dashboard/api/work/" + state.id + "/picture",{plan_id:plan.plan_id,images:scene.photos()})
@@ -93,18 +101,19 @@ function createMachiningView(request, alertUser) {
     $("code-save").disabled = $("code-copy").disabled = !ready;
     $("upload").hidden = !state.aarb;
     $("upload").disabled = !ready || state.practice || sent || !!pending || state.uploading;
-    $("upload").textContent = sent ? "등록 완료" : pending ? "등록 중" : "AARB 등록";
+    $("upload").textContent = sent ? "올리기 완료" : pending || state.uploading ? "올리는 중" : "UNIST에 올리기";
     $("file-note").textContent = !plan ? "슬롯 계획을 생성하면 이곳에서 파일을 확인할 수 있습니다." :
-      !plan.possible ? plan.message : !ready ? "현재 지시의 검토를 통과한 결과만 저장·등록할 수 있습니다." :
-      state.practice ? "연습용 조건으로 생성한 계획입니다. AARB 등록이 비활성화됩니다." :
-      sent ? "AARB 파일 등록 완료 · 장비 실행은 별도입니다." :
-      state.aarb ? "AARB에 등록할 파일을 확인하세요." : "AARB 미설정 · 로컬에서 미리 보고 저장할 수 있습니다.";
+      !plan.possible ? plan.message : !ready ? "현재 지시의 검토를 통과한 결과만 저장하고 올릴 수 있습니다." :
+      state.practice ? "연습용 조건으로 생성한 계획은 UNIST에 올릴 수 없습니다." :
+      plan.names[$("file-kind").value] + (state.aarb ? "" : " · UNIST 업로드 연결 미설정");
   }
   function update(data, next) {
-    const changed = !state || plan?.plan_id !== next?.plan_id;
+    const first = !state, changed = first || plan?.plan_id !== next?.plan_id;
     state = data;
     plan = next;
+    reference.disabled = state.busy;
     if (changed) {
+      reference.ariaPressed = "false";
       $("file-kind").value = "lifted";
       showParams();
       display();
@@ -112,6 +121,15 @@ function createMachiningView(request, alertUser) {
     $("review-state").textContent = state.busy ? "처리 중" : !plan ? "계획 대기" :
       !plan.possible ? "조건 확인 필요" : state.reviewed ? state.practice ? "연습용 · 검토 완료" : "검토 완료" : "재검토 필요";
     showFile();
+    // 대화에서 올리라고 하면 확인 창을 한 번 띄웁니다. 새로고침한 화면에서는 다시 띄우지 않습니다.
+    if (first && !state.busy) offered = state.revision;
+    if (state.offer && state.reviewed && !state.busy && offered !== state.revision) {
+      offered = state.revision;
+      $("file-kind").value = state.offer;
+      showFile();
+      view("code");
+      $("upload").click();
+    }
   }
   document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => view(b.dataset.view));
   document.addEventListener("workspace:trace",() => view("events"));
@@ -142,6 +160,13 @@ function createMachiningView(request, alertUser) {
     b.ariaPressed = String(b.ariaPressed !== "true");
     scene?.toggle(b.dataset.layer,b.ariaPressed === "true");
   });
+  reference.onclick = () => {
+    const {time,playing} = scene;
+    reference.ariaPressed = String(reference.ariaPressed !== "true");
+    display();
+    scene.playing = playing;
+    scene.seek(time);
+  };
   $("file-kind").onchange = showFile;
   $("code-copy").onclick = async () => {
     try { await navigator.clipboard.writeText($("slot-code").textContent); toast("G-code를 복사했습니다."); }
@@ -149,7 +174,7 @@ function createMachiningView(request, alertUser) {
   };
   $("code-save").onclick = () => {
     const link = document.createElement("a");
-    link.download = plan.plan_id + (lifted() ? "-test.nc" : ".nc");
+    link.download = plan.names[$("file-kind").value];
     link.href = URL.createObjectURL(new Blob([$("slot-code").textContent], {type:"text/plain;charset=utf-8"}));
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href),1000);
@@ -157,19 +182,28 @@ function createMachiningView(request, alertUser) {
   $("upload").onclick = async () => {
     const dialog = $("file-confirm");
     const data = {plan_id:plan.plan_id,lifted:lifted(),confirm:true}, session = state;
-    $("file-summary").textContent = (data.lifted ? "시험용" : "가공용") + " · " + data.plan_id;
+    $("file-title").textContent = data.lifted ? "시험용을 UNIST에 올릴까요?" : "실제로 깎는 가공용을 UNIST에 올릴까요?";
+    $("file-summary").textContent = plan.names[$("file-kind").value] + " · 공구 " +
+      plan.input.tool_diameter_mm + " mm · 슬롯 " + plan.slots.length + "개 · 깊이 " + plan.input.depth_mm + " mm";
     dialog.returnValue = "";
     dialog.showModal();
     dialog.onclose = async () => {
       if (dialog.returnValue !== "yes" || session !== state || pending) return;
-      pending = true;
+      const signal = direction => document.dispatchEvent(new CustomEvent("upload", {detail:direction}));
+      pending = session.uploading = true;
+      controls();
+      alertUser();
       showFile();
+      signal("request");
       try {
-        await request("/dashboard/api/work/"+session.id+"/upload",data);
-        session.uploads.push(data);
-        toast("AARB 등록을 확인했습니다.");
-      } catch (error) { alertUser(error.message); }
-      finally { pending = false; if (state) showFile(); }
+        // 등록과 원본 대조까지 세 번의 AARB 요청을 기다립니다.
+        await request("/dashboard/api/work/"+session.id+"/upload",data,100000);
+        signal("response");
+      } catch (error) { signal("error"); alertUser(error.message); }
+      finally {
+        pending = session.uploading = false;
+        await refresh();
+      }
     };
   };
   return {view,mode,update};

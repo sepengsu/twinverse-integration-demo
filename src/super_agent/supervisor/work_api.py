@@ -54,7 +54,8 @@ class Workshop:
             "id": work.id, "revision": work.revision, "busy": work.busy, "uploading": work.uploading,
             "lines": work.lines, "table": work.table, "uploads": work.uploads,
             "plan_id": plan_id, "plan": None if plan_id == have else plan,
-            "reviewed": bool(plan_id and work.reviewed == plan_id),
+            "reviewed": bool(plan_id and work.reviewed == plan_id and work.plan_revision == work.revision and not work.waiting),
+            "offer": work.offer,
             "practice": bool(work.cau and work.cau["from"] == PRACTICE),
             "model": work.llm.model if work.llm.ready else "",
             "aarb": aarb.ready(self.config.unist), "has_cau": work.has_cau,
@@ -131,17 +132,19 @@ class Workshop:
         plan, lifted = work.plan, given.get("lifted")
         if not plan or not plan["possible"] or type(lifted) is not bool or given.get("confirm") is not True:
             return reply({"message": "파일을 선택하고 등록을 확인하세요."}, 400)
-        if work.plan_revision != work.revision or work.reviewed != plan["plan_id"] or given.get("plan_id") != work.reviewed:
-            return reply({"message": "계획이 변경되었거나 검토를 통과하지 못했습니다."}, 409)
-        if not aarb.ready(self.config.unist) or (work.cau and work.cau["from"] == PRACTICE):
-            return reply({"message": "AARB 설정과 공정조건의 출처를 확인하세요."}, 403)
-        if any(r["plan_id"] == work.reviewed and r["lifted"] == lifted for r in work.uploads):
-            return reply({"message": "이미 등록된 파일입니다."}, 409)
-        work.uploading = True
-        name = plan["global_task_id"] + ("-test.nc" if lifted else ".nc")
+        if work.plan_revision != work.revision or given.get("plan_id") != plan["plan_id"]:
+            return reply({"message": "계획이 변경되었습니다. 다시 확인하세요."}, 409)
+        if reason := work.why_not_upload(lifted):
+            return reply({"message": reason}, 409)
+        work.uploading, work.offer = True, None
+        name, kind = plan["names"]["lifted" if lifted else "real"], "시험용" if lifted else "가공용"
         try:
             result = await aarb.upload(self.config.unist, name, plan["lifted_gcode" if lifted else "gcode"], "milling")
             work.uploads.append({"plan_id": work.reviewed, "lifted": lifted, "name": name})
+            # UNIST Agent가 답한 것이 아니므로 UNIST의 말로 보이지 않게 합니다.
+            text = f"{kind} G-code를 UNIST 시스템에 올렸고, 원본과 일치하는지 확인했습니다. 이후 처리 결과는 UNIST에서 확인해 주세요."
+            work.lines.append({"who": "supervisor", "by": "규칙", "text": text})
+            work.memory.append({"role": "assistant", "content": text})
             return reply(result)
         except aarb.UploadError as exc:
             return reply({"message": str(exc)}, 502)

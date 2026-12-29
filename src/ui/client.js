@@ -17,10 +17,10 @@ const endpoint = () => root() + "/" + session.id;
 const get = key => { try { return sessionStorage.getItem(key); } catch { return null; } };
 const keep = (key, value) => { try { sessionStorage.setItem(key, value); } catch {} };
 const element = chatElement;
-const gallery = createMachiningView(api, alertUser);
+const gallery = createMachiningView(api, alertUser, refresh, controls);
 let lastMessages = "";
-async function api(path, body) {
-  const options = {cache: "no-store", signal: AbortSignal.timeout(12000)};
+async function api(path, body, timeout = 12000) {
+  const options = {cache: "no-store", signal: AbortSignal.timeout(timeout)};
   if (body) Object.assign(options, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   const response = await fetch(path, options);
   const result = await response.json();
@@ -59,7 +59,7 @@ function plot(points) {
 function controls() {
   const current = auto() ? null : session?.stages?.[session.completed];
   const busy = !!session?.busy, listening = !!recognition;
-  const locked = !session || busy || submitting || offline || (!auto() && (!session.configured || !current));
+  const locked = !session || busy || session.uploading || submitting || offline || (!auto() && (!session.configured || !current));
   draft.disabled = locked;
   draft.readOnly = listening;
   $("send").disabled = locked || listening || !draft.value.trim();
@@ -73,7 +73,7 @@ function controls() {
   $("mic").setAttribute("aria-pressed",String(listening));
   $("mic").querySelector("span").textContent = listening ? "인식 종료" : "음성 입력";
   $("listen").textContent = listening ? "듣는 중…" : "";
-  $("new").disabled = submitting || busy || listening;
+  $("new").disabled = submitting || busy || !!session?.uploading || listening;
   $("another").disabled = submitting;
   $("path-fields").disabled = locked || listening || $("path-fields").hidden;
   document.querySelectorAll(".examples button, .retry").forEach(button => button.disabled = locked || listening);
@@ -133,21 +133,28 @@ function showTurn(turn) {
 function workLine(line) {
   if (line.who === "user") return userText(line.text);
   if (line.who === "note") return element("p","work-note",line.text);
-  const node = element("div","work-line");
+  if (line.title === "검토" && line.order) {
+    // LLM이 남긴 검토 기록은 누구에게 하는 말이 아니므로 말풍선으로 보이지 않습니다.
+    const good = line.state === "done", check = element("p", "work-check" + (good ? "" : " again"),
+      good ? "✓ " + (line.picture ? "3D 그림과 수치로" : "수치로") + " 결과를 확인했습니다" : "↻ 결과가 지시와 달라 다시 맡깁니다");
+    check.title = line.text;
+    return check;
+  }
   const who = line.agent || "supervisor";
-  const pending = {cau_process:"가공 조건을 확인하고 있어요.", skku_robot:"슬롯 경로를 계산하고 있어요."};
+  const node = element("div", who === "supervisor" ? "work-line" : "work-line from-agency");
   const completed = {cau_process:"가공 조건을 확인했어요.", skku_robot:"슬롯 경로와 G-code를 생성했어요."};
-  const caption = line.state === "working" ? pending[who] || "진행 중" : line.state === "failed" ? "요청 실패" :
+  const caption = line.state === "working" ? "" : line.state === "failed" ? "요청 실패" :
     line.state === "refused" ? "조건 확인 필요" : line.title === "검토" ? "검토 완료" : completed[who] || "완료";
   const metrics = (line.values || []).map(([k,v]) => k+" "+v);
   if (line.title === "검토" && line.state === "done" && line.text && !line.order) metrics.unshift("검토 완료");
-  if (line.by && line.by !== "계산" && line.by !== "중앙대") metrics.push(line.by);
   const status = line.state === "working" ? "working" : ["failed","refused"].includes(line.state) ? "failed" : "completed";
-  const reply = chatReply({agent:who, status, text:line.text || caption, metrics});
+  const reply = chatReply({agent:who, status, text:line.text || caption, metrics, by:who === "supervisor" && line.by});
   if (line.task_id) {
-    const action = marker("통신 기록", line.task_id);
-    action.title = line.title + " · " + line.via + " 통신 기록 보기";
-    reply.querySelector(".chat-byline").append(action);
+    const trace = marker("", line.task_id);
+    trace.classList.add("chat-trace");
+    trace.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7h13l-3-3M17 13H4l3 3"/></svg>';
+    trace.title = trace.ariaLabel = line.title + " · " + line.via + " 통신 기록 보기";
+    reply.append(trace);
   }
   node.append(reply);
   return node;
@@ -163,14 +170,37 @@ function workMessages(rows) {
       messages[messages.length - 1] = {...check, text:line.text};
     } else messages.push(line);
   }
-  return messages.map(workLine);
+  // Supervisor와 한 기관이 주고받은 말은 이어지는 동안 카드 하나에 모읍니다. 사용자에게 하는 말은 카드 밖에 둡니다.
+  const nodes = [];
+  let partner, card;
+  messages.forEach((line, i) => {
+    const node = workLine(line);
+    node.dataset.row = i;
+    const other = line.title === "검토" && line.order ? partner : line.who === "supervisor" ? line.to :
+      line.agent !== "supervisor" && !line.needs_input && line.agent;
+    if (other && other !== partner) {
+      card = element("section", "talk");
+      card.ariaLabel = "Supervisor와 " + chatName(other) + "의 대화";
+      nodes.push(card);
+    }
+    partner = other;
+    if (other) card.append(node);
+    else nodes.push(node);
+  });
+  return nodes;
 }
 function messages(rows) {
   const signature = JSON.stringify(rows);
   if (signature === lastMessages) return;
+  const before = lastMessages ? JSON.parse(lastMessages) : [];
   lastMessages = signature;
   const box = $("conversation"), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 45;
   $("messages").replaceChildren(...(auto() ? workMessages(rows) : rows.map(showTurn)));
+  // 새로 온 말과, 기다리던 답으로 바뀐 말풍선만 떠오르게 합니다.
+  for (const node of $("messages").querySelectorAll("[data-row]")) {
+    const i = node.dataset.row;
+    node.classList.toggle("fresh", !before[i] || before[i].state === "working" && rows[i]?.state !== "working");
+  }
   $("welcome").hidden = rows.length > 0;
   if (atEnd || rows.length < 3) box.scrollTop = box.scrollHeight;
 }
@@ -219,7 +249,9 @@ function render(data) {
     isWork ? "메시지를 입력하세요" : prompts[data.completed] || "";
   $("helper").textContent = (isWork && data.model ? "대화와 3D 그림이 " + data.model + " 모델에 전송됩니다. " : "") +
     (!Recognition ? "이 브라우저에서는 텍스트로 입력하세요." : stage?.agent === "unist_task" ? "작업자 승인 후 Unity에서만 실행합니다." : privacy);
-  messages(rows);
+  // Supervisor가 생각하는 동안에는 Supervisor의 말풍선에서 기다립니다.
+  const thinking = isWork && data.busy && last?.state !== "working";
+  messages(thinking ? [...rows, {who:"supervisor", state:"working"}] : rows);
   controls();
 }
 
@@ -237,7 +269,7 @@ async function refresh() {
     if (data.revision > session.revision) draft.value = "";
     offline = false;
     render(data);
-    if (data.busy) schedule();
+    if (data.busy || data.uploading) schedule();
     else scheduleSnapshot();
   } catch (error) {
     if (session?.id !== sid) return;
@@ -273,7 +305,7 @@ async function openSession(reset=false) {
     data ||= await api(root(), {});
     keep(storageKey(),data.id);
     render(data);
-    if (data.busy) schedule();
+    if (data.busy || data.uploading) schedule();
     $("conversation").scrollTop = $("conversation").scrollHeight;
   } catch (error) {
     alertUser("대화를 열지 못했습니다. " + error.message + " 새 대화로 다시 시도하세요.");

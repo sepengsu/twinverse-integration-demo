@@ -7,6 +7,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import httpx
+
+from agent_shared.config import LlmConfig
 from super_agent.supervisor.cau_text import FEED, RPM, STEP, TOOL, decide
 from super_agent.supervisor.llm import Llm, LlmError
 from tests.test_kafka_transport import mixed_site
@@ -71,6 +74,29 @@ class DecisionTests(unittest.IsolatedAsyncioTestCase):
         choice = await self.interpret(apply(evidence(RPM, quote="4500 rpm", source="user"), reuse=[FEED, TOOL]),
                                      previous=VALUES, user_answers=[{"text": "4500 rpm", "asking_for": RPM}])
         self.assertEqual(choice.action, "apply")
+
+    async def test_repeating_what_the_user_already_said_is_fine(self):
+        # 사용자가 먼저 말한 공구 지름은 되묻는 질문의 답이 아니어서 user_answers에 없습니다. 모델은 그 값도 자주 다시 적습니다.
+        tool = evidence(TOOL, 2, "2 mm 엔드밀", "user")
+        values = apply(tool, evidence(RPM), evidence(FEED))
+        self.assertEqual((await self.interpret(values, confirmed={TOOL: 2})).action, "apply")
+        with self.assertRaises(LlmError):
+            await self.interpret(values, confirmed={TOOL: 6})
+        with self.assertRaises(LlmError):
+            await self.interpret(apply(tool, tool, evidence(RPM), evidence(FEED)), confirmed={TOOL: 2})
+
+    async def test_a_model_that_refuses_a_forced_tool_is_asked_freely(self):
+        forced = []
+
+        def answer(request):
+            forced.append("tool_choice" in json.loads(request.content))
+            return httpx.Response(400) if forced[-1] else httpx.Response(200, json={"choices": [{"message": use("decide_cau", action="inform")}]})
+
+        llm = Llm(LlmConfig(**{**LLM, "supervisor_agent_model": "openrouter:refuses-forced-tools"}))
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as llm.client:
+            for _ in range(2):
+                self.assertEqual((await decide(llm, mode="slots", cau=ANSWER, history=[])).action, "inform")
+        self.assertEqual(forced, [True, False, False])  # 두 번째부터는 바로 지정하지 않고 묻습니다.
 
     async def test_missing_required_value_forces_question(self):
         choice = await self.interpret(apply(evidence(RPM), evidence(TOOL)))

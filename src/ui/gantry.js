@@ -41,12 +41,16 @@ class Gantry {
     this.JawL.position.x = -this.JawR.position.x;
     this.Frame.position.set(home.x, (fixtureY - 60 + 291.75) / MM, home.z);
     this.floor = this.Frame.position.y * MM - 774;
+    this.home = home.clone();
   }
 
-  // SKKU의 슬롯 경로는 갠트리를 고정하고 수직 공구를 움직입니다.
+  // 갠트리 경로와 UNIST 예시에서만 앞뒤(X)와 높이(Z)를 갠트리가 담당합니다.
+  // 실제 장비는 X에서 테이블이 움직이지만, 시편을 붙들어 두고 보면 틀과 팔이 함께 움직이는 것과 같습니다.
   // 손목 중심의 수평 변위가 팔 각도에 따라 달라져 수렴할 때까지 다시 계산합니다.
-  move(target) {
-    const {shoulder, upper, elbow, fore, tip, Arm} = this;
+  move(target, moveGantry) {
+    const {shoulder, upper, elbow, fore, tip, Arm, home} = this;
+    this.Frame.position.z = home.z + (moveGantry ? target.z / MM : 0);
+    Arm.position.set(home.x, home.y + (moveGantry ? target.y / MM : 0), this.Frame.position.z);
     const x = target.x - Arm.position.x * MM - shoulder.x;
     const y = target.y - Arm.position.y * MM - shoulder.y - tip.y;
     const z = target.z - Arm.position.z * MM - shoulder.z;
