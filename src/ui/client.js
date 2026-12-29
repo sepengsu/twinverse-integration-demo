@@ -228,9 +228,26 @@ function render(data) {
   $("helper").textContent = (isWork && data.model ? "대화와 3D 그림이 " + data.model + " 모델에 전송됩니다. " : "") +
     (!Recognition ? "이 브라우저에서는 텍스트로 입력하세요." : stage?.agent === "unist_task" ? "작업자 승인 후 Unity에서만 실행합니다." : privacy);
   // Supervisor가 생각하는 동안에는 Supervisor의 말풍선에서 기다립니다.
-  const thinking = isWork && data.busy && rows.at(-1)?.state !== "working";
-  messages(thinking ? [...rows, {who:"supervisor", state:"working"}] : rows);
+  const shown = isWork ? inTurn(rows) : rows;
+  const thinking = isWork && data.busy && shown.at(-1)?.state !== "working";
+  messages(thinking ? [...shown, {who:"supervisor", state:"working"}] : shown);
   controls();
+}
+
+// 성균관대는 바로 계산해 부탁과 답이 한 번에 도착합니다. 그럴 때는 부탁을 먼저 보이고 답은 잠시 뒤에 보입니다.
+// 보이는 순서만 나눌 뿐 작업은 기다리지 않습니다.
+const PAUSE = 900;
+let seen = 0, hold = 0;
+function inTurn(rows) {
+  const asked = rows.findIndex((line, i) => i >= seen && line.who === "supervisor" && line.to && rows[i + 1] && rows[i + 1].state !== "working");
+  if (asked >= 0 && !hold) {
+    hold = Date.now() + PAUSE;
+    setTimeout(() => session && render(session), PAUSE + 20);
+  }
+  if (asked >= 0 && Date.now() < hold) return [...rows.slice(0, asked + 1), {...rows[asked + 1], state:"working", text:"", values:[]}];
+  hold = 0;
+  seen = rows.length;
+  return rows;
 }
 
 function schedule(delay=520) {
@@ -282,6 +299,8 @@ async function openSession(reset=false) {
     }
     data ||= await api(root(), {});
     keep(storageKey(),data.id);
+    hold = 0;
+    seen = data.lines?.length || 0;  // 이미 나눈 대화는 바로 모두 보입니다.
     render(data);
     if (data.busy) schedule();
     $("conversation").scrollTop = $("conversation").scrollHeight;
