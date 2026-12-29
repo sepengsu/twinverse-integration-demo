@@ -103,7 +103,7 @@ function createMachiningView(request, alertUser, refresh) {
     state = data;
     plan = next;
     if (changed) {
-      $("file-kind").value = "lifted";
+      $("file-kind").value = "real";
       showParams();
       display();
     }

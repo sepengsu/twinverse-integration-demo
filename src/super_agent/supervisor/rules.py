@@ -59,10 +59,10 @@ def next_step(work: Work, text: str) -> tuple[str, dict[str, Any]] | str:
     if sent:
         return sent.get("error") or "UNIST의 답을 받았습니다. 이어서 할 일을 알려 주세요."
     if not work.done and work.plan and SEND.search(text) and not read_wishes(text):
-        real, spindle, checks = "가공용" in text, work.plan["input"]["spindle_speed_rpm"], ". ".join(["", *work.plan["notes"]])
+        real, tool, spindle = "시험" not in text, work.plan["input"]["tool_diameter_mm"], work.plan["input"]["spindle_speed_rpm"]
         return "send_to_unist", {"real": real, "message": (
-            f"스핀들을 {spindle:,g} rpm으로 켜고, 첨부한 G-code로 가공한 뒤, 끝나면 스핀들을 꺼 주세요{checks}." if real else
-            f"스핀들은 켜지 말고, 첨부한 시험용 G-code를 돌려 주세요. 공구가 판 위 10 mm로 지나갑니다{checks}.")}
+            f"{tool:g} mm 엔드밀용 G-code입니다. 스핀들을 {spindle:,g} rpm으로 켜고, 첨부한 G-code로 가공한 뒤, 끝나면 스핀들을 꺼 주세요." if real else
+            "스핀들은 켜지 말고, 첨부한 시험용 G-code를 돌려 주세요. 공구가 판 위 10 mm로 지나갑니다.")}
     if not work.done and work.plan and not read_wishes(text) and not MATERIAL.search(text) and "중앙대" not in text:
         offered, number = work.plan["suggestion"], re.search(N, text)
         if offered and (number or YES.match(text)):

@@ -429,7 +429,8 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
             return {key: shape(item) for key, item in value.items()} if isinstance(value, dict) else [shape(item) for item in value] if isinstance(value, list) else type(value).__name__
 
         async with self.site(rules=True) as (room, _, _):
-            await room.say("가공용을 UNIST에 보내 주세요.")
+            waiting = await room.say("UNIST에 보내서 가공해 주세요.")  # 시험용이라고 말하지 않으면 바로 가공용입니다.
+            self.assertFalse(waiting["offer"]["lifted"])
             await room.click(True)
             events = (await room.client.get("/dashboard/api/snapshot")).json()["events"]
         body = next(e["data"]["body"] for e in events if e["kind"] == "kafka_request" and e["target"] == "unist_task")
@@ -440,6 +441,7 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
         text, data = shown["task"]["message"]["parts"]
         self.assertEqual(shown["signature"], _signature("example", {"request_id": shown["request_id"], "message": text["text"], "file": data["data"]["file"]}))
         self.assertRegex(body["task"]["message"]["parts"][0]["text"], "스핀들을 6,000 rpm으로 켜고, 첨부한 G-code로 가공한 뒤, 끝나면 스핀들을 꺼 주세요")
+        self.assertNotIn("확인", body["task"]["message"]["parts"][0]["text"])  # UNIST Agent가 확인할 수 없는 일로 멈추지 않게 합니다.
 
     async def test_unist_does_only_what_we_signed_and_only_once(self) -> None:
         for token in ("", "other-word"):  # 토큰을 안 적었거나 서로 다를 때
