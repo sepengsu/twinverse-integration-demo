@@ -98,6 +98,12 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         await page.wait_for_function("document.getElementById('review-state').innerText.includes('검토 완료')")
         assert await page.is_visible("#mill-host canvas")
         assert "슬롯 3개" in await page.inner_text("#mill-heading")
+        assert await page.get_attribute('[data-look="로봇"]', "aria-pressed") == "true"
+        assert await page.is_visible("#cut-detail")
+        await page.click('[data-look="전체"]')
+        await page.click("#cut-detail")
+        assert await page.get_attribute('[data-look="기본"]', "aria-pressed") == "true"
+        assert not await page.is_visible("#cut-detail")
         await page.click('[data-look="위"]')
         await page.click('[data-look="기본"]')
         await page.click('[data-layer="sizes"]')

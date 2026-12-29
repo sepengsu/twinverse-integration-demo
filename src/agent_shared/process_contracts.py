@@ -73,6 +73,21 @@ class ProcessPlanArtifact(CauContract):
     cau_report: CauReport | None = None
     deterministic: bool = True
 
+    @property
+    def answer(self) -> str:
+        """채팅에는 잘린 작업 설명보다 중앙대가 보낸 답변 원문을 우선합니다."""
+        if self.cau_report:
+            for message in reversed(self.cau_report.messages):
+                text = message.get("content")
+                role = str(message.get("role") or message.get("type") or "assistant").lower()
+                if role in {"assistant", "ai", "agent", "model", "aimessage"} and isinstance(text, str) and text.strip():
+                    return text.strip()
+        return self.operations[0].description if self.operations else ""
+
+    @property
+    def needs_input(self) -> bool:
+        return self.cau_report is not None and self.cau_report.metadata.get("needs_input") is True
+
 
 class EquipmentSelectionRequest(CauRequest):
     capability: Literal["equipment_selection"] = "equipment_selection"

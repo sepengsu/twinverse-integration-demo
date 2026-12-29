@@ -21,7 +21,7 @@ from super_agent.supervisor import agent
 from super_agent.supervisor.rules import read_wishes
 from tests.site_support import free_port, serve
 from tests.test_kafka_transport import mixed_site
-from tools.cau_connector import make_plan
+from tools.cau_connector import InvalidAnswer, make_plan
 
 
 PICTURE = "data:image/jpeg;base64," + base64.b64encode(b"picture").decode()
@@ -74,7 +74,7 @@ def sources(state: dict[str, Any]) -> dict[str, str]:
 
 
 @contextlib.asynccontextmanager
-async def desk(answers: list[dict[str, Any]] | None = None, cau: dict[str, Any] | None = None, camera: bool = True, blind: bool = False, **unist: Any) -> AsyncIterator[tuple[Desk, list[dict[str, Any]]]]:
+async def desk(answers: list[dict[str, Any]] | None = None, cau: dict[str, Any] | None = None, camera: bool = True, blind: bool = False, *, cau_ask=None, **unist: Any) -> AsyncIterator[tuple[Desk, list[dict[str, Any]]]]:
     """answers를 주면 LLM 대역이 차례로 그 답을 합니다. 없으면 LLM 없이 규칙으로 움직입니다. cau는 중앙대 Agent가 할 답이고, blind는 그림을 못 읽는 LLM입니다."""
     asked: list[dict[str, Any]] = []
 
@@ -99,7 +99,7 @@ async def desk(answers: list[dict[str, Any]] | None = None, cau: dict[str, Any] 
     llm = {"supervisor_agent_url": f"http://127.0.0.1:{port}", "keys": {"openrouter": "test-key"},
            "work_llm_enabled": answers is not None, "supervisor_agent_model": "openrouter:test-model"}
     helpers = Starlette(routes=[Route("/chat/completions", complete, methods=["POST"])])
-    async with serve(helpers, port), mixed_site(process=process, llm=llm, unist=unist) as client:
+    async with serve(helpers, port), mixed_site(process=process, cau_ask=cau_ask, llm=llm, unist=unist) as client:
         with patch.object(agent, "PICTURE_WAIT", 5.0 if camera else 0.1):
             work = Desk(client, camera)
             await work.create()
@@ -144,6 +144,54 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((called(more), len(more["plan"]["slots"]), more["plan"]["input"]["tool_diameter_mm"]), (["skku_robot"], 5, 6))
             material = await work.say("재질을 SUS304로 바꾸면?")
             self.assertEqual(called(material), ["cau_process", "skku_robot"])
+
+    async def test_cau_followups_resume_the_same_job(self):
+        calls = []
+        questions = ["판재의 재질을 알려 주세요.", "현재 공구를 그대로 쓸까요?"]
+        answer = "확정한 조건입니다. " + "상세 설명 " * 100 + "마지막 문장입니다."
+        values = {"spindle_speed_rpm": 4500, "feed_rate_mm_min": 420, "tool_diameter_mm": 6, "step_down_mm": 0.2}
+
+        async def ask(*, thread_id, message):
+            calls.append((thread_id, message))
+            if len(calls) <= len(questions):
+                return {"answer": questions[len(calls) - 1], "result": None}
+            return {"answer": answer, "result": {"material": "AL6061", "conditions": values}}
+
+        async with desk(cau_ask=ask) as (work, _):
+            for text, question in zip(("슬롯 4개, 깊이 2 mm", "AL6061"), questions):
+                state = await work.say(text)
+                self.assertEqual(called(state), ["cau_process"])
+                self.assertIsNone(state["plan_id"])
+                self.assertFalse(state["reviewed"])
+                self.assertTrue(state["lines"][-1]["needs_input"])
+                self.assertEqual(state["lines"][-1]["text"], question)
+            state = await work.say("네")
+            self.assertEqual(called(state), ["cau_process", "skku_robot"])
+            self.assertEqual(latest(state)[0]["text"], answer)
+            self.assertEqual({thread for thread, _ in calls}, {state["id"]})
+            self.assertEqual([text for _, text in calls[1:]], ["AL6061", "네"])
+            ids = [line["task_id"] for line in state["lines"] if line.get("agent") == "cau_process"]
+            self.assertEqual(len(set(ids)), 3)
+            job = state["plan"]["input"]
+            self.assertEqual((job["slot_count"], job["depth_mm"]), (4, 2))
+            self.assertEqual({k: job[k] for k in values}, values)
+            self.assertEqual({sources(state)[k] for k in values}, {"중앙대"})
+
+    def test_explicit_result_never_uses_old_conditions(self):
+        packet = {"request_id": "r", "global_task_id": "t", "constraints": {"equipment_limits": {"max_feed_mm_min": 600}}}
+        row = {"spindle_speed_rpm": 4500, "feed_rate_mm_min": 420}
+        reply = {"answer": "재질은 무엇인가요?", "result": None, "table": [row], "progress": "비공개"}
+        plan = make_plan(packet, reply)
+        self.assertFalse(plan["operations"])
+        self.assertTrue(plan["cau_report"]["metadata"]["needs_input"])
+        self.assertNotIn("비공개", str(plan))
+        for bad in ("", {}, {"conditions": []}, {"conditions": {"spindle_speed_rpm": 1}},
+                    {**row, "feed_rate_mm_min": 601}, {**row, "demo": True}, {**row, "tool_diameter_mm": False},
+                    {**row, "step_down_mm": -1}, {**row, "spindle_speed_rpm": float("nan")}):
+            with self.subTest(result=bad), self.assertRaises(InvalidAnswer):
+                make_plan(packet, {**reply, "result": bad})
+        with self.assertRaises(InvalidAnswer):
+            make_plan(packet, {"answer": " ", "result": None})
 
     async def test_uses_the_table_of_the_real_cau_agent(self) -> None:
         table = [{"조건": "A", "공구 직경(mm)": 8, "회전수(rpm)": 9000, "이송속도(mm/min)": 480, "절입 깊이(mm)": 0.4}]
@@ -217,6 +265,24 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LlmTests(unittest.IsolatedAsyncioTestCase):
+    async def test_question_blocks_parallel_tools_until_the_user_replies(self):
+        replies = iter([{"answer": "재질은요?", "result": None}, {"answer": "조건 확정", "result": {
+            "spindle_speed_rpm": 4500, "feed_rate_mm_min": 420, "tool_diameter_mm": 6, "step_down_mm": 0.2,
+        }}])
+        combined = use("make_gcode", slot_count=3, depth_mm=1)
+        combined["tool_calls"].extend(use("ask_cau", question="공정조건")["tool_calls"])
+        answers = [combined, use("make_gcode", slot_count=3, depth_mm=1), use("judge", ok=True, seen="슬롯 세 개"), {"content": "완료"}]
+        async with desk(answers, cau_ask=lambda **kwargs: next(replies)) as (work, asked):
+            state = await work.say("6 mm 엔드밀, 4500 rpm, 이송 420 mm/min으로 슬롯 3개")
+            self.assertEqual((called(state), len(asked)), (["cau_process"], 1))
+            self.assertEqual(state["lines"][-1]["text"], "재질은요?")
+            state = await work.say("AL6061")
+            self.assertEqual(called(state), ["cau_process", "skku_robot"])
+            tools = [m for m in asked[1]["messages"] if m["role"] == "tool"]
+            self.assertEqual([m["tool_call_id"] for m in tools], ["call-ask_cau", "call-make_gcode"])
+            self.assertIn("skipped", json.loads(tools[-1]["content"]))
+            self.assertTrue(state["reviewed"])
+
     async def test_llm_chooses_agents_and_corrects_itself(self) -> None:
         answers = [use("ask_cau", question="AL6061 방열용 홈", material="AL6061"), use("make_gcode", slot_count=20, depth_mm=2, direction="y"),
                    use("make_gcode", slot_count=5, depth_mm=2, direction="y"), use("judge", ok=True, seen="홈 5개가 고르게 놓임"), {"content": "방열용 홈 5개를 만들었습니다."}]

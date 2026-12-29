@@ -18,10 +18,11 @@ from skku.app import create_skku_app
 from super_agent.supervisor.app import create_supervisor_app
 from tests.site_support import contract_handler, free_port, serve, until
 from tests.test_path_execution import SMALL, visit
+from tools import cau_connector
 
 
 @contextlib.asynccontextmanager
-async def mixed_site(broker="", *, process=None, llm=None, unist=None, supervisor_mode="autonomous"):
+async def mixed_site(broker="", *, process=None, cau_ask=None, llm=None, unist=None, supervisor_mode="autonomous"):
     """실제 브로커가 없으면 KafkaLink의 바이트 전송만 메모리에서 대체합니다."""
     config = load_config("config/unist_visit.yaml", "site.env.example", site_mode="aws")
     config.kafka.bootstrap_servers = broker or "test.invalid:9092"
@@ -35,6 +36,11 @@ async def mixed_site(broker="", *, process=None, llm=None, unist=None, superviso
     skku.a2a.base_url = f"http://127.0.0.1:{skku.a2a.port}"
     roles = ("cau_process", "unist_task")
     receivers = {}
+    connector = None
+
+    class Producer:
+        async def send_and_wait(self, topic, body, *, key):
+            receivers[topic](body)
 
     async def start(link):
         receivers[link.topic] = link.receive
@@ -44,6 +50,8 @@ async def mixed_site(broker="", *, process=None, llm=None, unist=None, superviso
         if topic != config.kafka.reply_topic:
             message = KafkaRequestEnvelope.model_validate_json(body)
             assert message.global_task_id == key
+        if connector and topic == cau_connector.REQUEST:
+            return await connector.receive(body)
         receivers[topic](body)
 
     async with contextlib.AsyncExitStack() as stack:
@@ -64,6 +72,10 @@ async def mixed_site(broker="", *, process=None, llm=None, unist=None, superviso
             stack.enter_context(patch.object(KafkaLink, "send", send))
 
         for role in roles:
+            if role == "cau_process" and cau_ask is not None and not broker:
+                connector = cau_connector.Worker(Producer(), cau_connector.Planner(cau_ask, None))
+                stack.push_async_callback(connector.close)
+                continue
             agent = config.require_agent(role)
             card, handler = contract_handler(agent, process)
             stack.push_async_callback(handler.aclose)
@@ -108,6 +120,41 @@ class KafkaTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(any(r["correlation_id"] == req["correlation_id"] and
                                 r["source_agent"] == req["target_agent"] for r in replies))
         self.assertEqual({e["target"] for e in events if e["kind"] == "http_request"}, {"skku_robot"})
+
+    async def test_question_stops_chained_workflows_before_skku(self):
+        async with mixed_site(cau_ask=lambda **kw: {"answer": "재질은요?", "result": None}) as client:
+            for mode in ("process_then_robot", "process_path_execution"):
+                body = visit("Q-" + mode, workflow_mode=mode)
+                state = (await client.post("/workflow", json=body)).raise_for_status().json()
+                self.assertEqual(state["status"], "input_required", state)
+                self.assertEqual(set(state["artifacts"]), {"process_plan"})
+                self.assertTrue(state["artifacts"]["process_plan"]["cau_report"]["metadata"]["needs_input"])
+            events = (await client.get("/dashboard/api/snapshot")).json()["events"]
+            self.assertEqual([e["target"] for e in events if e["kind"] == "delegation_started"], ["cau_process"] * 2)
+
+    async def test_question_keeps_the_same_scenario_step(self):
+        calls = []
+
+        def ask(*, thread_id, message):
+            calls.append((thread_id, message))
+            if len(calls) == 1:
+                return {"answer": "재질은 무엇인가요?", "result": None}
+            return {"answer": "조건을 확인했습니다.", "result": {"spindle_speed_rpm": 4500, "feed_rate_mm_min": 420}}
+
+        async with mixed_site(supervisor_mode="scenario", cau_ask=ask) as client:
+            session = (await client.post("/client/api/sessions")).json()
+            url = "/client/api/sessions/" + session["id"]
+            for i, text in enumerate(("조건 추천", "AL6061", "조정", "확정")):
+                reply = await client.post(url, json={"revision": i, "text": text})
+                self.assertEqual(reply.status_code, 202, reply.text)
+                async with asyncio.timeout(20):
+                    while (session := (await client.get(url)).json())["busy"]:
+                        await asyncio.sleep(.02)
+                self.assertEqual(session["completed"], i, session["turns"][-1])
+            self.assertTrue(session["turns"][0]["needs_input"])
+            self.assertEqual([turn["step"] for turn in session["turns"]], [1, 1, 2, 3])
+            self.assertEqual(calls[1], (session["id"], "AL6061"))
+            self.assertEqual({thread for thread, _ in calls}, {session["id"]})
 
     async def test_client_six_calls(self):
         async with mixed_site(supervisor_mode="scenario") as client:

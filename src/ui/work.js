@@ -39,7 +39,18 @@ function createMachiningView(request, alertUser) {
   async function startScene() {
     try {
       const {MillingScene} = await import("./scene.js");
-      scene = new MillingScene($("mill-host"),reportTime);
+      let gantry;
+      try {
+        const {loadGantry} = await import("./gantry.js");
+        gantry = await loadGantry();
+      } catch (error) {
+        console.warn("UNIST CAD", error);
+        alertUser("UNIST 모델을 불러오지 못해 시편과 공구만 표시합니다.");
+        document.querySelectorAll('[data-look="전체"],[data-look="로봇"]').forEach(button => button.hidden = true);
+        selectCamera("기본");
+      }
+      scene = new MillingScene($("mill-host"),reportTime,gantry,$("cut-detail"));
+      scene.side = document.querySelector('[data-look][aria-pressed="true"]').dataset.look;
       display();
     } catch {
       $("no-gl").hidden = false;
@@ -49,7 +60,9 @@ function createMachiningView(request, alertUser) {
   }
   function display() {
     const spec = plan?.input.specimen || plate;
-    $("mill-heading").textContent = plan?.possible ? "슬롯 " + plan.slots.length + "개 · 깊이 " + plan.input.depth_mm + " mm" : "시편 미리보기";
+    $("mill-heading").textContent = plan?.possible
+      ? "슬롯 " + plan.slots.length + "개 · 깊이 " + plan.input.depth_mm + " mm"
+      : scene?.gantry ? "UNIST 갠트리 로봇" : "시편 미리보기";
     $("mill-size").textContent = [spec.length_mm,spec.width_mm,spec.thickness_mm].join(" × ") + " mm";
     $("layers").hidden = $("player").hidden = !scene || !plan?.possible;
     if (!scene) return;
@@ -119,10 +132,12 @@ function createMachiningView(request, alertUser) {
     reportTime(scene);
   };
   $("seek").oninput = event => { scene.playing = false; scene.seek(event.target.value / 1000 * scene.duration); };
-  document.querySelectorAll("[data-look]").forEach(b => b.onclick = () => {
-    scene?.look(b.dataset.look);
-    document.querySelectorAll("[data-look]").forEach(x => x.ariaPressed = String(b === x));
-  });
+  function selectCamera(name) {
+    scene?.look(name);
+    document.querySelectorAll("[data-look]").forEach(button => button.ariaPressed = String(button.dataset.look === name));
+  }
+  $("cut-detail").onclick = () => selectCamera("기본");
+  document.querySelectorAll("[data-look]").forEach(b => b.onclick = () => selectCamera(b.dataset.look));
   document.querySelectorAll("[data-layer]").forEach(b => b.onclick = () => {
     b.ariaPressed = String(b.ariaPressed !== "true");
     scene?.toggle(b.dataset.layer,b.ariaPressed === "true");

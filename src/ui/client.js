@@ -141,7 +141,7 @@ function workLine(line) {
     line.state === "refused" ? "조건 확인 필요" : line.title === "검토" ? "검토 완료" : completed[who] || "완료";
   const metrics = (line.values || []).map(([k,v]) => k+" "+v);
   if (line.title === "검토" && line.state === "done" && line.text && !line.order) metrics.unshift("검토 완료");
-  if (line.by && line.by !== "계산") metrics.push(line.by);
+  if (line.by && line.by !== "계산" && line.by !== "중앙대") metrics.push(line.by);
   const status = line.state === "working" ? "working" : ["failed","refused"].includes(line.state) ? "failed" : "completed";
   const reply = chatReply({agent:who, status, text:line.text || caption, metrics});
   if (line.task_id) {
@@ -213,10 +213,11 @@ function render(data) {
   $("examples").replaceChildren(...suggestions.map(text => {
     const b = element("button","",text); b.type = "button"; b.onclick = () => fill(text); return b;
   }));
-  draft.placeholder = isWork ? "메시지를 입력하세요" : prompts[data.completed] || "";
+  const rows = data.lines || data.turns;
+  draft.placeholder = rows.at(-1)?.needs_input ? "중앙대 질문에 답해 주세요" : isWork ? "메시지를 입력하세요" : prompts[data.completed] || "";
   $("helper").textContent = (isWork && data.model ? "대화와 3D 그림이 " + data.model + " 모델에 전송됩니다. " : "") +
     (!Recognition ? "이 브라우저에서는 텍스트로 입력하세요." : stage?.agent === "unist_task" ? "작업자 승인 후 Unity에서만 실행합니다." : privacy);
-  messages(data.lines || data.turns);
+  messages(rows);
   controls();
 }
 

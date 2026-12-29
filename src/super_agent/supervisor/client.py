@@ -48,6 +48,7 @@ class ClientSession:
     site: UnistSiteConfig
     id: str = field(default_factory=lambda: uuid4().hex)
     completed: int = 0
+    awaiting_cau: bool = False
     turns: list[dict[str, Any]] = field(default_factory=list)
     conditions: MachiningConditions | None = None
     path: SurfacePathArtifact | None = None
@@ -84,6 +85,8 @@ class ClientSession:
         )
         if agent == "cau_process":
             payload = process_request(request, self.site)
+            if self.awaiting_cau:
+                payload["constraints"]["follow_up"] = True
         elif agent == "skku_robot":
             if self.conditions is None:
                 raise ValueError("먼저 공정 조건을 확정하세요.")
@@ -110,6 +113,8 @@ class ClientSession:
 
     def fail(self, error: str) -> None:
         self.turns[-1].update(status="failed", answer=error[:800])
+        if self.awaiting_cau:
+            self.turns[-1]["needs_input"] = True
 
     def finish(self, request: WorkflowRequest, state: SharedTaskState) -> None:
         if state.status != WorkflowStatus.COMPLETED:
@@ -122,19 +127,18 @@ class ClientSession:
             self.fail(f"기관 응답을 확인해 주세요. {exc}")
             return
         self.turns[-1].update(status="completed", **result)
-        self.completed += 1
+        self.awaiting_cau = result.get("needs_input", False)
+        if not self.awaiting_cau:
+            self.completed += 1
 
     def _accept(self, request: WorkflowRequest, artifacts: dict[str, Any]) -> dict[str, Any]:
         if request.agent_id == "cau_process":
             plan = ProcessPlanArtifact.model_validate(artifacts["process_plan"])
             if plan.request_id != request.request_id:
                 raise ValueError("공정 계획의 요청 ID가 다릅니다.")
-            report = plan.cau_report
-            text = next((m["content"] for m in reversed(report.messages if report else [])
-                         if isinstance(m.get("content"), str) and m["content"].strip()), "")
-            if not text and plan.operations:
-                text = plan.operations[0].description
-            response: dict[str, Any] = {"answer": text or f"{plan.machine_id} 공정 계획을 받았습니다."}
+            if plan.needs_input:
+                return {"answer": plan.answer, "needs_input": True}
+            response: dict[str, Any] = {"answer": plan.answer or f"{plan.machine_id} 공정 계획을 받았습니다."}
             # 앞의 두 답변에는 조건이 아직 없을 수 있습니다.
             try:
                 conditions = machining_conditions(plan, self.site.limits)

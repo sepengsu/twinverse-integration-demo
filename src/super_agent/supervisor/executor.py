@@ -286,6 +286,13 @@ class SupervisorWorkflowExecutor:
             if artifact.global_task_id != request.global_task_id:
                 raise ValueError("CAU ProcessPlanArtifact.global_task_id does not match workflow.")
             validate_cau_report(artifact, request, self.site)
+            # 대화의 단일 호출은 질문을 그대로 돌려줍니다. 연쇄 실행은 후속 기관을 부르기 전에 멈춥니다.
+            if artifact.needs_input and request.workflow_mode != "direct":
+                state = await self.state_store.save_artifact(request.global_task_id, "process_plan", artifact)
+                graph.mark_input_required(node.task_node_id, artifact.answer, a2a_task_id=result.task_id)
+                state.status = WorkflowStatus.INPUT_REQUIRED
+                state.tasks = _clone_tasks(graph)
+                return await self._update_state(state)
             conditions = machining_conditions(artifact, self.site.limits) if request.workflow_mode == "process_path_execution" else None
             state = await self.state_store.save_artifact(request.global_task_id, "process_plan", artifact)
             if conditions is not None:

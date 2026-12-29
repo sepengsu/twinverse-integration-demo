@@ -1,8 +1,43 @@
-# Super Agent
+# Twinverse 통합 데모
+
+`jaewon-integration`에서는 **메인 PC에서 Supervisor와 SKKU**를 실행합니다. 중앙대와 UNIST의 에이전트는 각 기관 PC에서 실행하며, 이 브랜치에는 두 기관의 서버가 포함되어 있지 않습니다.
+
+| 담당 | 통신과 역할 | 안내 |
+| --- | --- | --- |
+| 메인 PC | Supervisor가 대화를 관리하고 로컬 SKKU에 A2A HTTP로 경로와 G-code 생성을 요청합니다. | [실행 방법](#통합-대시보드-시작) · [체크리스트](#업데이트-체크리스트) |
+| 중앙대 | Kafka에서 `process_planning` 요청을 받아 기존 Supervisor의 추가 질문 또는 확정 조건을 돌려줍니다. | [CAU Wiki](https://github.com/sepengsu/twinverse-integration-demo/wiki/CAU-Integration) · [저장소 문서](wiki/CAU-Integration.md) |
+| UNIST | Kafka에서 `task_execution` 요청의 경로점을 받아 작업자 승인 후 Unity 시뮬레이션 결과를 돌려줍니다. | [UNIST Wiki](https://github.com/sepengsu/twinverse-integration-demo/wiki/UNIST-Integration) · [저장소 문서](wiki/UNIST-Integration.md) |
+
+**G-code를 어디까지 전달하나요?** 자율 작업실에서 SKKU가 생성한 `.nc`는 대시보드에서 검토·저장하며, 설정에 따라 AARB에 수동 등록할 수 있습니다. 6단계 시나리오에서 UNIST로 전송하는 데이터는 표면 경로점 `targets[]`입니다. 슬롯 G-code의 Kafka 자동 전송은 아직 구현되지 않았습니다.
+
+## 업데이트 체크리스트
+
+체크한 항목은 이 브랜치에 구현된 기능입니다. 현장 PC에서 확인할 항목과 후속 개발은 따로 표시했습니다.
+
+### 구현 완료
+
+- [x] **대화** — 텍스트·음성 입력, 채팅 이력, 통신 중인 에이전트 강조, 프로젝트에 저장한 [Supervisor 및 기관 아이콘](src/ui/icon/README.md).
+- [x] **중앙대** — `answer`와 `result` 수신, 추가 질문 시 같은 `thread_id` 유지 및 SKKU 호출 보류.
+- [x] **SKKU** — 공정조건과 `step_down_mm`을 반영한 슬롯 경로 생성, 시험용·가공용 G-code 분리.
+- [x] **3D 미리보기** — [UNIST 갠트리 모델](src/ui/models/README.md)로 G-code 재생, 전체·로봇·가공·위·옆 시점 지원.
+- [x] **UNIST 요청** — 6단계 시나리오의 최종 경로를 `task_execution`으로 전달하고 `task_result` 수신.
+
+### 현장 점검
+
+- [ ] **공통** — 세 PC의 브로커 설정을 맞추고 각 기관 워커를 하나씩 시작합니다. 메인 PC에서 `aws check`와 `aws ping`으로 토픽, `round_trip`, `unity_ready`를 확인합니다.
+- [ ] **중앙대** — 실제 Supervisor가 추가 질문을 한 뒤 앞선 입력을 유지하는지 확인합니다. 최종 회전수·이송속도·회당 절입을 대시보드의 **가공 조건**과 대조합니다.
+- [ ] **SKKU** — 사용자 지정값과 상한 적용 여부를 확인하고, 최종 절입 깊이를 생성된 G-code의 Z 단계와 비교합니다.
+- [ ] **UNIST** — Unity에서 승인·거절을 각각 시험하고 경로의 `path_id`가 요청과 결과에서 같은지 확인합니다.
+- [ ] **AARB 사용 시** — 검토한 파일을 직접 등록하고 등록 결과와 파일 일치 여부를 확인합니다.
+
+### 후속 개발
+
+- [ ] “공구가 5번 왕복하는 이유가 뭐야?” 같은 설명 요청에서 횟수를 공구 지름으로 해석하지 않도록 구분합니다.
+- [ ] UNIST와 G-code 파일 수신·무결성 검증·중복 처리 방식을 합의한 후 송수신 양쪽에 구현합니다. 파일 수신과 실행 승인은 분리합니다.
 
 ## 통합 대시보드 시작
 
-이 작업본에서는 Supervisor와 SKKU만 메인 PC에서 실행합니다. CAU와 UNIST는 각각 별도 PC에서 A2A 요청을 받습니다. 두 기관의 실행 폴더는 이 작업본에 포함되어 있지 않습니다.
+Python 3.12와 uv를 준비하고 PowerShell에서 저장소 루트를 엽니다. **메인 PC만으로 확인**하려면 `.\demo.cmd setup` 이후 `.\demo.cmd local`을 실행하고 슬롯 예시를 선택하세요. **세 PC를 AWS Kafka로 연결**할 때는 아래 순서로 진행합니다.
 
 1. PowerShell에서 `.\demo.cmd setup`을 실행하고 생성된 `site.env`의 `KAFKA_BOOTSTRAP_SERVERS`에 공통 브로커의 `호스트:포트`를 입력합니다. 현재 메인 클라이언트 설정은 별도 인증 옵션을 지정하지 않습니다.
 2. CAU와 UNIST PC에서 각각 하나의 워커를 실행합니다. 요청 토픽은 `a2a.cau_process.request`, `a2a.unist_task.request`이며 응답은 둘 다 `a2a.supervisor.reply`로 보냅니다. SKKU는 메인 PC에서 HTTP로 연결됩니다.
@@ -16,7 +51,7 @@ AWS에서는 `site.env`, 로컬에서는 `.env`에 다음 중 한 줄을 넣고 
 | 설정 | 동작 |
 | --- | --- |
 | `SUPERVISOR_MODE=autonomous` | 기본값. 자연어로 슬롯 계획을 만들고 3D, 가공 조건, G-code를 검토합니다. |
-| `SUPERVISOR_MODE=scenario` | 입력할 때마다 CAU 3회 → SKKU 2회 → UNIST 1회 순으로 한 단계씩 진행합니다. 원격 워커가 필요합니다. |
+| `SUPERVISOR_MODE=scenario` | CAU 3단계 → SKKU 2단계 → UNIST 1단계 순으로 진행합니다. CAU가 추가 질문을 하면 같은 단계에서 답합니다. 원격 워커가 필요합니다. |
 
 서버는 선택한 대화 API만 제공합니다. 브라우저에서 주소나 저장된 설정을 바꿔도 대화 방식은 바뀌지 않습니다. 이 설정은 기관별 HTTP와 Kafka 연결 방식을 변경하지 않습니다.
 
@@ -43,13 +78,16 @@ CAU 요청은 공통 `thread_id`를 사용합니다. 세 번째 `process_plan`�
 
 `SUPERVISOR_MODE=autonomous`에서 작업 대화에 자연어로 슬롯 계획을 입력합니다.
 
-- AWS 모드에서 “6 mm 엔드밀로 슬롯 3개, 깊이 1 mm”를 보내면 CAU에 공정조건을 묻고 SKKU에 슬롯 가공 계획을 요청합니다. 이어서 “두 개로 바꿔 줘”라고 하면 기존 조건을 재사용합니다. 지름이 없으면 입력을 요청합니다.
+- AWS 모드에서 “6 mm 엔드밀로 슬롯 3개, 깊이 1 mm”를 보내면 CAU에 공정조건을 묻고 SKKU에 슬롯 가공 계획을 요청합니다. CAU가 추가 질문을 하면 같은 대화에서 답합니다. 공구 지름을 사용자와 CAU 모두 지정하지 않으면 입력을 요청합니다.
 - 로컬에서는 외부 워커 연결이 없어도 화면의 예시를 눌러 SKKU 계획을 확인할 수 있습니다. 공구 지름, 회전수, 이송속도를 포함하세요. 화면 예시는 소프트웨어 테스트에 쓰는 값입니다.
-- **3D 미리보기**는 생성된 G-code를 다시 읽어 판재와 공구 경로를 그립니다. 마우스로 회전·확대하고 치수와 도달 범위 표시를 전환할 수 있습니다. **가공 조건**은 각 수치의 출처와 상한 적용 내역을 보여 줍니다. **통신 기록**에서 실행별 A2A 데이터를 확인하세요.
+- **3D 미리보기**는 브라우저에서 생성된 G-code를 읽어 갠트리 로봇, 판재와 공구 경로를 그립니다. 마우스로 회전·확대하고 치수와 도달 범위 표시를 전환할 수 있습니다. 이 화면은 UNIST Unity나 실장비와 실시간으로 동기화되지 않습니다.
+- **가공 조건**은 각 수치의 출처와 상한 적용 내역을 보여 줍니다. **통신 기록**에서 실행별 A2A 데이터를 확인하세요.
 - **G-code**에서 시험용과 가공용 파일을 구분해 검토하고 저장합니다. 작업실은 판재 모서리를 기준으로 슬롯을 계산합니다. 6단계의 작업 원점과 경로점 검증은 별도로 유지됩니다. 작업실은 UNIST 시뮬레이션을 자동으로 호출하지 않습니다.
 - **AARB 등록**은 `AARB_URL`과 `AARB_TOKEN`이 설정됐을 때 표시됩니다. 현재 계획의 검토가 완료된 후 사용자가 파일을 선택해 등록을 확인해야 합니다. 연습용 조건은 등록할 수 없습니다. 파일 등록과 UNIST 장비 실행은 별개입니다.
 
 ### 중앙대 PC 연결
+
+[중앙대 연동 가이드](wiki/CAU-Integration.md)에 함수 연결 예시, 응답 작성용 프롬프트와 추가 질문 시험 방법을 정리했습니다.
 
 [중앙대 워커](tools/cau_connector.py)를 기존 중앙대 프로젝트에 두고 해당 PC의 `site.env`에서 `CAU_ENTRYPOINT=supervisor:ask`를 실제 함수에 맞춥니다. `KAFKA_BOOTSTRAP_SERVERS`는 메인 PC와 같은 값을 사용합니다. 기존 워커를 교체할 때 한 프로세스만 실행합니다.
 
@@ -59,7 +97,35 @@ python cau_connector.py --check
 python cau_connector.py
 ```
 
-함수는 `thread_id`, `message`를 키워드 인자로 받습니다. 최종 공정조건의 `spindle_speed_rpm`, `feed_rate_mm_min`과 작업실용 `tool_diameter_mm`, `step_down_mm`를 같은 표 행에 담으면 워커가 함께 전달합니다. 기존 6단계의 첫 두 요청은 텍스트 답변도 허용합니다.
+동기 또는 비동기 함수가 `ask(*, thread_id, message)`로 호출됩니다. `--check`는 설정과 함수 인자만 확인합니다. HTTP 서버, 별도 토픽, `progress` 반환값은 필요 없습니다.
+
+추가 정보가 필요하면 아래처럼 질문을 반환합니다.
+
+```json
+{"answer": "판재의 재질은 무엇인가요?", "result": null}
+```
+
+채팅은 이 질문을 한 번 표시하고 SKKU 호출을 보류합니다. 다음 입력은 같은 `thread_id`와 새 요청 ID로 전달됩니다. 중앙대 Supervisor도 이 ID로 대화를 이어가야 합니다. 조건이 확정되면 아래 형태로 답합니다. 숫자는 통신 시험용입니다.
+
+```json
+{
+  "answer": "지정하신 재질과 공구에 맞춰 조건을 정했습니다.",
+  "result": {
+    "spindle_speed_rpm": 4500,
+    "feed_rate_mm_min": 420,
+    "tool_diameter_mm": 6,
+    "step_down_mm": 0.2
+  }
+}
+```
+
+회전수와 이송속도는 필수입니다. 작업실의 슬롯 가공에는 공구 지름도 필요하며, 사용자가 직접 지정할 수 있습니다. 회당 절입 깊이가 있으면 함께 전달합니다. 네 수치를 `result.conditions`에 묶은 형식과 기존 표 응답도 읽습니다. 6단계의 첫 두 단계에서는 기존 텍스트 답변도 허용합니다.
+
+커넥터가 답변 원문을 A2A `process_plan.cau_report.messages`에, 확정 조건을 `operations[0].parameters`에 넣습니다. 질문일 때는 `operations`가 비어 있고 `cau_report.metadata.needs_input`이 참입니다. A2A 작업 상태와 Kafka 요청·응답 토픽은 유지됩니다.
+
+### UNIST PC 연결
+
+[UNIST 연동 가이드](wiki/UNIST-Integration.md)에 별도 워커 실행 위치, Unity 연결 순서와 경로점 요청·결과 대조 방법을 정리했습니다. UNIST 워커 실행 명령은 해당 기관의 코드에서 실행하세요.
 
 ### 선택 사항
 

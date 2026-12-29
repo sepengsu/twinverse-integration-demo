@@ -171,6 +171,8 @@ def validate_cau_report(plan: ProcessPlanArtifact, request: WorkflowRequest, sit
     thread_id = request.thread_id or (request.input.get("thread_id") if request.workflow_mode == "direct" else None)
     if report.thread_id != (thread_id or request.global_task_id):
         raise TransformationInputError("중앙대 응답의 thread_id가 요청과 다릅니다.")
+    if plan.needs_input and (plan.operations or not plan.answer):
+        raise TransformationInputError("추가 질문에는 질문 원문만 있어야 합니다.")
     if request.workflow_mode == "process_path_execution" and report.metadata.get("demo") is True:
         if plan.request_id != f"REQ-PP-{request.global_task_id}" or plan.machine_id != site.robot_id:
             raise TransformationInputError("중앙대 응답의 장비 또는 공정 요청 ID가 다릅니다.")

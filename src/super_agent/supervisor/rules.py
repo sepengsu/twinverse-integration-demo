@@ -63,7 +63,7 @@ def next_step(work: Work, text: str) -> tuple[str, dict[str, Any]] | str:
             return "바꿀 값을 숫자로 알려 주세요. 예: 슬롯 5개, 깊이 0.5 mm, 간격 15 mm"
     if work.has_cau and asked is None and (work.cau is None or "중앙대" in text or MATERIAL.search(text)):
         material = MATERIAL.search(text)
-        return "ask_cau", {"question": f"{text}\n엔드밀 지름(mm)과 한 번에 깎는 깊이(mm)도 표에 넣어 주세요.", "material": material.group() if material else None}
+        return "ask_cau", {"question": text, "material": material.group() if material else None}
     if asked and "error" in asked:
         return f"중앙대 조건을 받지 못했습니다. {asked['error']}"
     if made is None:

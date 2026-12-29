@@ -9,7 +9,7 @@
 
 기본 호출은 supervisor.ask(thread_id=..., message=...)입니다.
 이미 실행 중인 비동기 앱에 등록할 때는 await serve(ask)를 별도 태스크로 실행합니다.
-입출력 변환 예제와 수신 토픽은 함께 제공한 연결·수정 가이드를 참고하세요.
+반환 형식은 {"answer": "질문", "result": None} 또는 {"answer": "추천 이유", "result": 공정조건_사전}입니다.
 """
 
 from __future__ import annotations
@@ -104,12 +104,13 @@ def prompt(p):
     if not isinstance(rules, dict) or not isinstance(rules.get("equipment_limits", {}), dict):
         raise InvalidRequest("constraints와 equipment_limits는 객체여야 합니다.")
     limits = rules.get("equipment_limits", {})
-    lines = [str(rules.get("goal") or "가공 조건을 추천해 주세요."), f"부품: {p.get('part_id', 'Part_A')}"]
+    goal = str(rules.get("goal") or "가공 조건을 추천해 주세요.")
+    lines = [goal, f"부품: {p.get('part_id', 'Part_A')}"]
     if p.get("material"):
         lines.append(f"재질: {p['material']}")
-    lines.append("스핀들 회전수(rpm)와 이송속도(mm/min)를 표로 추천해 주세요.")
+    lines.append("조건이 부족하면 추가 질문을 해 주세요. 확정할 때 스핀들 회전수(rpm)와 이송속도(mm/min)를 알려 주세요.")
     if rules.get("operation") == "slot_milling":
-        lines.append("엔드밀 지름(tool_diameter_mm)과 회당 절입 깊이(step_down_mm)가 있으면 같은 행에 mm 단위로 넣어 주세요.")
+        lines.append("엔드밀 지름(tool_diameter_mm)과 회당 절입 깊이(step_down_mm)도 있으면 mm 단위로 알려 주세요.")
     if rules.get("objective"):
         lines.append(f"우선 기준: {rules['objective']}")
     if rules.get("reset_constraints") is True:
@@ -126,7 +127,7 @@ def prompt(p):
     ) if k in limits]
     if bounds:
         lines.append("장비 한계: " + ", ".join(bounds))
-    return "\n".join(lines)
+    return goal if rules.get("follow_up") is True else "\n".join(lines)
 
 
 def rows(table):
@@ -210,6 +211,27 @@ def answer_text(answer):
     return next((text for m in reversed(messages) if (text := content(m))), "")
 
 
+def cau_adapter(reply):
+    """중앙대의 answer와 result를 기존 A2A 응답용 텍스트, 조건 행, 부가 정보로 변환합니다."""
+    text, result = reply.get("answer"), reply["result"]
+    if not isinstance(text, str) or not text.strip():
+        raise InvalidAnswer("answer에 답변 또는 추가 질문이 필요합니다.")
+    if result is None:
+        return text.strip(), [], {"needs_input": True}
+    if not isinstance(result, Mapping):
+        raise InvalidAnswer("result는 공정조건 객체 또는 null이어야 합니다.")
+    row = result.get("conditions", result)
+    if not isinstance(row, Mapping) or any(item.get("demo") is True for item in (result, row)):
+        raise InvalidAnswer("실제 공정조건 객체가 필요합니다.")
+    values = {k: row[k] for k in (RPM, FEED, "tool_diameter_mm", "step_down_mm") if k in row}
+    if RPM not in values or FEED not in values:
+        raise InvalidAnswer("result에 spindle_speed_rpm과 feed_rate_mm_min이 함께 필요합니다.")
+    if any(type(v) not in (int, float) or not 0 < v < math.inf for v in values.values()):
+        raise InvalidAnswer("공정조건은 단위를 뺀 양수여야 합니다.")
+    info = {k: result[k] for k in ("material", "operation") if isinstance(result.get(k), str)}
+    return text.strip(), [values], info
+
+
 def make_plan(p, answer):
     """[연결 3] Supervisor 반환값을 메인 PC가 읽을 process_plan으로 변환합니다."""
     if hasattr(answer, "model_dump"):
@@ -221,23 +243,26 @@ def make_plan(p, answer):
     meta = answer.get("metadata") or {}
     if not isinstance(meta, Mapping):
         raise InvalidAnswer("metadata는 사전이어야 합니다.")
-    if meta.get("demo") is True:
+    if meta.get("demo") is True or answer.get("demo") is True:
         raise InvalidAnswer("합성 데이터를 실제 공정계획으로 전달할 수 없습니다.")
 
-    text = answer_text(answer)
     rules = p.get("constraints", {})
     limits = rules.get("equipment_limits", {})
-    candidates = rows(answer.get("table"))
-    if not candidates and (RPM in answer or FEED in answer):
-        candidates = [{k: answer[k] for k in (RPM, FEED, "tool_diameter_mm", "step_down_mm") if k in answer}]
-    selected = meta.get("selected")
-    if selected is not None and any("candidate" in r for r in candidates):
-        candidates = [r for r in candidates if "candidate" in r and str(r["candidate"]) == str(selected)]
-        if not candidates:
-            raise InvalidAnswer("metadata.selected에 해당하는 후보가 table에 없습니다.")
-    options = [v for row in candidates if (v := conditions(row))]
-    if not options and (candidates or not text):
-        raise InvalidAnswer("답변 텍스트 또는 같은 행에 있는 spindle_speed_rpm과 feed_rate_mm_min이 필요합니다.")
+    if "result" in answer:
+        text, options, info = cau_adapter(answer)
+    else:
+        # 기존 표 형식과 6단계 시나리오의 텍스트 응답도 지원합니다.
+        text, candidates, info = answer_text(answer), rows(answer.get("table")), {}
+        if not candidates and (RPM in answer or FEED in answer):
+            candidates = [{k: answer[k] for k in (RPM, FEED, "tool_diameter_mm", "step_down_mm") if k in answer}]
+        selected = meta.get("selected")
+        if selected is not None and any("candidate" in r for r in candidates):
+            candidates = [r for r in candidates if "candidate" in r and str(r["candidate"]) == str(selected)]
+            if not candidates:
+                raise InvalidAnswer("metadata.selected에 해당하는 후보가 table에 없습니다.")
+        options = [v for row in candidates if (v := conditions(row))]
+        if not options and (candidates or not text):
+            raise InvalidAnswer("답변 텍스트 또는 같은 행에 있는 spindle_speed_rpm과 feed_rate_mm_min이 필요합니다.")
 
     # 순서와 재시도는 메인 Client가 관리합니다. 여기서는 로컬 호출 횟수로 단계를 추측하지 않습니다.
     # 1·2회차의 텍스트 답변에는 임의의 수치를 만들지 않습니다. 3회차 수치는 메인에서 재검증합니다.
@@ -267,7 +292,7 @@ def make_plan(p, answer):
         "cau_report": {
             "thread_id": p.get("thread_id") or p["global_task_id"],
             "messages": [{"role": "assistant", "content": text}] if text else [],
-            "metadata": {}, "table": {"rows": [chosen] if chosen else []},
+            "metadata": info, "table": {"rows": [chosen] if chosen else []},
         },
     }
 
@@ -327,11 +352,11 @@ class Planner(AgentExecutor):
             if not isinstance(thread, str) or not thread.strip() or len(thread) > 128:
                 raise InvalidRequest("thread_id를 확인하세요.")
             message = prompt(payload)
-            await updater.start_work(text("중앙대 Supervisor가 공정 조건을 검토하고 있습니다."))
+            await updater.start_work()
             answer = await asyncio.wait_for(self.invoke(thread, message), timeout=180)
             plan = make_plan(payload, answer)
             await artifact(plan, "process_plan", plan["plan_id"])
-            await updater.complete(text("중앙대 Supervisor의 답변을 반환했습니다."))
+            await updater.complete()
             return
         except InvalidRequest as exc:
             code, reason = "invalid_input", str(exc)

@@ -67,7 +67,7 @@ class Plate extends THREE.Group {
     this.tint = new THREE.BufferAttribute(new Float32Array(place.length), 3).setUsage(THREE.DynamicDrawUsage);
     shape.setAttribute("position", this.place).setAttribute("color", this.tint).setIndex(new THREE.BufferAttribute(index, 1));
     shape.computeBoundingSphere();
-    const top = new THREE.Mesh(shape, metal(0xffffff, 0.31, {vertexColors: true, flatShading: true}));
+    const top = new THREE.Mesh(shape, metal(0xe3e9ed, 0.4, {vertexColors: true, flatShading: true, metalness: .77}));
     top.receiveShadow = true;
     const side = metal(0xaab2ba, 0.4), open = new THREE.MeshBasicMaterial({visible: false});
     this.add(top, box([width, thickness, length], [width / 2, -thickness / 2, length / 2], [side, side, open, side, side, side]));
@@ -98,7 +98,7 @@ class Plate extends THREE.Group {
   }
 }
 
-/** 2날 평엔드밀과 스핀들 끝. 날 끝이 원점입니다. 스핀들의 단차와 콜릿은 화면 표시용입니다. */
+/** 2날 평엔드밀. 원점은 날 끝이고 자루는 CAD의 ER20 안까지 이어집니다. */
 function endMill(diameter) {
   const radius = diameter / 2, around = 40, up = 44, points = [0, 0, 0], faces = [];
   const twist = FLUTE * Math.tan(Math.PI / 6) / radius; // 비틀림각 30도
@@ -115,26 +115,11 @@ function endMill(diameter) {
   }
   const shape = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points, 3)).setIndex(faces);
   shape.computeVertexNormals();
-  const tool = new THREE.Group(), nut = Math.max(12, radius + 5);
-  tool.add(new THREE.Mesh(shape, metal(0xdbe1e7, 0.21)));
-  const steel = metal(0xc3cdd7, 0.25), collar = metal(0x56616e, 0.32), band = metal(0x202932, 0.4);
-  function ring(y, height, bottom, top, material) {
-    const section = new THREE.Mesh(new THREE.CylinderGeometry(top, bottom, height, 72), material);
-    section.position.y = y + height / 2;
-    section.castShadow = true;
-    tool.add(section);
-  }
-  ring(FLUTE, STICK_OUT - FLUTE, radius, radius, steel);
-  ring(STICK_OUT, 2, nut - 6, nut - 5, band);
-  ring(STICK_OUT + 2, 4, nut - 3, nut, collar);
-  ring(STICK_OUT + 6, 9, nut, nut, collar);
-  ring(STICK_OUT + 15, 2, nut - 1, nut - 1, band);
-  ring(STICK_OUT + 17, 3, nut, nut + 4, steel);
-  ring(STICK_OUT + 20, 12, nut + 4, nut + 4, steel);
-  ring(STICK_OUT + 32, 2, nut + 4, nut + 4, band);
-  ring(STICK_OUT + 34, 4, nut + 4, nut + 8, steel);
-  ring(STICK_OUT + 38, 102, nut + 8, nut + 8, steel);
-  tool.children[0].castShadow = true;
+  const tool = new THREE.Group();
+  const shank = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, STICK_OUT + 10 - FLUTE, 48), metal(0x728398, 0.25));
+  shank.position.y = (FLUTE + STICK_OUT + 10) / 2;
+  tool.add(new THREE.Mesh(shape, metal(0xe3a446, 0.28, {metalness: .75})), shank);
+  for (const part of tool.children) part.castShadow = true;
   return tool;
 }
 
@@ -208,7 +193,7 @@ function studio(renderer) {
 }
 
 export class MillingScene {
-  constructor(host, onTime) {
+  constructor(host, onTime, gantry, detail) {
     this.host = host;
     this.onTime = onTime;
     this.renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
@@ -220,16 +205,21 @@ export class MillingScene {
     this.scene = new THREE.Scene();
     this.scene.environment = studio(this.renderer);
     this.scene.environmentIntensity = .68;
-    this.camera = new THREE.PerspectiveCamera(24, 1, 10, 3000);
+    this.gantry = gantry;
+    this.detail = detail;
+    this.detailCamera = new THREE.PerspectiveCamera(24, 1.55, 3, 3000);
+    if (gantry) this.scene.add(gantry.model);
+    this.camera = new THREE.PerspectiveCamera(24, 1, 3, 20000);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    Object.assign(this.controls, {enableDamping: true, maxPolarAngle: Math.PI * 0.49, minDistance: 80, maxDistance: 1100});
-    const sun = new THREE.DirectionalLight(0xffffff, 2.2);
-    sun.position.set(-70, 210, 120);
+    Object.assign(this.controls, {enableDamping: true, maxPolarAngle: Math.PI * 0.49, minDistance: 80, maxDistance: 13000});
+    const sun = this.sun = new THREE.DirectionalLight(0xffffff, 2.2);
+    sun.position.set(-1280, 2280, 940);
     sun.target.position.set(50, 0, 60);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(sun.shadow.camera, {left: -170, right: 170, top: 170, bottom: -170, near: 20, far: 520});
-    sun.shadow.bias = -0.0006;
+    Object.assign(sun.shadow.camera, {near: 400, far: 5300});
+    sun.shadow.bias = -0.00012;
+    sun.shadow.normalBias = .32;
     const fill = new THREE.HemisphereLight(0xe2f1ff, 0x778da0, .55);
     const rim = new THREE.DirectionalLight(0xe6f2ff, 1.7);
     rim.position.set(100, 50, -120);
@@ -238,7 +228,7 @@ export class MillingScene {
     this.rate = 1;
     this.playing = false;
     this.layers = {};
-    this.side = "기본";
+    this.side = gantry ? "로봇" : "기본";
     this.dirty = true;
     this.controls.addEventListener("change", () => { this.dirty = true; });
     new ResizeObserver(() => this.fit()).observe(host);
@@ -255,10 +245,49 @@ export class MillingScene {
       this.controls.update();
       if (!this.dirty) return;
       this.dirty = false;
-      // 위에서 볼 때 스핀들이 가공점을 가리지 않도록 합니다.
-      if (this.tool) this.tool.visible = this.controls.getPolarAngle() > 0.18;
+      if (this.tool) {
+        // 수직으로 내려다볼 때는 스핀들과 팔이 홈을 가리지 않게 합니다.
+        this.tool.visible = this.controls.getPolarAngle() > 0.18 || this.side === "전체" || this.side === "로봇";
+        if (gantry) {
+          gantry.Arm.visible = this.tool.visible && this.hasPose;
+          gantry.Collet.rotation.y = this.tool.rotation.y;
+        }
+      }
       this.renderer.render(this.scene, this.camera);
+      if (this.detail?.offsetWidth) this.drawDetail();
     });
+  }
+
+  /** 같은 시편과 공구를 두 번째 카메라로 크게 봅니다. 별도 재생 시계나 절삭 데이터는 없습니다. */
+  frameDetail() {
+    const bounds = new THREE.Box3();
+    for (const leg of this.legs) if (leg.cuts) {
+      bounds.expandByPoint(leg.from);
+      bounds.expandByPoint(leg.to);
+    }
+    const aim = bounds.getCenter(new THREE.Vector3()), size = bounds.getSize(new THREE.Vector3());
+    const span = Math.max(74, size.x * .74 + size.z * .38 + 25, size.z * .76 + size.x * .18 + 28);
+    aim.y += 8;
+    const distance = span / (2 * Math.tan(THREE.MathUtils.degToRad(this.detailCamera.fov / 2)));
+    this.detailCamera.position.copy(aim).addScaledVector(new THREE.Vector3(-.28, .8, 1).normalize(), distance);
+    this.detailCamera.lookAt(aim);
+  }
+
+  drawDetail() {
+    const {renderer, detail, host} = this;
+    const {offsetLeft: x, offsetTop: top, offsetWidth: w, offsetHeight: h} = detail;
+    const y = host.clientHeight - top - h;
+    renderer.setViewport(x, y, w, h);
+    renderer.setScissor(x, y, w, h);
+    renderer.setScissorTest(true);
+    renderer.shadowMap.autoUpdate = false;
+    try {
+      renderer.render(this.scene, this.detailCamera);
+    } finally {
+      renderer.shadowMap.autoUpdate = true;
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, host.clientWidth, host.clientHeight);
+    }
   }
 
   fit() {
@@ -271,53 +300,43 @@ export class MillingScene {
     if (this.size) this.look(this.side);
   }
 
-  /** plan이 없으면 시편만 놓습니다. */
+  /** 가공 조건이 바뀌어도 장비는 재사용하고 시편과 경로만 교체합니다. */
   show(specimen, plan) {
     if (this.stage) {
       this.scene.remove(this.stage);
       this.stage.traverse(part => { part.geometry?.dispose(); for (const item of [part.material].flat()) { item?.map?.dispose(); item?.dispose(); } });
     }
-    const {length_mm: length, width_mm: width, thickness_mm: thickness} = specimen, floor = -thickness - 24;
+    const {length_mm: length, width_mm: width} = specimen;
     const stage = this.stage = new THREE.Group();
     this.size = {length, width};
     this.plate = new Plate(specimen);
     stage.add(this.plate);
 
-    // 시편 바닥을 받치는 고정구는 표시용입니다. 경로와 좌표는 G-code를 그대로 따릅니다.
-    const base = metal(0x394653, .43), graphite = metal(0x27313f, .49), rail = metal(0x808d9a, .32);
-    const grid = new THREE.GridHelper(2400, 120, 0xf4faff, 0xf4faff);
-    grid.material.transparent = true;
-    grid.material.opacity = .33;
-    grid.position.y = floor - 18;
-    stage.add(grid);
-    stage.add(box([width + 66, 15, length + 50], [width / 2, floor - 8, length / 2], base));
-    for (const z of [length * .15, length * .85]) {
-      stage.add(box([width + 76, 6, 22], [width / 2, floor - 1, z], rail));
-      stage.add(box([width, 22, 19], [width / 2, floor + 13, z], graphite));
+    if (this.gantry) {
+      this.gantry.mount(specimen);
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000), new THREE.ShadowMaterial({opacity: .16}));
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.y = this.gantry.floor;
+      floor.receiveShadow = true;
+      const grid = new THREE.GridHelper(16000, 160, 0x698ba3, 0x698ba3);
+      grid.material.transparent = true;
+      grid.material.opacity = .065;
+      grid.position.y = floor.position.y + 1;
+      stage.add(floor, grid);
     }
-    for (const sign of [-1,1]) {
-      const edge = sign < 0 ? 0 : width;
-      const x = edge + sign * 13;
-      const height = Math.min(32, thickness + 21);
-      stage.add(box([22, height, length + 6], [x, floor + height/2, length/2], base));
-      stage.add(box([3, height + 1, length], [edge + sign * 1.5, floor + (height + 1)/2, length/2], rail));
-      stage.add(box([19, 2, length + 4], [x, floor + height + 1, length/2], graphite));
-      for (const z of [10, length - 10]) {
-        const screw = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.2, 1, 32), rail);
-        screw.position.set(x, floor + height + 2, z);
-        const hex = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, .6, 6), graphite);
-        hex.position.set(x, floor + height + 2.45, z);
-        stage.add(screw, hex);
-      }
-    }
+    const axes = new THREE.Group();
+    stage.add(axes);
     const origin = new THREE.Mesh(new THREE.SphereGeometry(1.7, 24, 16), new THREE.MeshBasicMaterial({color: 0xffa51f, depthTest: false}));
     origin.renderOrder = 5;
-    stage.add(origin);
+    axes.add(origin);
     for (const [name, way, color] of [["X", at(1, 0), 0xe0523f], ["Y", at(0, 1), 0x3fa653], ["Z", at(0, 0, 1), 0x3a7fe0]]) {
       const arrow = tubes([[new THREE.Vector3(), way.clone().multiplyScalar(17)]], 0.6, color, 1), letter = words(name, 7.5, {color: "#ffffff", back: `#${color.toString(16).padStart(6, "0")}`});
       letter.position.copy(way.multiplyScalar(21));
-      stage.add(arrow, letter);
+      axes.add(arrow, letter);
     }
+    // 축 표시는 주 카메라에만 보이고 작은 가공 확대창에서는 숨깁니다.
+    axes.traverse(part => part.layers.set(1));
+    this.camera.layers.enable(1);
     this.layers = {};
     if (plan?.outline?.length) stage.add(this.layers.reach = outOfReach(plan.outline, specimen));
     const points = plan?.gcode ? readMoves(plan.gcode) : [], input = plan?.input;
@@ -338,6 +357,7 @@ export class MillingScene {
     }
     this.duration = clock;
     if (this.legs.length) {
+      this.frameDetail();
       const path = this.layers.path = new THREE.Group();
       path.add(tubes(this.legs.filter(leg => !leg.cuts).map(leg => [leg.from, leg.to]), 0.15, 0x59abbf, 0.24), tubes(this.legs.filter(leg => leg.cuts).map(leg => [leg.from, leg.to]), 0.40, 0x00d9c3, 0.99));
       // 길이는 앞쪽(오른쪽) 마지막 슬롯 옆에, 간격은 처음 두 슬롯의 끝에 적습니다.
@@ -356,8 +376,8 @@ export class MillingScene {
     this.next = 0;
     this.rate = Math.max(1, Math.round(this.duration / 16));
     this.look(this.side);
-    this.seek(0);
     this.playing = this.duration > 0;
+    this.seek(0);
   }
 
   /** 가공을 시작한 지 seconds초 뒤의 모습으로 바꿉니다. */
@@ -368,39 +388,45 @@ export class MillingScene {
     while (this.next < this.bites.length && this.bites[this.next][3] <= this.time) this.plate.cut(...this.bites[this.next++].slice(0, 3), this.radius);
     const leg = this.legs.find(item => this.time <= item.start + item.takes) || this.legs.at(-1);
     if (leg) this.tool.position.lerpVectors(leg.from, leg.to, leg.takes ? Math.min(1, (this.time - leg.start) / leg.takes) : 1);
-    else this.tool.position.copy(at(this.size.length * .40, this.size.width * .58, 8));
+    else this.tool.position.copy(at(this.size.length * .20, this.size.width * .5, 12));
+    if (this.gantry) this.hasPose = this.gantry.move(this.tool.position);
     this.onTime(this);
   }
 
   /** Supervisor에게 보여 줄 그림 두 장. 다 깎은 뒤의 모습을 위에서와 비스듬히 찍고, 보던 화면으로 되돌립니다. */
   photos() {
-    const {time, side, layers, camera, controls, renderer, scene, tool} = this, eye = camera.position.clone(), aim = controls.target.clone(), ratio = renderer.getPixelRatio();
+    const {time, side, layers, camera, controls, renderer, scene, tool, gantry} = this;
+    const eye = camera.position.clone(), aim = controls.target.clone(), ratio = renderer.getPixelRatio();
     const shown = Object.entries(layers).map(([name, layer]) => [name, layer.visible]);
-    this.seek(this.duration);
-    for (const [name] of shown) this.toggle(name, name !== "path");
-    tool.visible = false;
-    scene.background = new THREE.Color(0x33414d);
-    renderer.setPixelRatio(1);
-    renderer.setSize(960, 800, false);
-    camera.aspect = 1.2;
-    camera.updateProjectionMatrix();
-    const shots = ["위", "기본"].map(name => {
-      this.look(name, true);
-      controls.update();
-      renderer.render(scene, camera);
-      return renderer.domElement.toDataURL("image/jpeg", 0.85);
-    });
-    scene.background = null;
-    tool.visible = true;
-    for (const [name, visible] of shown) this.toggle(name, visible);
-    renderer.setPixelRatio(ratio);
-    this.fit();
-    this.side = side;
-    controls.target.copy(aim);
-    camera.position.copy(eye);
-    this.seek(time);
-    renderer.render(scene, camera);
-    return shots;
+    const toolVisible = tool.visible, background = scene.background;
+    try {
+      this.seek(this.duration);
+      for (const [name] of shown) this.toggle(name, name !== "path");
+      tool.visible = false;
+      if (gantry) gantry.model.visible = false;
+      scene.background = new THREE.Color(0x33414d);
+      renderer.setPixelRatio(1);
+      renderer.setSize(960, 800, false);
+      camera.aspect = 1.2;
+      camera.updateProjectionMatrix();
+      return ["위", "기본"].map(name => {
+        this.look(name, true);
+        controls.update();
+        renderer.render(scene, camera);
+        return renderer.domElement.toDataURL("image/jpeg", 0.85);
+      });
+    } finally {
+      scene.background = background;
+      tool.visible = toolVisible;
+      if (gantry) gantry.model.visible = true;
+      for (const [name, visible] of shown) this.toggle(name, visible);
+      renderer.setPixelRatio(ratio);
+      this.side = side;
+      this.fit();
+      controls.target.copy(aim);
+      camera.position.copy(eye);
+      this.seek(time);
+    }
   }
 
   toggle(name, on) {
@@ -408,9 +434,30 @@ export class MillingScene {
     this.dirty = true;
   }
 
-  /** 시편이 화면에 꽉 차게 봅니다. */
+  /** 전체 장비 / 관절과 바이스 / 시편 단위로 카메라와 그림자 범위를 맞춥니다. */
   look(name, whole = false) {
+    this.dirty = true;
     this.side = name;
+    const full = name === "전체", robot = name === "로봇";
+    const playingArea = this.duration > 0 && !whole;
+    if (this.detail) this.detail.hidden = !(playingArea && (full || robot));
+    const extent = full ? 1660 : robot ? 980 : 200;
+    const shadow = this.sun.shadow.camera;
+    Object.assign(shadow, {left: -extent, right: extent, top: extent, bottom: -extent});
+    shadow.updateProjectionMatrix();
+    if (this.gantry && (full || robot)) {
+      const aim = full ? new THREE.Vector3(0, playingArea ? -210 : -85, -265) : new THREE.Vector3(0, playingArea ? 165 : 210, -260);
+      const direction = full ? new THREE.Vector3(-.75, .58, 1.32) : new THREE.Vector3(-1, .53, .88);
+      const span = full ? Math.max(playingArea ? 2590 : 2300, 2590 / this.camera.aspect) : Math.max(playingArea ? 1260 : 1190, 1630 / this.camera.aspect);
+      if (playingArea && this.detail?.offsetWidth) {
+        const shift = Math.min(260, (span * this.camera.aspect - 1400) * .1);
+        aim.addScaledVector(new THREE.Vector3(direction.z, 0, -direction.x).normalize(), -shift);
+      }
+      const distance = span / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+      this.controls.target.copy(aim);
+      this.camera.position.copy(aim).addScaledVector(direction.normalize(), distance);
+      return;
+    }
     const {length, width} = this.size, close = name === "기본" && !whole;
     const middle = at(length * (close ? .39 : .5), width / 2, close ? 8 : 0);
     const tall = this.camera.fov / 360 * Math.PI;
