@@ -1,4 +1,4 @@
-"""중앙대 커넥터의 문자열 응답을 Supervisor가 해석하고 검증하는 경로."""
+"""중앙대 문자열 응답을 같은 대화에서 해석하는 Supervisor의 동작을 확인합니다."""
 
 import asyncio
 import json
@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from agent_shared.config import LlmConfig
-from super_agent.supervisor.cau_text import FEED, RPM, STEP, TOOL, decide, numeric_reply, stated
+from super_agent.supervisor.cau_text import FEED, RPM, STEP, TOOL, decide
 from super_agent.supervisor.llm import Llm, LlmError
 from tests.test_kafka_transport import mixed_site
 from tests.test_path_execution import SMALL, visit
@@ -19,7 +19,6 @@ from tests.test_work import called, desk, latest, sources, use
 
 ANSWER = "최종 추천은 6 mm 엔드밀, 4,500 rpm, 420 mm/min입니다. 회당 절입 깊이는 0.25 mm입니다."
 VALUES = {TOOL: 6, RPM: 4500, FEED: 420, STEP: .25}
-QUOTES = {TOOL: "6 mm", RPM: "4,500 rpm", FEED: "420 mm/min", STEP: "0.25 mm"}
 LLM = {"supervisor_agent_url": "http://127.0.0.1:1", "keys": {"openrouter": "test-key"},
        "work_llm_enabled": True, "supervisor_agent_model": "openrouter:test"}
 
@@ -34,12 +33,12 @@ def positions(text: str) -> list[tuple[float, float, float]]:
     return found
 
 
-def evidence(key, value=None, quote=None, source="cau"):
-    return {"field": key, "source": source, "value": value or VALUES[key], "quote": quote or QUOTES[key]}
+def condition(key, value=None):
+    return {"field": key, "value": VALUES[key] if value is None else value}
 
 
 def apply(*items, **options):
-    return use("decide_cau", action="apply", conditions=items or [evidence(k) for k in VALUES], **options)
+    return use("decide_cau", action="apply", conditions=items or [condition(k) for k in VALUES], **options)
 
 
 def review():
@@ -51,39 +50,35 @@ class DecisionTests(unittest.IsolatedAsyncioTestCase):
         llm = SimpleNamespace(ready=True, ask=AsyncMock(return_value=message))
         return await decide(llm, mode="slots", cau=ANSWER, history=[], **context)
 
-    async def test_rejects_invented_or_misquoted_values_and_invalid_calls(self):
+    async def test_rejects_invalid_numeric_values_duplicates_and_invalid_calls(self):
         for msg in [
-            apply(evidence(RPM, 4100)), apply(evidence(FEED, 500, "500 mm/min")),
-            apply(evidence(RPM, 500, "500 rpm")), apply(evidence(TOOL, 420, "420 mm")),
-            apply(evidence(TOOL), evidence(TOOL)), apply(evidence(RPM, source="user")),
-            apply(evidence(RPM, quote="4,500")), apply(evidence(STEP), reuse=[TOOL]),
-            apply(evidence(RPM, -1)), apply(step_down_mm=.9), use("make_gcode"), {"content": "실행"},
+            apply(condition(TOOL), condition(TOOL)), apply(condition(STEP), reuse=[TOOL]),
+            apply(condition(RPM, -1)), apply(condition(FEED, 0)), apply(condition(TOOL, True)),
+            apply(condition(RPM, float("inf"))), apply(condition(RPM, "4500")),
+            apply(step_down_mm=.9), use("make_gcode"), {"content": "실행"},
             use("decide_cau", action="clarify", question=" "), {"tool_calls": use("decide_cau")["tool_calls"] * 2},
         ]:
             with self.subTest(msg=msg), self.assertRaises(LlmError):
                 await self.interpret(msg)
 
-    async def test_each_unitless_user_answer_is_bound_to_its_question(self):
-        answers = [{"text": "4500", "asking_for": RPM}, {"text": "420", "asking_for": FEED}]
-        rpm = evidence(RPM, quote="4500", source="user")
-        feed = evidence(FEED, quote="420", source="user")
-        choice = await self.interpret(apply(rpm, feed), confirmed={TOOL: 6}, user_answers=answers)
+    async def test_selected_values_can_come_from_earlier_turns_without_quotes(self):
+        history = [{"text": "추천해 줘", "answer": "공구는 Ø3 엔드밀입니다."},
+                   {"text": "이송은 분당 100으로", "answer": "회전수도 추천해 드릴까요?"},
+                   {"text": "네"}]
+        result = apply(condition(TOOL, 3), condition(FEED, 100), condition(RPM, 9000))
+        llm = SimpleNamespace(ready=True, ask=AsyncMock(return_value=result))
+        choice = await decide(llm, mode="slots", cau="회전수는 9,000 rpm입니다.", history=history)
         self.assertEqual(choice.action, "apply")
-        with self.assertRaises(LlmError):
-            await self.interpret(apply(evidence(FEED, 4500, "4500", "user")), user_answers=answers)
-        choice = await self.interpret(apply(evidence(RPM, quote="4500 rpm", source="user"), reuse=[FEED, TOOL]),
-                                     previous=VALUES, user_answers=[{"text": "4500 rpm", "asking_for": RPM}])
-        self.assertEqual(choice.action, "apply")
+        self.assertEqual({item.field: item.value for item in choice.conditions}, {TOOL: 3, FEED: 100, RPM: 9000})
+        messages, tools = llm.ask.await_args.args
+        self.assertEqual(json.loads(messages[-1]["content"])["history"], history)
+        self.assertNotIn("quote", json.dumps(tools))
 
-    async def test_repeating_what_the_user_already_said_is_fine(self):
-        # 사용자가 먼저 말한 공구 지름은 되묻는 질문의 답이 아니어서 user_answers에 없습니다. 모델은 그 값도 자주 다시 적습니다.
-        tool = evidence(TOOL, 2, "2 mm 엔드밀", "user")
-        values = apply(tool, evidence(RPM), evidence(FEED))
-        self.assertEqual((await self.interpret(values, confirmed={TOOL: 2})).action, "apply")
+    async def test_previously_selected_and_confirmed_values_are_reusable(self):
+        choice = await self.interpret(apply(condition(RPM), reuse=[FEED]), previous=VALUES, confirmed={TOOL: 6})
+        self.assertEqual(choice.action, "apply")
         with self.assertRaises(LlmError):
-            await self.interpret(values, confirmed={TOOL: 6})
-        with self.assertRaises(LlmError):
-            await self.interpret(apply(tool, tool, evidence(RPM), evidence(FEED)), confirmed={TOOL: 2})
+            await self.interpret(apply(condition(RPM), reuse=[RPM]), previous=VALUES)
 
     async def test_default_sonnet_uses_decide_without_forced_tool_on_first_call(self):
         def answer(request):
@@ -124,32 +119,22 @@ class DecisionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(Llm(LlmConfig(**LLM, supervisor_agent_kwargs=options)).options, options)
         self.assertNotIn("max_tokens", Llm(LlmConfig(supervisor_agent_model="openai:test")).options)
 
-    def test_selected_numbers_must_match_whole_values_and_units(self):
-        for key, value in VALUES.items():
-            self.assertTrue(stated(ANSWER, key, value))
-        for key, value in [(RPM, 500), (FEED, 4500), (TOOL, 420), (STEP, 25)]:
-            self.assertFalse(stated(ANSWER, key, value))
-        self.assertFalse(stated("-6 mm, 6 mm / min, 6 cm", TOOL, 6))
-        self.assertTrue(stated("이송 420 mm / 분", FEED, 420))
-        self.assertEqual(numeric_reply("회전수를 알려 주세요.", "4,500"), {RPM: 4500})
-        self.assertEqual(numeric_reply("회전수와 이송속도는요?", "4500"), {})
-        self.assertEqual(numeric_reply("슬롯은 몇 개인가요?", "3"), {})
-
     async def test_missing_required_value_forces_question(self):
-        choice = await self.interpret(apply(evidence(RPM), evidence(TOOL)))
+        choice = await self.interpret(apply(condition(RPM), condition(TOOL)))
         self.assertEqual((choice.action, choice.asking_for), ("clarify", FEED))
 
 
 def make(**options):
-    return use("make_gcode", **{"message": "부탁드립니다.", "slot_count": 3, "depth_mm": 1, "evidence": QUOTES, **VALUES, **options})
+    return use("make_gcode", **{"message": "부탁드립니다.", "slot_count": 3, "depth_mm": 1, **VALUES, **options})
 
 
 class WorkTests(unittest.IsolatedAsyncioTestCase):
-    """중앙대가 글로 답하는 대화. 무엇을 할지는 LLM이 정하고, 코드는 숫자가 정말 나온 말인지만 확인합니다."""
+    """대화에서 조건을 고르는 일은 LLM이 맡고 서버는 실제로 전달할 수치를 검사합니다."""
 
     async def test_model_reads_the_reply_and_numbers_reach_skku(self):
         raw = "6,000 rpm과 500 mm/min은 이전 조건입니다. " + "비교 설명 " * 120 + ANSWER
-        async with desk([use("ask_cau", question="추천"), make(), *review()], cau_ask=lambda **kw: raw) as (work, asked):
+        actions = [use("ask_cau"), make(sources={k: "cau" for k in VALUES}), *review()]
+        async with desk(actions, cau_ask=lambda **kw: raw) as (work, asked):
             state = await work.say("좌우 슬롯 3개, 깊이 1 mm. 묻지 말고 만들어줘")
             self.assertEqual(called(state), ["cau_process", "skku_robot"])
             self.assertEqual([line["text"] for line in latest(state) if line["agent"] == "cau_process"], [raw])
@@ -229,14 +214,60 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(calls, [text, "AL6061"])
             self.assertEqual((called(state), state["reviewed"]), (["cau_process", "skku_robot"], True))
 
-    async def test_conditions_nobody_said_are_refused(self):
-        for replies in ([use("ask_cau", question="추천")], [use("ask_cau", question="추천"), make(**{RPM: 5500})]):  # 도중에 끊김, 지어낸 숫자
-            async with desk(replies, cau_ask=lambda **kw: ANSWER) as (work, _):
-                state = await work.say("슬롯 3개")
-                self.assertEqual((called(state), latest(state)[0]["text"], state["plan"]), (["cau_process"], ANSWER, None))
-        async with desk([use("ask_cau", question="추천"), make(**{TOOL: 7}, evidence={**QUOTES, TOOL: "7 mm"}), {"content": "공구를 6 mm로 바꿀까요?"}], cau_ask=lambda **kw: ANSWER) as (work, asked):
-            self.assertIsNone((await work.say("8 mm 엔드밀로 슬롯 3개"))["plan"])  # 사용자가 정한 값은 말없이 바꾸지 못합니다.
-            self.assertIn("missing_source", asked[-1]["messages"][-1]["content"])
+    async def test_earlier_tool_and_later_speeds_reach_skku_without_retyping(self):
+        tool = "150mm x 105mm x 10mm 시편에는 3mm 엔드밀을 사용할 수 있습니다."
+        speeds = "AL6061 추천 조건은 spindle_speed 9000 rpm, depth_of_cut 0.1 mm, feed_rate 100 mm/min입니다."
+        replies = iter([tool, speeds])
+        selected = make(slot_width_mm=3, direction="y", depth_mm=.1, **{TOOL: 3, RPM: 9000, STEP: .1, FEED: 100})
+        actions = [use("ask_cau"), {"content": "재질을 알려 주세요."},
+                   use("ask_cau"), {"content": "추천 조건으로 진행할까요?"}, selected, *review(),
+                   use("plan_intent", action="keep"), {"content": "공구를 설명하겠습니다."}]
+        async with desk(actions, cau_ask=lambda **kw: next(replies)) as (work, asked):
+            await work.say("150×105×10 판재에 폭 3mm, 깊이 0.1mm인 슬롯을 가공할 수 있나요?")
+            await work.say("AL6061입니다. 공정 조건을 추천해 주세요.")
+            state = await work.say("응, 그 조건으로 좌우 세 줄 만들어 줘.")
+            self.assertEqual(called(state), ["skku_robot"])
+            self.assertTrue(state["reviewed"])
+            job = state["plan"]["input"]
+            self.assertEqual((job[TOOL], job[RPM], job[FEED], job[STEP]), (3, 9000, 100, .1))
+            self.assertEqual((job["slot_count"], job["direction"], job["slot_width_mm"], job["depth_mm"]), (3, "y", 3, .1))
+            self.assertEqual(sources(state)[TOOL], "Supervisor")
+            spec = next(t["function"] for t in asked[0]["tools"] if t["function"]["name"] == "make_gcode")
+            self.assertNotIn("evidence", spec["parameters"]["properties"])
+            self.assertNotIn("sources", spec["parameters"]["required"])
+            explanation = await work.say("처음에 추천받은 공구가 뭐였죠?")
+            self.assertTrue(explanation["reviewed"])
+            self.assertEqual(called(explanation), [])
+            for request in (asked[4], asked[-2]):  # 계획 생성과 검토 후 의도 판단 모두 이전 답변을 참조합니다.
+                history = [json.loads(m["content"])["answer"] for m in request["messages"]
+                           if m.get("tool_call_id") == "call-ask_cau"]
+                self.assertEqual(history, [tool, speeds])
+
+    async def test_old_quote_and_bad_display_labels_do_not_block_or_override_user_correction(self):
+        actions = [use("ask_cau"), make(**{TOOL: 8}, evidence={TOOL: "6 mm"}, sources={TOOL: ["bad"]}), *review()]
+        async with desk(actions, cau_ask=lambda **kw: ANSWER) as (work, _):
+            state = await work.say("추천에서 공구만 팔 밀리로 바꿔서 좌우로 세 개 만들어 줘")
+            self.assertEqual(called(state), ["cau_process", "skku_robot"])
+            self.assertTrue(state["reviewed"])
+            self.assertEqual(state["plan"]["input"][TOOL], 8)
+            self.assertEqual(sources(state)[TOOL], "Supervisor")
+
+    async def test_earlier_structured_tool_is_selected_with_newer_structured_speeds(self):
+        replies = iter([{"answer": "기존 추천안입니다.", "result": VALUES},
+                        {"answer": "회전수와 이송을 조정했습니다.", "result": {RPM: 9000, FEED: 100}}])
+        actions = [use("ask_cau"), {"content": "추천 조건입니다."}, use("ask_cau"),
+                   use("make_gcode", message="좌우 두 줄입니다.", slot_count=2, direction="y", depth_mm=.1,
+                       tool_diameter_mm=6, sources={TOOL: "cau"}), *review()]
+        async with desk(actions, cau_ask=lambda **kw: next(replies)) as (work, asked):
+            await work.say("공구와 조건을 추천해 줘")
+            state = await work.say("기존 공구로 회전수와 이송만 다시 추천받아 좌우 두 줄 계산해 줘")
+            self.assertEqual(called(state), ["cau_process", "skku_robot"])
+            self.assertTrue(state["reviewed"])
+            job = state["plan"]["input"]
+            self.assertEqual((job[TOOL], job[RPM], job[FEED]), (6, 9000, 100))
+            history = [json.loads(m["content"])["values"] for m in asked[3]["messages"]
+                       if m.get("tool_call_id") == "call-ask_cau"]
+            self.assertEqual(history, [VALUES, {RPM: 9000, FEED: 100}])
 
     async def test_structured_result_is_used_when_model_omits_conditions(self):
         reply = {"answer": "예전 조건은 3000 또는 3200 rpm이었습니다.", "result": VALUES}
@@ -252,7 +283,7 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
     async def test_user_can_fill_in_what_cau_left_out(self):
         raw = "엔드밀 6 mm, 이송 420 mm/min으로 제안합니다. 회전수는 얼마로 할까요?"
         replies = [use("ask_cau", question="추천"), {"content": "회전수는 얼마로 할까요?"}, {"content": "추천 이송으로 진행할까요?"},
-                   make(slot_count=2, evidence={TOOL: "8 mm", FEED: "420 mm/min", RPM: "4500"}, **{TOOL: 8, STEP: None}), *review()]
+                   make(slot_count=2, sources={TOOL: "user", FEED: "cau", RPM: "user"}, **{TOOL: 8, STEP: None}), *review()]
         async with desk(replies, cau_ask=lambda **kw: raw) as (work, _):
             state = await work.say("8 mm 엔드밀로 슬롯 2개, 깊이 1 mm")
             self.assertEqual(state["lines"][-1]["text"], "회전수는 얼마로 할까요?")
@@ -302,29 +333,29 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((called(state), state["plan"]), (["cau_process"], None))
             self.assertEqual(state["lines"][-1]["text"], "표면 품질을 우선한 조건입니다.")
 
-    async def test_old_numbers_cannot_validate_new_conditions(self):
-        replies = iter([ANSWER, "재질이 달라져 5,000 rpm을 권장합니다. 이송속도는 미정입니다."])
-        actions = [use("ask_cau", question="추천"), {"content": "조건을 확인했습니다."},
-                   use("ask_cau", question="다른 재질"), make(), {"content": "조건을 다시 확인해 주세요."}]
+    async def test_missing_new_value_does_not_silently_reuse_a_previous_candidate(self):
+        replies = iter([{"answer": ANSWER, "result": VALUES}, "재질이 달라져 5,000 rpm을 권장합니다. 이송속도는 미정입니다."])
+        actions = [use("ask_cau"), {"content": "조건을 확인했습니다."}, use("ask_cau"),
+                   make(**{RPM: 5000, FEED: None}), {"content": "새 재질의 이송속도는 얼마인가요?"}]
         async with desk(actions, cau_ask=lambda **kw: next(replies)) as (work, asked):
             first = await work.say("추천 조건을 설명해 주세요.")
             self.assertEqual((called(first), len(asked)), (["cau_process"], 2))
             self.assertEqual(latest(first)[0]["text"], ANSWER)
             state = await work.say("재료를 바꿔서 슬롯 3개를 만들어 주세요.")
             self.assertEqual((called(state), state["plan"]), (["cau_process"], None))
-            self.assertIn("error", json.loads(asked[-1]["messages"][-1]["content"]))
+            self.assertEqual(json.loads(asked[-1]["messages"][-1]["content"]), {"error": "invalid_input", "fields": [[FEED]]})
 
 
 class WorkflowTests(unittest.IsolatedAsyncioTestCase):
     async def test_scenario_keeps_final_stage_until_conditions_are_clear(self):
-        raw = iter(["조건 제안입니다.", "조정했습니다.", "4000~5000 rpm, 이송 420 mm/min", ANSWER])
+        raw = iter(["조건 제안입니다.", "조정했습니다.", "4000~5000 rpm, 이송 420 mm/min", "이송은 앞서 추천한 대로 진행할까요?"])
         decisions = [use("decide_cau", action="inform"), use("decide_cau", action="inform"),
-                     use("decide_cau", action="clarify", question="회전수를 확정해 주세요."), apply()]
-        with patch.object(Llm, "ask", new=AsyncMock(side_effect=decisions)):
+                     use("decide_cau", action="clarify", question="회전수를 확정해 주세요."), apply(condition(RPM), condition(FEED))]
+        with patch.object(Llm, "ask", new=AsyncMock(side_effect=decisions)) as ask:
             async with mixed_site(supervisor_mode="scenario", cau_ask=lambda **kw: next(raw), llm=LLM) as client:
                 session = (await client.post("/client/api/sessions")).json()
                 url = "/client/api/sessions/" + session["id"]
-                for i, (text, completed) in enumerate(zip(("추천", "조정", "확정", "4500 rpm", "계산"), (1, 2, 2, 3, 4))):
+                for i, (text, completed) in enumerate(zip(("추천", "조정", "확정", "4500으로, 나머지는 그대로", "계산"), (1, 2, 2, 3, 4))):
                     (await client.post(url, json={"revision": i, "text": text})).raise_for_status()
                     async with asyncio.timeout(20):
                         while (session := (await client.get(url)).json())["busy"]:
@@ -333,6 +364,10 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(session["turns"][2]["needs_input"])
                 self.assertEqual(session["turns"][2]["answer"], "4000~5000 rpm, 이송 420 mm/min")
                 self.assertEqual(session["turns"][2]["question"], "회전수를 확정해 주세요.")
+                context = json.loads(ask.await_args_list[3].args[0][-1]["content"])
+                self.assertEqual(context["history"][2]["answer"], session["turns"][2]["answer"])
+                self.assertEqual(context["history"][2]["question"], session["turns"][2]["question"])
+                self.assertIn("이송 420 mm/min", session["turns"][3]["metrics"])
 
     async def test_chained_workflow_asks_before_skku(self):
         replies = iter(["4000~5000 rpm, 이송 420 mm/min", ANSWER])

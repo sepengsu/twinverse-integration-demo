@@ -24,8 +24,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_sufficient_conditions_can_go_directly_to_skku(self):
         actions = [use("make_gcode", message="좌우 슬롯 두 개를 계산해 주세요.", slot_count=2, direction="y", depth_mm=.1,
-                       tool_diameter_mm=6, spindle_speed_rpm=4500, feed_rate_mm_min=420,
-                       evidence={"tool_diameter_mm": "6 mm", "spindle_speed_rpm": "4500 rpm", "feed_rate_mm_min": "420 mm/min"}),
+                       tool_diameter_mm=6, spindle_speed_rpm=4500, feed_rate_mm_min=420),
                    use("judge", ok=True, seen="좌우 슬롯 두 개"), {"content": "계산했습니다."}]
         async with desk(actions) as (work, _):
             state = await work.say("가공조건 확인했어요. 6 mm 엔드밀, 4500 rpm, 이송 420 mm/min으로 좌우 슬롯 2개를 만들어 줘")

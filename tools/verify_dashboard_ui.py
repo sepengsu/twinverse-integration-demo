@@ -357,8 +357,7 @@ async def verify_local_view(page: Page) -> None:
     config.llm.work_llm_enabled = True
     config.llm.keys = {"openrouter": SecretStr("local-test")}
     config.llm.supervisor_agent_model = "openrouter:test-model"
-    answers = [slots(slot_count=3, depth_mm=1, **CAU, evidence={
-        "tool_diameter_mm": "6 mm", "feed_rate_mm_min": "480 mm/min", "spindle_speed_rpm": "6000 rpm"}), *reviewed()]
+    answers = [slots(slot_count=3, depth_mm=1, **CAU), *reviewed()]
     async with (
         serve(create_skku_app(skku), skku.a2a.port), serve(create_supervisor_app(config), port),
         contextlib.AsyncExitStack() as stack,

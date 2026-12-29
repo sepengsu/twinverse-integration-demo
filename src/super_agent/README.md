@@ -7,8 +7,8 @@
 | [site/run.py](site/run.py) | 실행 모드 선택, 원격 모드의 토픽 점검 |
 | [site/check.py](site/check.py) | 브로커, 토픽, 워커 응답과 UNIST 대기 상태 확인 |
 | [supervisor/client.py](supervisor/client.py) | 대화 상태와 입력별 CAU 3회, SKKU 2회, UNIST 1회 호출 |
-| [supervisor/agent.py](supervisor/agent.py) | 자율 작업실에서 기관 선택, 결과 검토 및 재시도 |
-| [supervisor/cau_text.py](supervisor/cau_text.py) | [중앙대의 자연어 응답](../../wiki/CAU-Integration.md)을 Supervisor LLM으로 해석하고 공정조건의 수치와 단위를 원문과 대조 |
+| [supervisor/agent.py](supervisor/agent.py) | 자율 작업실에서 전체 대화와 이전 중앙대 응답을 바탕으로 조건 및 기관 선택, 결과 검토 및 재시도 |
+| [supervisor/cau_text.py](supervisor/cau_text.py) | 6단계 시나리오와 연쇄 실행에서 [중앙대의 자연어 응답](../../wiki/CAU-Integration.md)을 해석하고 필수 항목, 수치 형식과 중복 확인 |
 | [supervisor/work_api.py](supervisor/work_api.py) | 작업실 세션, 취소, 이미지 수신, 검토한 파일의 전송 승인 |
 | [supervisor/dashboard.py](supervisor/dashboard.py) | 화면 제공, 작업 시작·취소, 이벤트 스트림 |
 | [supervisor/registry.py](supervisor/registry.py) | 기능별 Agent 선택과 전송 방식 확인 |

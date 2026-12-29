@@ -141,11 +141,14 @@ class ClientSession:
                 raise ValueError("공정 계획의 요청 ID가 다릅니다.")
             response: dict[str, Any] = {"answer": plan.answer or f"{plan.machine_id} 공정 계획을 받았습니다."}
             response["relay"] = cau_text.relay(response["answer"])
-            if plan.needs_input or (cau_text.text_only(plan) and cau_text.asks_for_input(plan.answer)):
+            if plan.needs_input:
                 return {**response, "needs_input": True}
             values = None
             if cau_text.text_only(plan):
-                history = [{"text": turn["text"], "answer": turn.get("answer")} for turn in self.turns]
+                if (not llm or not llm.ready) and cau_text.asks_for_input(plan.answer):
+                    return {**response, "needs_input": True}
+                history = [{key: turn[key] for key in ("text", "answer", "question", "metrics") if key in turn}
+                           for turn in self.turns]
                 values, question = await cau_text.surface(llm, plan, history, preview=not self.last_for_agent,
                                                           previous=self.previous)
                 if question:

@@ -161,7 +161,7 @@ class AutonomousTests(unittest.IsolatedAsyncioTestCase):
     async def test_model_corrects_prior_numbers_and_direction_without_first_match(self):
         text = "6 mm 엔드밀 말고 8 mm 엔드밀로. 좌우 세 줄이 아니라 앞뒤 두 줄로, 깊이는 1 대신 0.4 mm."
         chosen = slots(message="앞뒤 두 줄을 부탁합니다.", tool_diameter_mm=8, slot_count=2, direction="x",
-                       depth_mm=.4, evidence={"tool_diameter_mm": "8 mm 엔드밀"})
+                       depth_mm=.4, sources={"tool_diameter_mm": "user"})
         async with desk([use("ask_cau"), chosen, *reviewed()], cau=CAU) as (work, asked):
             state = await work.say(text)
             self.assertEqual(called(state), ["cau_process", "skku_robot"])
@@ -201,7 +201,7 @@ class AutonomousTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(new["reviewed"])
 
     async def test_device_limits_and_practice_source_are_preserved(self):
-        async with desk([use("ask_cau"), slots(spindle_speed_rpm=25000, evidence={"spindle_speed_rpm": "25000 rpm"}), *reviewed()]) as (work, _):
+        async with desk([use("ask_cau"), slots(spindle_speed_rpm=25000), *reviewed()]) as (work, _):
             state = await work.say("25000 rpm으로 요청합니다")
             self.assertEqual(called(state), ["cau_process", "skku_robot"])
             self.assertTrue(state["practice"])
@@ -315,7 +315,7 @@ class AutonomousTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_connector_without_diameter_prompts_and_accepts_followup(self):
         actions = [use("ask_cau"), {"content": "엔드밀 지름을 알려 주세요."}, {"content": "이대로 할까요?"},
-                   slots(tool_diameter_mm=6, evidence={"tool_diameter_mm": "6 mm 엔드밀"}), *reviewed()]
+                   slots(tool_diameter_mm=6), *reviewed()]
         async with desk(actions, cau={"spindle_speed_rpm": 6000, "feed_rate_mm_min": 480}) as (work, _):
             result = await work.say("슬롯 3개")
             self.assertIsNone(result["plan"])
@@ -416,22 +416,21 @@ class LlmTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["lines"][8]["via"], "Kafka")
 
     async def test_llm_chooses_agents_and_corrects_itself(self) -> None:
-        answers = [use("ask_cau", question="AL6061 방열용 홈", material="AL6061"), use("make_gcode", slot_count=20, depth_mm=2, direction="y", step_down_mm=1.5),
-                   slots(slot_count=20, depth_mm=2), slots(slot_count=5, depth_mm=2, evidence={"depth_mm": "깊이는 2 mm"}),
+        answers = [use("ask_cau", question="AL6061 방열용 홈", material="AL6061"),
+                   slots(slot_count=20, depth_mm=2), slots(slot_count=5, depth_mm=2, sources={"depth_mm": "user"}),
                    use("judge", ok=True, seen="홈 5개가 고르게 놓임"), {"content": "방열용 홈 5개를 만들었습니다."}]
         async with desk(answers) as (work, asked):
             state = await work.say("AL6061 판재에 방열용 홈을 파줘. 깊이는 2 mm. 묻지 말고 알아서 해줘")
         self.assertEqual(called(state), ["cau_process", "skku_robot", "skku_robot"])
         self.assertEqual([line["state"] for line in latest(state)], ["done", "refused", "done", "done"])
         self.assertEqual((state["lines"][-1]["text"], len(state["plan"]["slots"])), ("방열용 홈 5개를 만들었습니다.", 5))
-        self.assertEqual(state["plan"]["input"]["step_down_mm"], 0.2)  # LLM이 지어낸 1.5 mm는 쓰지 않습니다.
+        self.assertEqual(state["plan"]["input"]["step_down_mm"], 0.2)  # 생략한 절입은 구조화된 추천값을 씁니다.
         # 개수는 LLM이 추론했고 깊이는 사용자가 말했습니다.
         self.assertEqual((sources(state)["slot_count"], sources(state)["depth_mm"]), ("Supervisor", "사용자"))
         # LLM은 중앙대 답과, 왜 안 되는지를 보고 다시 골랐습니다.
         results = [json.loads(item["content"]) for item in asked[-1]["messages"] if item["role"] == "tool"]
-        self.assertEqual(results[1], {"error": "missing_source", "fields": ["step_down_mm"]})
-        self.assertIn("800", results[3]["notes"][0])  # 이송을 낮춘 것도 LLM에 알립니다.
-        self.assertEqual((results[0]["values"]["spindle_speed_rpm"], results[2]["possible"], results[2]["suggestion"]), (12000, False, {"slot_count": 7}))
+        self.assertIn("800", results[2]["notes"][0])  # 이송을 낮춘 것도 LLM에 알립니다.
+        self.assertEqual((results[0]["values"]["spindle_speed_rpm"], results[1]["possible"], results[1]["suggestion"]), (12000, False, {"slot_count": 7}))
         self.assertEqual((asked[0]["authorization"], asked[0]["model"]), ("Bearer test-key", "test-model"))
         self.assertNotIn("test-key", json.dumps(state))
 
