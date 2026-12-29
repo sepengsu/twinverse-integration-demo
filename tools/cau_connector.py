@@ -1,15 +1,19 @@
-"""중앙대 PC에서 기존 Supervisor를 직접 호출하는 Twinverse A2A/Kafka 워커.
+"""CAU 앱 안에서 실행하는 Twinverse A2A/Kafka 워커.
 
-1. 중앙대 프로젝트 루트에서 이 파일과 site.env를 같은 폴더에 둡니다.
-2. site.env의 CAU_ENTRYPOINT와 KAFKA_BOOTSTRAP_SERVERS를 설정합니다.
-3. 중앙대 Supervisor를 실행하는 Python 환경에서 아래 명령을 사용합니다.
-   python -m pip install a2a-sdk==1.1.2 aiokafka==0.14.0 python-dotenv==1.2.3
-   python cau_connector.py --check
-   python cau_connector.py
+이 파일과 site.env를 같은 폴더에 둡니다. 기존 CAU 가상환경에서 준비합니다.
+    python -m pip install a2a-sdk aiokafka python-dotenv
+    python cau_connector.py --check
 
-기본 호출은 supervisor.ask(thread_id=..., message=...)입니다.
-이미 실행 중인 비동기 앱에 등록할 때는 await serve(ask)를 별도 태스크로 실행합니다.
-반환 형식은 {"answer": "질문", "result": None} 또는 {"answer": "추천 이유", "result": 공정조건_사전}입니다.
+CAU 앱의 비동기 시작 함수에서 기존 객체를 만든 직후 한 번만 실행합니다.
+    from cau_connector import serve_run_agent
+    kafka_task = asyncio.create_task(serve_run_agent(run_agent, supervisor))
+
+앱에 ask 함수가 이미 있으면 아래 방식으로 연결할 수 있습니다.
+    from cau_connector import serve_kafka
+    kafka_task = asyncio.create_task(serve_kafka(ask))
+
+두 방식 중 하나만 사용하세요. 앱이 실행되는 동안 태스크를 유지하고 종료 시 취소합니다.
+단독 실행은 설정만 검사합니다. 실제 요청은 CAU 앱이 넘겨준 함수로 처리합니다.
 """
 
 from __future__ import annotations
@@ -20,7 +24,6 @@ from collections import OrderedDict
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-import importlib
 import inspect
 import json
 import logging
@@ -75,19 +78,7 @@ def settings(path):
                         sasl_plain_password=values["KAFKA_PASSWORD"])
     elif protocol != "PLAINTEXT":
         raise ValueError("지원하는 Kafka 연결 방식은 PLAINTEXT, SSL, SASL_SSL입니다.")
-    return opts, (values.get("CAU_ENTRYPOINT") or "supervisor:ask").strip()
-
-
-def load_ask(entry):
-    """[연결 1] site.env에서 지정한 함수의 경로와 인자를 확인합니다."""
-    module, sep, attr = entry.partition(":")
-    if not sep or not module or not attr:
-        raise ValueError("CAU_ENTRYPOINT 형식은 supervisor:ask 입니다.")
-    fn = importlib.import_module(module)
-    for key in attr.split("."):
-        fn = getattr(fn, key)
-    inspect.signature(fn).bind(thread_id="check", message="check")
-    return fn
+    return opts
 
 
 class InvalidRequest(ValueError):
@@ -516,13 +507,26 @@ async def listen(opts, planner):
         await producer.stop()
 
 
-async def serve(ask=None, env_file=ENV):
-    """이미 실행 중인 비동기 앱에서는 serve(기존함수)를 백그라운드 task로 등록할 수 있습니다."""
-    opts, entry = settings(env_file)
-    if ask is None:
-        ask = load_ask(entry)
-    else:
+async def serve_run_agent(run_agent, supervisor, env_file=ENV):
+    """CAU 앱에서 만든 객체와 run_agent(data, supervisor)를 그대로 재사용합니다."""
+    async def ask(*, thread_id, message):
+        data = {"session_id": thread_id, "message": message}
+        reply = await run_agent(data, supervisor)
+        content = reply.get("content") if isinstance(reply, Mapping) else None
+        if not isinstance(content, str) or not content.strip():
+            raise InvalidAnswer("CAU 응답의 content에 답변 또는 추가 질문이 필요합니다.")
+        return content
+
+    await serve_kafka(ask, env_file=env_file)
+
+
+async def serve_kafka(ask, env_file=ENV):
+    """CAU 앱에서 전달한 ask(thread_id=..., message=...)로 Kafka 요청을 처리합니다."""
+    try:
         inspect.signature(ask).bind(thread_id="check", message="check")
+    except (TypeError, ValueError) as exc:
+        raise TypeError("serve_kafka에는 thread_id와 message를 키워드 인자로 받는 함수를 넘겨 주세요.") from exc
+    opts = settings(env_file)
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cau-supervisor")
     planner = Planner(ask, pool)
     try:
@@ -537,28 +541,17 @@ async def serve(ask=None, env_file=ENV):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="중앙대 공정계획 A2A/Kafka 연결")
+    parser = argparse.ArgumentParser(description="CAU 앱에 연결할 Kafka 설정을 확인합니다.")
     parser.add_argument("--env-file", type=Path, default=ENV, help="기본값은 이 파일 옆의 site.env")
-    parser.add_argument("--check", action="store_true", help="설정, 모듈 import, 함수 인자를 확인하고 종료")
+    parser.add_argument("--check", action="store_true", help="Kafka 설정을 확인하고 종료합니다. 서버에 접속하지 않습니다.")
     args = parser.parse_args()
-    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
-    LOG.setLevel(logging.INFO)
     try:
-        _, entry = settings(args.env_file)
-        fn = load_ask(entry)
-        LOG.info("함수 확인 완료   %s", entry)
-        if args.check:
-            print("설정과 함수 인자를 확인했습니다. Kafka 접속 및 함수 호출은 생략했습니다.")
-            return
-        asyncio.run(serve(fn, args.env_file))
-    except KeyboardInterrupt:
-        pass
-    except ModuleNotFoundError as exc:
-        raise SystemExit(f"모듈 {exc.name!r}을 찾지 못했습니다. 실행 환경과 CAU_ENTRYPOINT를 확인하세요.") from None
-    except (TypeError, AttributeError) as exc:
-        raise SystemExit(f"함수를 확인하세요. ask(thread_id=..., message=...) 형태가 필요합니다. {exc}") from None
+        settings(args.env_file)
     except (ValueError, OSError) as exc:
         raise SystemExit(str(exc)) from None
+    print("Kafka 설정 확인 완료. 브로커에 접속하지 않았으며 워커는 시작되지 않았습니다.")
+    if not args.check:
+        print("CAU 앱 안에서 serve_kafka(ask) 또는 serve_run_agent(run_agent, supervisor)를 실행하세요.")
 
 
 if __name__ == "__main__":

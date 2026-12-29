@@ -30,6 +30,8 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         assert await page.locator("#modes, [data-mode]").count() == 0
         assert (await client.post("/dashboard/api/work")).status_code == 404
         await page.wait_for_selector("#steps li.active")
+        assert not await page.is_visible("#approval-note")
+        assert not await page.is_visible(".compose-area > p")
         assert await page.input_value("#workflow-mode") == "process_path_execution"
         for role in ("supervisor", "cau_process", "skku_robot", "unist_task"):
             assert await page.is_visible("#agent-" + role)
@@ -61,6 +63,7 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
                                          arg=f"{step} / 6")
             assert await page.locator("#messages .chat-user p").last.inner_text() == prompt
         assert await page.input_value("#spacing") == "3"
+        assert await page.is_visible("#approval-note")
         if screenshots:
             await page.screenshot(path=screenshots / "scenario.png")
 
@@ -98,6 +101,7 @@ async def verify_remote_view(page: Page, screenshots: Path | None = None) -> Non
         await page.wait_for_selector("#player")
         await page.wait_for_function("document.getElementById('review-state').innerText.includes('검토 완료')")
         assert await page.is_visible("#mill-host canvas")
+        assert not await page.is_visible(".compose-area > p")
         assert await page.locator("#messages .talk").count() == 2
         assert await page.locator("#messages .talk .from-agency").count() == 2
         assert "슬롯 3개" in await page.locator("#messages .talk").last.locator(".chat-bubble").first.inner_text()

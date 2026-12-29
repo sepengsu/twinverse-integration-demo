@@ -1,0 +1,32 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Twinverse - CAU 채팅 열기",
+      "detail": "AWS Kafka로 연결합니다. 1~3단계는 중앙대와 대화하고 4단계부터 SKKU로 넘어갑니다.",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": ["/d", "/c", "demo.cmd", "aws", "main"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "SUPERVISOR_MODE": "scenario" }
+      },
+      "group": { "kind": "build", "isDefault": true },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Twinverse - 통합 작업실 채팅 열기",
+      "detail": "Supervisor가 대화를 바탕으로 CAU와 SKKU를 호출하는 자율 작업실을 엽니다.",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": ["/d", "/c", "demo.cmd", "aws", "main"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "SUPERVISOR_MODE": "autonomous" }
+      },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    }
+  ]
+}

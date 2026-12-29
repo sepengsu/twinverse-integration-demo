@@ -45,6 +45,8 @@ Git, Python 3.12와 uv를 준비하고 PowerShell에서 저장소 루트를 엽�
 3. `.\demo.cmd aws check`로 브로커와 네 토픽을 확인합니다. `.\demo.cmd aws ping`의 `round_trip`은 세 워커의 응답 여부입니다. `unity_ready`는 UNIST가 보고한 트윈의 연결과 대기 상태입니다. CAU의 내부 구현은 검사하지 않습니다.
 4. `.\demo.cmd aws main`을 실행하면 [통합 대시보드](http://127.0.0.1:9000/dashboard)가 열립니다. 대화 방식은 서버에서 정합니다.
 
+VS Code에서 저장소를 열었다면 **Ctrl+Shift+B**로 **Twinverse - CAU 채팅 열기**를 실행할 수 있습니다. 1~3단계에서 중앙대와 대화합니다. 자율 작업실은 **작업 실행**에서 **Twinverse - 통합 작업실 채팅 열기**를 선택하세요. 작업을 바꿀 때는 먼저 실행 중인 서버를 종료합니다. 각 작업은 해당 프로세스의 대화 모드만 지정하며 설정 파일을 변경하지 않습니다.
+
 ## 서버에서 대화 방식 지정
 
 AWS에서는 `site.env`, 로컬에서는 `.env`에 다음 중 한 줄을 넣고 Supervisor를 다시 시작합니다. 운영체제 환경 변수가 파일보다 우선합니다.
@@ -102,19 +104,27 @@ SKKU는 화면에 보이는 줄 간격과 접근 높이를 사용합니다. 예�
 
 ### 중앙대 PC 연결
 
-[중앙대 연동 가이드](wiki/CAU-Integration.md)에 Windows·Ubuntu 실행 방법, 함수 연결 예시와 추가 질문 시험 방법을 정리했습니다.
+[커넥터](tools/cau_connector.py)와 [설정 예시](tools/site.env.example)를 CAU 프로젝트의 같은 폴더에 놓습니다. 설정 파일 이름을 `site.env`로 바꾸고 메인 PC와 동일한 `KAFKA_BOOTSTRAP_SERVERS`를 입력합니다. 기존 CAU 가상환경에서 아래 명령을 실행하세요.
 
-[중앙대 워커](tools/cau_connector.py)를 기존 중앙대 프로젝트에 두고 해당 PC의 `site.env`에서 `CAU_ENTRYPOINT=supervisor:ask`를 실제 함수에 맞춥니다. `KAFKA_BOOTSTRAP_SERVERS`는 메인 PC와 같은 값을 사용합니다. 기존 워커를 교체할 때 한 프로세스만 실행합니다.
-
-```powershell
-python -m pip install a2a-sdk==1.1.2 aiokafka==0.14.0 python-dotenv==1.2.3
+```sh
+python -m pip install a2a-sdk aiokafka python-dotenv
 python cau_connector.py --check
-python cau_connector.py
 ```
 
-동기 또는 비동기 함수가 `ask(*, thread_id, message)`로 호출됩니다. `--check`는 설정과 함수 인자만 확인합니다. HTTP 서버, 별도 토픽, `progress` 반환값은 필요 없습니다.
+`--check`는 설정만 검사합니다. **기존 CAU 앱에서** `supervisor` 객체를 만든 직후 비동기 시작 함수 안에 워커를 한 번 등록하고, 평소 사용하는 명령으로 앱을 시작합니다.
 
-문자열을 그대로 반환해도 됩니다. 기존에 `answer`와 `result`를 반환하는 시스템은 다음 형식을 유지할 수 있습니다. 구조화된 추가 질문과 확정 조건을 우선 처리합니다.
+```python
+import asyncio
+from cau_connector import serve_run_agent
+
+kafka_task = asyncio.create_task(serve_run_agent(run_agent, supervisor))
+```
+
+`serve_run_agent`는 `thread_id`를 `session_id`로 전달하고 CAU의 `content` 문자열을 돌려줍니다. 이미 `ask(*, thread_id, message)`를 연결했다면 기존 코드에서 `from cau_connector import serve_kafka`와 `await serve_kafka(ask)`를 사용하세요. 두 방식을 동시에 실행하지 마세요.
+
+[중앙대 연동 가이드](wiki/CAU-Integration.md)에서 앱 종료 처리와 실제 채팅 확인 방법을 볼 수 있습니다.
+
+기존 `ask`가 구조화된 응답을 반환한다면 다음 형식을 유지할 수 있습니다. 구조화된 추가 질문과 확정 조건을 우선 처리합니다.
 
 ```json
 {"answer": "판재의 재질은 무엇인가요?", "result": null}

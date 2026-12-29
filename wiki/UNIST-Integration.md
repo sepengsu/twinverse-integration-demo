@@ -27,7 +27,7 @@ SUPERVISOR_MODE=scenario
 
 ### 중앙대 PC
 
-[중앙대 가이드](https://github.com/sepengsu/twinverse-integration-demo/wiki/CAU-Integration)에 따라 기존 Supervisor에 연결한 `cau_connector.py`를 실행합니다. 6단계 대화와 중앙대 응답 점검에 필요합니다.
+[중앙대 가이드](https://github.com/sepengsu/twinverse-integration-demo/wiki/CAU-Integration)에 따라 기존 CAU 앱에서 `serve_run_agent` 또는 `serve_kafka`로 워커를 하나만 시작합니다. 6단계 대화의 1~3단계는 중앙대가 담당합니다.
 
 ### 성균관대 PC
 

@@ -101,6 +101,39 @@ async def mixed_site(broker="", *, process=None, cau_ask=None, llm=None, unist=N
         yield client
 
 
+class CauConnectorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_embedded_worker_reuses_the_app_session(self):
+        supervisor = object()
+        requests = []
+
+        async def run_agent(data, app):
+            self.assertIs(app, supervisor)
+            requests.append(data)
+            return {"content": "공구 지름을 알려 주세요." if len(requests) == 1 else "확인했습니다."}
+
+        async def listen(opts, planner):
+            self.assertEqual(opts["bootstrap_servers"], "test.invalid:9092")
+            self.assertEqual(await planner.invoke("chat1", "조건 추천"), "공구 지름을 알려 주세요.")
+            self.assertEqual(await planner.invoke("chat1", "6 mm"), "확인했습니다.")
+            raise asyncio.CancelledError
+
+        # 예전 환경 변수가 남아 있어도 CAU 앱이 넘긴 함수를 사용합니다.
+        env = {"KAFKA_BOOTSTRAP_SERVERS": "test.invalid:9092", "CAU_ENTRYPOINT": "unused_module:ask"}
+        with patch.dict(os.environ, env, clear=True), patch.object(cau_connector, "listen", listen):
+            with self.assertRaises(asyncio.CancelledError):
+                await cau_connector.serve_run_agent(run_agent, supervisor)
+        self.assertEqual(requests, [
+            {"session_id": "chat1", "message": "조건 추천"},
+            {"session_id": "chat1", "message": "6 mm"},
+        ])
+
+    async def test_serve_kafka_rejects_wrong_callback_before_connecting(self):
+        with patch.object(cau_connector, "listen") as listen:
+            with self.assertRaisesRegex(TypeError, "thread_id"):
+                await cau_connector.serve_kafka(lambda message: message)
+            listen.assert_not_called()
+
+
 class KafkaTransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_mixed_workflow(self):
         async with mixed_site() as client:

@@ -8,7 +8,8 @@ const prompts = [
   "AL6061 가공 조건을 추천해 줘", "표면 거칠기 Ra 0.7 µm 이하로 조정해 줘",
   "최종 공정 조건을 선정해 줘", "줄 간격 5 mm로 경로를 계산해 줘", "간격을 3 mm로 변경해 줘", "최종 경로를 트윈에서 실행해 줘",
 ];
-const draft = $("draft"), privacy = $("helper").textContent;
+const draft = $("draft");
+if (!Recognition) $("mic").title = "이 브라우저에서는 텍스트로 입력하세요.";
 const auto = () => document.body.dataset.supervisorMode === "autonomous";
 let session, timer, recognition, plan, submitting = false, cancelling = false, offline = false;
 const storageKey = () => auto() ? "twinverse.work.session" : "twinverse.client.session";
@@ -215,6 +216,7 @@ function render(data) {
   $("path-fields").hidden = stage?.agent !== "skku_robot";
   $("session-head").hidden = isWork;
   if (!isWork) {
+    $("approval-note").hidden = stage?.agent !== "unist_task";
     $("stage").textContent = stage ? stage.title + " · " + agencies[stage.agent] : "시나리오 완료";
     $("count").textContent = data.completed + " / 6";
   }
@@ -247,8 +249,6 @@ function render(data) {
   const last = rows.at(-1);
   draft.placeholder = last?.needs_input ? (last.who === "supervisor" ? "Supervisor 질문에 답해 주세요" : "중앙대 질문에 답해 주세요") :
     isWork ? "메시지를 입력하세요" : prompts[data.completed] || "";
-  $("helper").textContent = (isWork && data.model ? "대화와 3D 그림이 " + data.model + " 모델에 전송됩니다. " : "") +
-    (!Recognition ? "이 브라우저에서는 텍스트로 입력하세요." : stage?.agent === "unist_task" ? "작업자 승인 후 Unity에서만 실행합니다." : privacy);
   // Supervisor가 생각하는 동안에는 Supervisor의 말풍선에서 기다립니다.
   const thinking = isWork && data.busy && last?.state !== "working";
   messages(thinking ? [...rows, {who:"supervisor", state:"working"}] : rows);

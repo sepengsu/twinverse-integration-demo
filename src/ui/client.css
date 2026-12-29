@@ -71,6 +71,7 @@
 #chat-panel:modal{width:min(460px,calc(100% - 16px));height:calc(100dvh - 16px);margin:8px 8px 8px auto}
 #session-head{padding:14px 17px;flex-shrink:0;background:white}
 #status-line{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#193e47}
+#approval-note{font-size:11px;line-height:1.5;color:#607984;margin:8px 2px 0;word-break:keep-all}
 #stage{font-size:14px;letter-spacing:-.02em;white-space:nowrap}
 #count{background:#e5f5f0;color:#0a6557;font:600 12px var(--sans);border-radius:6px;padding:4px 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #steps{display:grid;grid-template-columns:repeat(6,1fr);list-style:none;gap:2px;margin:14px 0 0;padding:0}
@@ -131,7 +132,6 @@
 #send,#finished button,#file-confirm .primary,#restart .primary{background:#00665e;color:white}
 #send:not(:disabled):hover{background:#094c40}
 #listen{font-size:11px;color:#216659}
-#helper{font-size:11px;line-height:1.5;color:#607984;margin:8px 2px 0;word-break:keep-all}
 #alert{background:#fff2dd;color:#814713;border-radius:7px;padding:8px;margin-bottom:8px;font-size:12px;line-height:1.55}
 #path-fields{border:0;border-bottom:1px solid #dbe9ed;background:#f3f8fa;display:flex;gap:9px;padding:10px;flex-wrap:wrap}
 #path-fields label{font-size:12px;color:#345865}

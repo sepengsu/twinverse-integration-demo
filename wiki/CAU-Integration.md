@@ -1,72 +1,120 @@
-# 중앙대 Supervisor를 AWS Kafka에 연결하기
+# 중앙대 앱을 AWS Kafka에 연결하기
 
-**중앙대는 기존 Supervisor의 답변을 문자열 그대로 반환할 수 있습니다.** `jaewon-integration`의 메인 Supervisor LLM이 대화와 중앙대 답변 전체를 읽고 공정조건을 선택합니다. 중앙대 프롬프트에 별도 JSON 규칙이나 마지막 줄 형식을 넣을 필요가 없습니다. 기존 `answer`와 `result` 연동도 유지됩니다.
+중앙대 PC에서 **기존 CAU 앱을 시작하면 Kafka 워커도 함께 시작**합니다. 메인 PC에서 채팅을 보내면 워커가 같은 앱의 `run_agent(data, supervisor)`를 호출합니다. 답변은 Kafka를 통해 메인 대시보드로 돌아옵니다.
 
-[메인 PC 실행 안내](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/README.md) · [커넥터 소스](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/tools/cau_connector.py) · [UNIST 연동](https://github.com/sepengsu/twinverse-integration-demo/wiki/UNIST-Integration)
+[메인 PC 실행 안내](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/README.md) · [UNIST 연동](https://github.com/sepengsu/twinverse-integration-demo/wiki/UNIST-Integration)
 
-## 1. 중앙대 PC에서 함수 연결
+## 1. 중앙대 PC에 두 파일 준비하기
 
-기존 Python 프로젝트에서 Supervisor 함수를 import할 수 있는 폴더에 두 파일을 둡니다. 커넥터가 Kafka 요청을 받아 함수를 직접 호출합니다. 중앙대에 HTTP 서버를 열거나 메인 PC의 모델 키를 복사할 필요가 없습니다.
-
-| 파일 | 할 일 |
+| 파일 | 준비 방법 |
 | --- | --- |
-| `cau_connector.py` | [커넥터](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/tools/cau_connector.py)를 복사합니다. 같은 버전을 사용 중이면 유지합니다. |
-| `site.env` | 커넥터 옆에 아래 두 항목을 설정합니다. 파일이 이미 있으면 해당 항목만 반영합니다. |
+| [cau_connector.py](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/tools/cau_connector.py) | `jaewon-integration`의 파일을 CAU 앱에서 가져올 수 있는 폴더에 복사합니다. |
+| [site.env 예시](https://github.com/sepengsu/twinverse-integration-demo/blob/jaewon-integration/tools/site.env.example) | 커넥터와 같은 폴더에 `site.env`로 저장합니다. 이미 전달받은 설정 파일이 있으면 그대로 사용합니다. |
 
-```dotenv
-KAFKA_BOOTSTRAP_SERVERS=<공통 브로커 호스트>:<포트>
-CAU_ENTRYPOINT=supervisor:ask
-```
+`KAFKA_BOOTSTRAP_SERVERS`에 메인 PC와 동일한 `호스트:포트`를 입력합니다. `http://`는 붙이지 않습니다. 운영체제 환경 변수가 파일보다 우선합니다. 실제 브로커 주소와 인증 정보는 Git에 올리지 마세요.
 
-메인 PC와 같은 브로커 주소를 `http://` 없이 입력합니다. 운영체제 환경 변수가 파일보다 우선합니다. 실제 설정 파일은 공유하거나 Git에 올리지 마세요.
-
-`supervisor:ask`는 `supervisor.py`의 `ask` 함수를 뜻합니다. 기존 동기 또는 비동기 함수가 `ask(thread_id=..., message=...)`를 받아 답변 문자열을 반환하면 **함수 경로만 맞추면 됩니다.** `thread_id`를 대화 식별자로 사용하세요. 추가 질문에는 사용자의 짧은 답만 `message`에 들어올 수 있습니다.
-
-인자 이름이 다를 때만 아래처럼 변환 함수를 추가하고 `CAU_ENTRYPOINT=cau_adapter:ask`로 지정합니다. 실제 함수명과 인자명에 맞춰 조정하세요.
-
-```python
-# cau_adapter.py
-from supervisor import run
-
-def ask(*, thread_id, message):
-    return run(session_id=thread_id, text=message)
-```
-
-모듈을 import하는 것만으로 대화 루프나 서버가 시작되지 않는지 확인합니다.
-
-## 2. 중앙대 PC에서 워커 실행
-
-기존 프로젝트의 Python 3.12 환경을 활성화한 뒤 커넥터 폴더에서 실행합니다. Ubuntu에서는 아래와 같이 실행하고, Windows에서는 `python3`을 `python`으로 바꿉니다.
+기존 CAU 가상환경에서 커넥터가 있는 폴더를 엽니다. Windows와 Ubuntu 모두 해당 환경의 Python을 사용하세요. Ubuntu에서 명령 이름이 `python3`이면 아래 `python`을 `python3`으로 바꿉니다.
 
 ```sh
-python3 -m pip install a2a-sdk==1.1.2 aiokafka==0.14.0 python-dotenv==1.2.3
-python3 cau_connector.py --check
-python3 cau_connector.py
+python -m pip install a2a-sdk aiokafka python-dotenv
+python cau_connector.py --check
 ```
 
-`--check`는 설정, 함수 import와 인자를 검사합니다. 브로커 연결은 워커를 실행한 뒤 메인 PC에서 확인합니다. 같은 요청 토픽을 처리하는 중앙대 워커는 하나만 실행하세요.
+`--check`는 설정을 읽고 종료합니다. 이 단계에서는 Kafka에 접속하거나 CAU 함수를 호출하지 않습니다. 커넥터를 단독으로 실행해도 워커가 시작되지 않습니다.
 
-## 3. 메인 PC에서 자연어 해석 켜기
+## 2. CAU 앱에서 워커 시작하기
 
-메인 담당자가 AWS용 `site.env`에 다음 항목을 설정합니다. 기존 브로커 설정은 유지하세요. 아래는 자율 작업실과 OpenRouter를 사용하는 예입니다.
+**아래 두 방법 중 하나만 사용하세요.** 앱의 비동기 시작 함수에서 한 번만 태스크를 만듭니다. 요청을 받을 때마다 새 워커를 만들거나 여러 서버 프로세스에서 같은 워커를 실행하면 중복 응답이 생길 수 있습니다.
+
+### 기존 run_agent를 그대로 사용하는 경우
+
+파일 상단에서 가져옵니다.
+
+```python
+import asyncio
+from cau_connector import serve_run_agent
+```
+
+기존 앱에서 `supervisor` 객체를 만든 직후에 다음 한 줄을 추가합니다. 이 객체는 CAU 앱에서 이미 생성한 인스턴스입니다. 커넥터가 `supervisor` 모듈을 가져오거나 새 객체를 만들지 않습니다.
+
+```python
+kafka_task = asyncio.create_task(serve_run_agent(run_agent, supervisor))
+```
+
+| 요청과 응답 | 연결되는 값 |
+| --- | --- |
+| Kafka `thread_id` | `data["session_id"]`에 넣어 같은 대화를 이어 갑니다. |
+| Kafka 요청 문장 | `data["message"]`에 넣습니다. |
+| `await run_agent(data, supervisor)`의 반환값 | `result["content"]`의 비어 있지 않은 문자열을 메인으로 보냅니다. |
+
+이 방식에서는 `table`이나 `condition`만으로 확정값을 전달하지 않습니다. 메인이 읽어야 할 수치와 단위를 `content`에 포함하세요.
+
+### 기존 ask 또는 start_kafka를 사용하는 경우
+
+앱에 이미 `ask(*, thread_id, message)`가 있다면 다음과 같이 연결합니다. 동기 함수와 비동기 함수 모두 사용할 수 있습니다. 문자열과 5절의 구조화된 응답을 지원합니다.
+
+```python
+import asyncio
+from cau_connector import serve_kafka
+
+# 앱의 비동기 시작 함수 안에서 실행합니다.
+kafka_task = asyncio.create_task(serve_kafka(ask))
+```
+
+이미 `start_kafka(supervisor)` 안에서 `ask`를 정의했다면 커넥터에서 가져오는 함수명만 `serve_kafka`로 바꾸고 그 함수 안에서 `await serve_kafka(ask)`를 호출합니다. 기존 `asyncio.create_task(start_kafka(supervisor))`는 유지하세요. 앱 자체의 `serve` 함수는 변경할 필요가 없습니다.
+
+### 종료와 재시작
+
+앱이 실행되는 동안 `kafka_task`를 보관하고 종료할 때 아래 코드를 실행합니다. 이후 CAU의 기존 리소스를 닫습니다.
+
+```python
+from contextlib import suppress
+
+kafka_task.cancel()
+with suppress(asyncio.CancelledError):
+    await kafka_task
+```
+
+이제 **평소 사용하는 CAU 앱 실행 명령**으로 앱을 시작합니다. 예전 `CAU_ENTRYPOINT` 설정은 삭제해도 됩니다. 별도 HTTP 서버나 메인 PC의 모델 키는 필요하지 않습니다.
+
+## 3. 메인 PC에서 대화 확인하기
+
+Windows PowerShell에서 `jaewon-integration` 저장소를 엽니다. 처음 설치할 때 `.\demo.cmd setup`을 실행하고 저장소 루트의 `site.env`에 공통 브로커 주소를 입력합니다.
+
+중앙대가 문자열로 답하면 메인 Supervisor에서 모델 설정을 활성화합니다. 다음은 OpenRouter 사용 예시입니다. 키는 메인 PC에만 보관합니다.
 
 ```dotenv
-SUPERVISOR_MODE=autonomous
+SUPERVISOR_MODE=scenario
 WORK_LLM_ENABLED=true
 SUPERVISOR_AGENT_MODEL=openrouter:google/gemini-3-flash-preview
 SUPERVISOR_AGENT_KWARGS={}
 OPENROUTER_API_KEY=<메인 PC의 OpenRouter 키>
 ```
 
-`SUPERVISOR_MODE`에는 대화 모드만 입력합니다. 키는 `OPENROUTER_API_KEY`에 넣고 설정 변경 후 메인 Supervisor를 다시 시작합니다. 이 모드에서는 사용자 대화와 중앙대 원문, 검토용 3D 화면이 외부 모델 제공자에게 전송될 수 있습니다.
+모델을 켜면 대화와 중앙대 답변, 자율 작업실의 검토용 3D 이미지가 모델 제공자에게 전송될 수 있습니다. 음성 입력은 브라우저의 인식 서비스를 사용할 수 있습니다.
 
 ```powershell
 .\demo.cmd aws check
 .\demo.cmd aws ping
-.\demo.cmd aws main
 ```
 
-`check`는 브로커와 토픽을, `ping`은 워커의 응답을 확인합니다. 실제 공정조건 해석은 채팅에서 확인하세요.
+- `check`의 `topics_ready`가 `true`이면 요청 토픽 3개와 공통 응답 토픽을 사용할 수 있습니다.
+- `ping`에서 `agents.cau_process.online`이 `true`인지 확인합니다. `round_trip`은 세 기관을 합친 결과이므로 다른 워커가 꺼져 있으면 `false`일 수 있습니다. 이 점검은 CAU의 대화 함수를 호출하지 않습니다.
+
+### 채팅 열기
+
+1. VS Code에서 저장소를 열고 **Ctrl+Shift+B**로 **Twinverse - CAU 채팅 열기**를 실행합니다. PowerShell에서는 `SUPERVISOR_MODE=scenario` 설정 후 `.\demo.cmd aws main`을 실행해도 됩니다. 두 실행 방법 중 하나만 사용하세요.
+2. [대시보드](http://127.0.0.1:9000/dashboard)의 **작업 대화**에서 **CAU에 보내기**를 확인하고 “AL6061 판재의 가공 조건을 추천해 줘”를 전송합니다.
+3. 중앙대의 답변이나 추가 질문이 표시되면 대화가 연결된 것입니다. **통신 기록**에서 같은 대화의 `thread_id`가 유지되는지 확인합니다. 1~3단계는 CAU, 4~5단계는 SKKU, 6단계는 UNIST가 담당합니다.
+
+자율 작업실을 사용하려면 실행 중인 서버를 종료하고 VS Code의 **작업 실행**에서 **Twinverse - 통합 작업실 채팅 열기**를 선택하세요. PowerShell에서는 `SUPERVISOR_MODE=autonomous`로 설정한 뒤 메인 서버를 다시 시작합니다.
+
+| 증상 | 확인할 내용 |
+| --- | --- |
+| `supervisor` 모듈을 찾을 수 없음 | 최신 커넥터로 교체하고 CAU 앱에서 함수를 직접 넘깁니다. `python -c "import cau_connector; print(cau_connector.__file__)"`로 실제 로드되는 파일을 확인합니다. |
+| 앱의 `serve` 함수와 이름이 충돌함 | 커넥터의 import와 호출을 모두 `serve_kafka`로 바꿉니다. |
+| 설정 확인은 통과했지만 CAU가 오프라인임 | CAU 앱에서 워커 태스크가 실행 중인지, 두 PC의 실제 브로커 주소가 같은지 확인합니다. |
+| CAU 답변은 보이지만 다음 단계로 넘어가지 않음 | 추가 질문에 답하거나 메인 PC의 모델 설정과 답변의 수치·단위를 확인합니다. |
 
 ## 4. 문자열 응답과 추가 질문
 
@@ -95,7 +143,7 @@ OPENROUTER_API_KEY=<메인 PC의 OpenRouter 키>
 
 ## 5. 기존 구조화 응답과 Kafka 전달 방식
 
-이미 구조화된 값을 반환하는 시스템은 그대로 사용하세요. 명시적인 질문이나 확정 조건은 텍스트 해석보다 우선합니다. 아래 예시는 중앙대 함수가 반환하는 **Python 사전**입니다.
+구조화된 응답은 `serve_kafka(ask)`로 직접 연결한 `ask`에서 반환합니다. 명시적인 질문이나 확정 조건은 텍스트 해석보다 우선합니다. 아래 예시는 중앙대 함수가 반환하는 **Python 사전**입니다.
 
 ```python
 # 추가 질문
@@ -120,7 +168,7 @@ return {
 | 구간 | 전달 내용 |
 | --- | --- |
 | 메인 → 중앙대 | `a2a.cau_process.request`에 A2A `process_planning` 요청을 보냅니다. |
-| 커넥터 → 중앙대 함수 | `thread_id`와 `message`로 호출합니다. 함수는 문자열 또는 기존 사전을 반환합니다. 별도 `progress`는 필요 없습니다. |
+| 커넥터 → 중앙대 함수 | `serve_run_agent`는 `session_id`와 `message`를 담은 사전을 전달합니다. `serve_kafka`는 `ask(thread_id=..., message=...)`를 호출합니다. |
 | 중앙대 → 메인 | `a2a.supervisor.reply`에 A2A `process_plan`을 반환합니다. 커넥터가 `request_id`, `global_task_id`, `correlation_id`를 유지합니다. |
 | 메인 → SKKU | 메인에서 확정한 조건을 `a2a.skku_path.request`로 [SKKU 워커](https://github.com/sepengsu/twinverse-integration-demo/wiki/SKKU-Integration)에 보냅니다. 응답은 `a2a.supervisor.reply`에서 받습니다. |
 
