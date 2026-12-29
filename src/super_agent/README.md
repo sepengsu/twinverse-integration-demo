@@ -8,7 +8,7 @@
 | [site/check.py](site/check.py) | 브로커, 토픽, 워커 응답과 UNIST 대기 상태 확인 |
 | [supervisor/client.py](supervisor/client.py) | 대화 상태와 입력별 CAU 3회, SKKU 2회, UNIST 1회 호출 |
 | [supervisor/agent.py](supervisor/agent.py) | 자율 작업실에서 기관 선택, 결과 검토 및 재시도 |
-| [supervisor/cau_text.py](supervisor/cau_text.py) | [중앙대의 자연어 응답](../../wiki/CAU-Integration.md)을 Supervisor LLM으로 해석하고 공정조건의 수치와 단위를 원문과 대조 |
+| [supervisor/cau_text.py](supervisor/cau_text.py) | [중앙대의 자연어 응답](../../wiki/CAU-Integration.md)을 6단계 시나리오에서 정해진 절차로 읽고 수치와 단위를 원문과 대조. 자율 작업실은 agent.py가 대화 속에서 직접 읽음 |
 | [supervisor/work_api.py](supervisor/work_api.py) | 작업실 세션, 취소, 이미지 수신, UNIST에 보내기 전의 확인 |
 | [supervisor/dashboard.py](supervisor/dashboard.py) | 화면 제공, 작업 시작·취소, 이벤트 스트림 |
 | [supervisor/registry.py](supervisor/registry.py) | 기능별 Agent 선택과 전송 방식 확인 |

@@ -26,7 +26,7 @@ build-backend = "uv_build"
 package = true
 
 [tool.uv.sources]
-skku-alchemist-gcode-generator = { git = "https://github.com/sepengsu/skku-alchemist-gcode-generator.git", rev = "10a2507fe5274f1bbb95d1f04bfcc96cfd2b49c1" }
+skku-alchemist-gcode-generator = { git = "https://github.com/sepengsu/skku-alchemist-gcode-generator.git", rev = "4cae47f7be2740f59a4b4c03021c7f2de30cc18e" }
 
 [tool.uv.build-backend]
 module-name = ["agent_shared", "ui", "super_agent"]

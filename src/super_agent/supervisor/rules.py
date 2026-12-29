@@ -76,6 +76,8 @@ def next_step(work: Work, text: str) -> tuple[str, dict[str, Any]] | str:
     if asked and "error" in asked:
         return f"중앙대 조건을 받지 못했습니다. {asked['error']}"
     if made is None:
+        if asked and not work.cau["values"] and not {"spindle_speed_rpm", "feed_rate_mm_min", "tool_diameter_mm"} <= work.wishes.keys():
+            return "중앙대가 글로 답했는데, LLM이 연결되지 않아 읽지 못했습니다. 회전수, 이송속도, 엔드밀 지름을 숫자로 알려 주세요."
         return "make_gcode", {**DEFAULTS, **work.wishes}
     if "error" in made:
         return f"G-code를 만들지 못했습니다. {made['error']}"
